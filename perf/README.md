@@ -1,5 +1,23 @@
 # Scale test
 
+## Board and customer D1 row counts
+
+Run `node perf/board-reads.js` after `npm ci`. For comparison, pass the path to a second
+checkout with its dependencies installed. Use the same driver for both runs. Add `--shift`
+to send 320 requests to an unchanged board over eight simulated hours, starting with a full
+load. The script advances the Worker clock and executes each request against disposable local
+Miniflare D1. No live deployment or existing database is used.
+
+The output is one JSON object per case. Board cases have 5,000 older completed orders, one
+shop and 50, 100 or 360 open orders with one to four items each. `full`, `poll` and `afterEdit`
+are rows read for the All steps view on initial load, unchanged check and refresh after changing
+one order. The shift uses 360 open orders with four items each. Customer cases use the resulting
+5,360 orders distributed across 1,000 customers. The second set adds 50 names without orders at
+the start of the list. The page shows 50 records and the search picker shows nine. Measurements
+include the Worker route, session checks and background work. Hosted results can differ.
+
+## Desktop response times
+
 How the admin's order operations slow down as a shop's order history grows. It runs against the
 **desktop program**: the real server from `desktop/server.js` (Miniflare → workerd → the Worker),
 its SQLite file, and no Electron window. Nothing is sent to Cloudflare, so a run costs nothing.

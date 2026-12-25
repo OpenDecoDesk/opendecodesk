@@ -1,3 +1,4 @@
+require("./testlib/steady-clock.js").startAt("2026-12-15T15:00:01Z");   // the register shows at most two years, and its records are 2026's
 const fs = require("fs");
 const { storefrontPage } = require("./testlib/storefront-page");
 const { may, lowest } = require("./testlib/roles");   // the built-in roles (functions/_lib/permissions.js)

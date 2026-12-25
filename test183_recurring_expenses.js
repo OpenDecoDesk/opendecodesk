@@ -1,3 +1,4 @@
+process.env.TZ = "UTC";   // the page goes by the computer's day, the server here by UTC's: the same one, also around New Year
 const fs = require("fs");
 const { storefrontPage } = require("./testlib/storefront-page");
 const { may, lowest } = require("./testlib/roles");   // the built-in roles (functions/_lib/permissions.js)
@@ -249,10 +250,11 @@ const addMonths = (ymd, n) => { const [y, m] = ymd.split("-").map(Number); const
   const row = [...doc.querySelectorAll("#expRecurring tr[data-recurring-row]")].find(tr => /Cleaning service/.test(tr.textContent));
   console.log("the Recurring section lists it: Every 2 weeks, 2 recorded, next date:", !!row && /Every 2 weeks/.test(row.textContent) && /2 · \$90\.00/.test(row.textContent));
   console.log("the form went back to a single expense:", !!(doc.getElementById("expRepeat").value === "" && shown("expReceiptWrap")));
-  await wait(() => doc.querySelector('#expList [title*="Recorded automatically"]'));
-  // (The list shows this year's: until January 14 the first of the two was last year.)
-  const thisYear = [addDays(today, -14), today].filter(d => d.slice(0, 4) === today.slice(0, 4)).length;
-  console.log("recorded expenses carry the 🔁 RECURRING tag in the list:", [...doc.querySelectorAll("#expList tr[data-expense-row]")].filter(tr => /RECURRING/.test(tr.textContent) && /Cleaning service/.test(tr.textContent)).length === thisYear);
+  // The list shows this year's: until January 14 the first of the two was last year.
+  const cleaning = q("SELECT id FROM expenses WHERE description = 'Cleaning service' AND substr(expenseDate, 1, 4) = ? ORDER BY id", today.slice(0, 4)).map(e => String(e.id));
+  const tagged = () => [...doc.querySelectorAll("#expList tr[data-expense-row]")].filter(tr => /RECURRING/.test(tr.textContent) && /Cleaning service/.test(tr.textContent)).map(tr => tr.dataset.expenseRow).sort((a, b) => a - b);
+  await wait(() => tagged().length === cleaning.length);
+  console.log("recorded expenses carry the 🔁 RECURRING tag in the list:", cleaning.length > 0 && tagged().join() === cleaning.join());
   const exRow = [...doc.querySelectorAll("#expList tr[data-expense-row]")].find(tr => /Cleaning service/.test(tr.textContent));
   exRow.querySelector('button[data-admin-action="expEdit_"]').click();
   console.log("editing one recorded expense hides Repeats (it changes only that expense):", !shown("expRepeatRow"));

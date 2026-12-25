@@ -83,7 +83,7 @@
   // Kept while the admin is open: the filters typed on this visit, per view, and how many cards each cell shows.
   const visit = { filters: {}, shown: {}, mobileCol: {} };
   const S = { root: null, views: [], view: null, cols: [], orders: [], asOf: "", more: false, loading: false, busy: 0,
-    listErr: "", loadErr: "", timer: null, pending: new Map(), seq: 0, money: false, lastLoad: 0 };
+    listErr: "", loadErr: "", timer: null, pending: new Map(), seq: 0, money: false, lastLoad: 0, snapshot: null };
   // The moves, the menu and the views editor fill in window.__boardHooks: afterDraw(root, api), openMenu(card, anchor, ctx),
   // keydown(event, card, api) (true: handled), pointerdown(event, card, api), cardClick(event, card, api), editViews(ctx).
   // Each is optional, and read when it is needed, so the script that sets them may load before or after this one.
@@ -276,7 +276,7 @@
     if (!Array.isArray(r.decorations)) r.decorations = [];
     return r;
   }
-  async function ask(ids) {
+  async function ask(ids, known) {
     // completedDays / cancelledDays: how far back closed orders come (db.js getBoardOrders; 0 = none). Cancelled and
     // voided ones only with Show cancelled ticked.
     const cd = closedDays(), showC = !!filters().showCancelled;
@@ -284,22 +284,31 @@
       cancelledDays: showC ? (cd || 14) : 0, includeCancelled: showC };
     if (S.view && !S.view.local && S.view.id) body.viewId = /^\d+$/.test(S.view.id) ? Number(S.view.id) : S.view.id;
     if (ids) body.ids = ids;
+    else {
+      body.poll = true;
+      if (known) body.known = known;
+    }
     const d = await adminApi_(body);
+    if (known && d.unchanged) return { unchanged: true, asOf: d.asOf };
     // Each shop's pay on delivery and Net 30 rules, where admin.js's menu (orderActionList_) reads them.
     if (d && d.rules && typeof d.rules === "object") for (const [orgId, r] of Object.entries(d.rules)) {
       if (r && r.payOnDelivery) (window._ordersPod = window._ordersPod || {})[orgId] = r.payOnDelivery;
       if (r && r.net30) (window._ordersNet30 = window._ordersNet30 || {})[orgId] = r.net30;
     }
-    return { rows: (Array.isArray(d.orders) ? d.orders : []).map(cleanRow).filter(Boolean), more: !!d.more, asOf: d.asOf || new Date().toISOString(), money: d.money };
+    return { rows: (Array.isArray(d.orders) ? d.orders : []).map(cleanRow).filter(Boolean), more: !!d.more, asOf: d.asOf || new Date().toISOString(), money: d.money, snapshot: d.snapshot };
   }
-  // Every order the view needs, afresh.
-  async function loadAll() {
+  // Only automatic checks may reuse the current cards. A failed request clears the token.
+  async function loadAll(checkOnly = false) {
     const my = ++S.seq;
+    const known = checkOnly ? S.snapshot : null;
+    S.snapshot = null;
     S.loading = true; drawStatus();
     try {
-      const a = await ask(null);
+      const a = await ask(null, known);
       if (my !== S.seq || !stillOn()) return;
-      S.orders = a.rows; S.more = a.more; S.asOf = a.asOf; S.loadErr = ""; S.lastLoad = Date.now();
+      if (!a.unchanged) { S.orders = a.rows; S.more = a.more; }
+      S.snapshot = a.unchanged ? known : a.snapshot;
+      S.asOf = a.asOf; S.loadErr = ""; S.lastLoad = Date.now();
       if (a.money === false) S.money = false;
     } catch (e) {
       if (my !== S.seq || !stillOn()) return;
@@ -818,14 +827,14 @@
     stopPoll();
     S.timer = setInterval(() => {
       if (!stillOn()) { stopPoll(); return; }
-      if (document.visibilityState === "visible" && !S.loading && !S.busy && !S.pending.size && !heldByMoves() && !document.querySelector(".admin-modal, .bd-menu")) loadAll();
+      if (document.visibilityState === "visible" && !S.loading && !S.busy && !S.pending.size && !heldByMoves() && !document.querySelector(".admin-modal, .bd-menu")) loadAll(true);
     }, POLL_MS);
   }
   function stopPoll() { if (S.timer) clearInterval(S.timer); S.timer = null; }
   // A card held (dragged, or picked up with the keyboard) or a move on its way (admin-board-moves.js): no refresh under it.
   function heldByMoves() { try { return !!(hook("busy") && hook("busy")()); } catch (e) { return false; } }
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && stillOn() && Date.now() - S.lastLoad > POLL_MS && !S.loading && !S.pending.size && !heldByMoves()) loadAll();
+    if (document.visibilityState === "visible" && stillOn() && Date.now() - S.lastLoad > POLL_MS && !S.loading && !S.pending.size && !heldByMoves()) loadAll(true);
   });
   window.addEventListener("resize", (() => { let was = null, t = null; return () => { clearTimeout(t); t = setTimeout(() => { const m = typeof adminIsMobile_ === "function" && adminIsMobile_(); if (was !== null && m !== was && stillOn()) draw(); was = m; }, 150); }; })());
 

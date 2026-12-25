@@ -290,6 +290,15 @@ About fifty tables (`schema.sql`). The main groups:
   list; the one new one, `undoFulfillmentStage`, takes back a person's own step within 15 minutes (never
   manufactured), checked against the audit log. Order totals go to the board only with `orders.payments`
   read. The user's board prefs (last view, folded columns and rows) are kept on the user under `board`.
+  Every 90 seconds a visible, idle board checks whether it can keep its cards. Migration 0140 stores
+  one random token per installation in `board_snapshot`. The first change to a card's source data
+  deletes the token, and the next board read creates another. A bulk edit therefore invalidates
+  the board once. Add invalidation triggers when a new table supplies card data. Remember that D1
+  includes trigger writes in `meta.changes`. Use `RETURNING` if an exact count is needed.
+  The check also covers the shop and blank list versions, business day, active viewers, view,
+  time windows and money visibility. Access is checked on every request. Cards are reloaded when
+  a closed order ages out, at least hourly while polling, and on manual refresh. Reading selected
+  orders before a move always fetches the current data. Before migration 0140 every read is full.
 - **Email campaigns** (migrations/0117) — `marketing_optouts` (one row per address that asked for no
   marketing email, and why: checkout, unsubscribe, reply or admin), `marketing_yes` (0138, who ticked the
   box: only they keep getting email when they leave it empty on a later order), `email_campaigns` (subject, theme,

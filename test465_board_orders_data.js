@@ -344,6 +344,23 @@ const newDb = async () => {
   r = await call({ action: "getBoardOrders" });
   ok("nobody signed in: refused, no orders", r.status === 403 && !r.body.orders);
   globalThis.__role = "admin";
+  const poll = { action: "getBoardOrders", poll: true };
+  const firstBoard = (await call(poll)).body;
+  const conditional = { ...poll, known: firstBoard.snapshot };
+  const idle = await call(conditional);
+  ok("an idle board gets only a freshness acknowledgement", idle.body.unchanged && !idle.body.orders && !idle.body.rules);
+  globalThis.__role = null;
+  ok("poll still requires sign-in", (await call(conditional)).status === 403);
+  globalThis.__role = "production";
+  const reduced = (await call(conditional)).body;
+  ok("money permission changed: replace cards, without amounts", reduced.money === false && reduced.orders.every(o => !("total" in o)));
+  globalThis.__role = "admin";
+  ok("a different shop or closed window always reloads", (await call({ ...conditional, orgIds: ["dist"] })).body.orders.length === 1 &&
+    (await call({ ...conditional, closedDays: 0 })).body.orders.length === OPEN.length);
+  ok("reads before a move ignore a poll token", (await call({ ...conditional, ids: ["RUN1"] })).body.orders.length === 1);
+  NOW += 61 * MIN;
+  ok("a completed card ages out without a database write", !(await call(conditional)).body.orders.some(o => o.orderId === "DONEIN"));
+  NOW -= 61 * MIN;
   const refuse = async (body, status, message) => { const x = await call(Object.assign({ action: "getBoardOrders" }, body)); return x.status === status && x.body.message === message && !x.body.orders; };
   ok("ids: an empty list is refused", await refuse({ ids: [] }, 400, "Pick at least one order."));
   ok("ids: not a list is refused", await refuse({ ids: "RUN1" }, 400, "Pick at least one order."));

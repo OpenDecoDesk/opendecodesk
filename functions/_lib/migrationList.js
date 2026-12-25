@@ -141,4 +141,5 @@ export const MIGRATIONS = [
   "0137_supplier_boxes.sql",
   "0138_marketing_yes.sql",
   "0139_customer_history.sql",
+  "0140_board_snapshot.sql",
 ];

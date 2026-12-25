@@ -42,6 +42,9 @@ const orderOf = async (api, shop, orderId) => (await api("getOrders", { org: sho
 const customersWith = async (api, q) => (await api("listCustomers", { q, includeArchived: true, limit: 50, offset: 0 })).customers;
 const historyOf = async (api, id) => api("getCustomer", { id });
 
+// ordersPage checks the Shop picker, which is only shown with two or more shops.
+test.beforeAll(async ({ api }) => { await makeShop(api, { prefix: "cusother" }); });
+
 // ---- the Orders page -----------------------------------------------------------------------------------
 const ordersPage = async (page, shop) => {
   if (page.url().startsWith(ADMIN)) await page.goto("about:blank");

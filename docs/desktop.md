@@ -121,8 +121,8 @@ opens as the new version:
   other things (it was unpacked onto the Desktop, say), or can't be written (Program Files), the new
   version is saved in Downloads instead and you are shown where.
 
-If an update fails, keep antivirus protection on. If you see a security warning, stop and ask
-your IT support for help. Otherwise, close other copies of OpenDecoDesk and retry, or download
+Antivirus software may be blocking a failed update. Keep protection on. If you see a security
+warning, stop until you can confirm the file is safe. Otherwise, close other copies of OpenDecoDesk and retry, or download
 the update from the project's Releases page on GitHub.
 
 **Help → Check for updates when OpenDecoDesk opens** turns the question at start-up off (it is on

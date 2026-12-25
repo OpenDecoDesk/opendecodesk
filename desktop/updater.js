@@ -5,7 +5,7 @@
 const fs = require("fs");
 const realUpdate = require("./update.js");
 
-const BLOCKED_HINT = "Keep antivirus protection on. If you see a security warning, stop and ask your IT support for help. Otherwise, close other copies of OpenDecoDesk and try again, or download the update from the project's Releases page on GitHub.";
+const BLOCKED_HINT = "Antivirus software may be blocking the update. Keep antivirus protection on. If you see a security warning, stop until you can confirm the file is safe. Otherwise, close other copies of OpenDecoDesk and try again, or download the update from the project's Releases page on GitHub.";
 
 // Help → Check for updates when OpenDecoDesk opens: on unless it was turned off. Kept in updates.json in the data folder.
 function readCheckAtStart(file) {

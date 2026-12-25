@@ -250,6 +250,43 @@ function fakeWorld() {
     for (let i = 0; i < 20 && (r.next || r.phase === "conflicts"); i++) r = await S.stepSelfUpdate(env, { id: r.id, replace: true }, { fetch: W.fetchImpl, version: OLD, exportWaitMs: 0, pollMs: 0, now: T0 });
     return r;
   };
+  for (const [phase, path, failure] of [
+    ["backup", "/settings", 503], ["export", "/query", 429],
+    ["commit", "/settings", 503], ["commit", "/query", 503],
+    ["commit", "/settings", "timeout"], ["commit", "/query", "persistent"],
+  ]) {
+    W = fakeWorld(); W.cf.r2On = true; W.cf.db = d1;
+    d1.q("DELETE FROM global_settings WHERE key = 'webUpdateRun'");
+    run = await S.startSelfUpdate(env, {}, { version: OLD, now: T0 });
+    for (let i = 0; i < 20 && run.phase !== phase; i++) run = await step(run, { replace: true });
+    const before = W.repos[COPY].refs.main, files = run.copied, backup = run.backup?.key;
+    let now = T0, attempts = 0;
+    const flaky = (url, init) => {
+      if (url.endsWith(path) && (++attempts === 1 || failure === "persistent")) {
+        if (failure === "timeout") return new Promise(() => {});
+        return new Response("unavailable", { status: failure === 429 ? 429 : 503,
+          headers: failure === 429 ? { "Retry-After": "45" } : {} });
+      }
+      return W.fetchImpl(url, init);
+    };
+    const retry = () => S.stepSelfUpdate(env, { id: run.id, replace: true },
+      { fetch: flaky, version: OLD, now, timeoutMs: failure === "timeout" ? 20 : 5000, exportWaitMs: 0, pollMs: 0 });
+    run = await retry();
+    const label = phase + " " + path + " " + failure;
+    ok(label + " preserves progress", run.phase === phase && run.cloudflareWait && run.copied === files &&
+      run.backup?.key === backup && Date.parse(run.waitUntil) === T0 + (failure === 429 ? 45000 : 15000));
+    const early = await retry();
+    ok(label + " waits without another request", early.waitUntil === run.waitUntil && attempts === 1);
+    for (let i = 0; i < 20 && (run.next || run.phase === "conflicts"); i++) {
+      if (run.waitUntil) now = Date.parse(run.waitUntil);
+      run = await retry();
+    }
+    if (failure === "persistent")
+      ok("lasting outage stops after three retries without pushing", attempts === 4 && run.phase === "failed" &&
+        run.code === "cloudflare_unavailable" && !run.waitUntil && W.repos[COPY].refs.main === before && W.cf.exportsStarted === 1);
+    else ok(label + " finishes with a single export", run.phase === "deploying" && !run.waitUntil &&
+      !run.cloudflareWait && W.cf.exportsStarted === 1 && W.repos[COPY].refs.main !== before);
+  }
   run = await fresh(w => { w.cf.settingsRefused = true; });
   ok("unreadable Worker settings stop the update", run.code === "worker_settings" && W.cf.buckets.size === 0);
   const binding = { name: "DB", type: "d1", id: "db-uuid-1" };

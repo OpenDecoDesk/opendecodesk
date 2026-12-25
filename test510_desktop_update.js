@@ -167,7 +167,7 @@ function macCopy(name) {
   t = program({ prepare: async () => { throw new Error("The download didn't match"); } });
   ok("a bad download: said, and the program carries on", (await t.p.install()).ok === false && t.events.length === 0 && /didn't match/.test(t.boxes[1].detail));
   ok("…keeps protection on and offers a manual download", t.boxes[1].detail.endsWith(BLOCKED_HINT) &&
-    /Keep antivirus protection on/.test(BLOCKED_HINT) && /Releases page/.test(BLOCKED_HINT) && !/pause|disable|turn off/i.test(BLOCKED_HINT));
+    /Keep antivirus protection on/.test(BLOCKED_HINT) && /Releases page/.test(BLOCKED_HINT) && /confirm the file is safe/.test(BLOCKED_HINT) && !/pause|disable|turn off|IT support/i.test(BLOCKED_HINT));
   t = program({ idle: false });
   ok("busy (a backup running): not now", (await t.p.install()).ok === false && !t.events.includes("quit") && /busy/.test(t.boxes[1].detail));
   t = program({ finish: () => { throw new Error("denied"); } });

@@ -1,3 +1,4 @@
+require("./testlib/steady-clock.js").startAt("2026-11-15T15:00:01Z");   // the last 12 months are 2026's (TODAY)
 const fs = require("fs");
 const { storefrontPage } = require("./testlib/storefront-page");
 const { may, lowest, pageLowest, asRole } = require("./testlib/roles");   // the built-in roles (functions/_lib/permissions.js)

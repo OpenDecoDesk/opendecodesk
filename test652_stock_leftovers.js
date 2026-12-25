@@ -62,12 +62,12 @@ const tick = (ms) => new Promise(r => setTimeout(r, ms || 40));
   await order("LAB", 1); await db.recordShippingLabel(d1, { orderId: "LAB", shippoTransactionId: "tx1", carrier: "USPS", service: "Ground", amount: 8.4, trackingNumber: "9400EXAMPLE1", labelUrl: "https://example.test/l.pdf" });
   await db.setTrackingNumbers(d1, ["LAB"], "9400EXAMPLE1");
   const label = () => q1("SELECT * FROM shipping_labels WHERE shippoTransactionId = 'tx1'"), tracking = () => q1("SELECT trackingNumber t FROM orders WHERE orderId = 'LAB'").t || "";
-  const month = new Date().toISOString().slice(0, 7), postage = async () => { const e = (await act({ action: "getAccountantExport", dateFrom: month + "-01", dateTo: month + "-28" })).body; return (e.summary || []).reduce((t, m) => t + Number(m.postage || 0), 0); };
-  const day = Number(new Date().toISOString().slice(8, 10)) <= 28;
-  if (day) ok("its postage is an expense", await postage() === 8.4, await postage());
+  // A few days each side of now: the books go by the business's own day, which near midnight isn't the UTC one.
+  const near = (days) => new Date(Date.now() + days * 864e5).toISOString().slice(0, 10), postage = async () => { const e = (await act({ action: "getAccountantExport", dateFrom: near(-3), dateTo: near(3) })).body; return (e.summary || []).reduce((t, m) => t + Number(m.postage || 0), 0); };
+  ok("its postage is an expense", await postage() === 8.4, await postage());
   r = await act({ action: "setLabelRefunded", org: "club", orderId: "LAB", labelId: label().id });
   ok("marked refunded: its tracking number is off the order too", r.status === 200 && r.body.changed && !!label().voidedAt && tracking() === "", r);
-  if (day) ok("…and the postage is off the books", await postage() === 0, await postage());
+  ok("…and the postage is off the books", await postage() === 0, await postage());
   ok("…in the audit log, with the amount", /"amount":8.4/.test(q1("SELECT detail d FROM audit_log WHERE action = 'label.refunded'") ? q1("SELECT detail d FROM audit_log WHERE action = 'label.refunded'").d : ""));
   r = await act({ action: "setLabelRefunded", org: "club", orderId: "LAB", labelId: label().id }); ok("again: nothing changes", r.status === 200 && r.body.changed === false);
   r = await act({ action: "setLabelRefunded", org: "club", orderId: "LAB", labelId: label().id, refunded: false }); ok("put back: it counts again, with its number", r.status === 200 && !label().voidedAt && tracking() === "9400EXAMPLE1", r);

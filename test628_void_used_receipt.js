@@ -4,6 +4,7 @@
 // books said on the inventory report and the tax packet's Part III. The same for a corrected sheet and for supplies. Real API,
 // database and page; every name is invented.
 process.env.TZ = "UTC";
+require("./testlib/steady-clock.js").startAt("2026-12-15T15:00:01Z");   // what is recorded "now" belongs to the 2026 this test looks at
 const { ok } = require("./testlib/check");
 const { budgetShop } = require("./testlib/budget-shop.js");
 

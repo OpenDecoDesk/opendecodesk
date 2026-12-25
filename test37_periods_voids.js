@@ -1,3 +1,4 @@
+require("./testlib/steady-clock.js").startAt("2026-12-15T15:00:01Z");   // what is recorded "now" belongs to the 2026 this test looks at
 const fs = require("fs");
 const { createD1 } = require("./testlib/d1-shim.js");
 

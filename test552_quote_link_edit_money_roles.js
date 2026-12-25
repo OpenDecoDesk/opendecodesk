@@ -143,14 +143,15 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
 
   // What the shop spends (recurring expenses recorded, blank prices to check) only with Expenses Read.
   who.books = await A.addUser(admin, await role("Books", { "settings.comms": "read", "finance.expenses": "read" }), "Bo Books", "bo@example.com");
+  // (An amount no time of day can look like: the answer searched for it holds time stamps.)
   const dayAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
-  d1._raw.exec(`INSERT INTO recurring_expenses (id, description, categoryId, amountCents, frequency, startDate, createdAt, updatedAt) VALUES (1, 'Example software', 1, 4321, 'monthly', '2026-01-01', 't', 't');
+  d1._raw.exec(`INSERT INTO recurring_expenses (id, description, categoryId, amountCents, frequency, startDate, createdAt, updatedAt) VALUES (1, 'Example software', 1, 9321, 'monthly', '2026-01-01', 't', 't');
     INSERT INTO blanks (id, name, vendor, createdAt, updatedAt) VALUES (1, 'Plain cap', 'Sample Supply', 't', 't');`);
-  for (const n of [1, 2]) d1._raw.exec(`INSERT INTO expenses (expenseDate, description, categoryId, amountCents, recurringId, createdAt, updatedAt) VALUES ('${dayAgo(n).slice(0, 10)}', 'Example software', 1, 4321, 1, '${dayAgo(n)}', '${dayAgo(n)}')`);
+  for (const n of [1, 2]) d1._raw.exec(`INSERT INTO expenses (expenseDate, description, categoryId, amountCents, recurringId, createdAt, updatedAt) VALUES ('${dayAgo(n).slice(0, 10)}', 'Example software', 1, 9321, 1, '${dayAgo(n)}', '${dayAgo(n)}')`);
   for (const [k, sees] of [["admin", true], ["books", true], ["seller", false], ["looker", false], ["clerk", false]]) {
     const r = await call({ action: "getPendingCommunications" }, who[k]);
     ok(`${k}: recurring expenses and the blank price reminder ${sees ? "are there" : "aren't"}`, r.status === 200 && (sees
-      ? r.body.recurringRecorded.length > 0 && r.body.recurringRecorded[0].amount === 43.21 && !!r.body.priceReminder
-      : same(r.body.recurringRecorded, []) && r.body.priceReminder === null && !/Example software|43\.21/.test(JSON.stringify(r.body))));
+      ? r.body.recurringRecorded.length > 0 && r.body.recurringRecorded[0].amount === 93.21 && !!r.body.priceReminder
+      : same(r.body.recurringRecorded, []) && r.body.priceReminder === null && !/Example software|93\.21/.test(JSON.stringify(r.body))));
   }
 })();

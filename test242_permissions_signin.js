@@ -1,3 +1,4 @@
+require("./testlib/steady-clock.js");   // sign-in limits count per clock minute and per 15 minutes
 const fs = require("fs");
 const { createD1 } = require("./testlib/d1-shim.js");
 const { makeAuth, request, answer } = require("./testlib/auth-harness");

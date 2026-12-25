@@ -189,6 +189,20 @@ const QTY_MESSAGE = "Each item's quantity must be a whole number from 1 to 50.";
   r = await edit(e5, { additions: [{ productId: "tee", size: "M", qty: 1 }] });
   ok("…and one more tee added makes 12 tees: the added line gets the break", r.status === 200 && (await row(e5, "M")).unitPrice === 18 && (await row(e5, "S")).unitPrice === 20);
 
+  {
+    // What the window shows before it is saved (priceOrderEdit): the same prices, and nothing written.
+    const id = (await sale([{ productId: "tee", size: "M", qty: 12 }, { productId: "cap", qty: 1 }])).orderId, lines = () => d1.q("SELECT id, productId, qty, lineTotalCents, cancelDate FROM order_items WHERE orderId = ? ORDER BY id", id), [tee, cap] = lines();
+    const edit1 = { removals: [{ itemId: cap.id }], updates: [{ itemId: tee.id, productId: "tee", size: "M", qty: 11 }], additions: [{ productId: "tee", size: "M", qty: 2 }] };
+    const file = () => JSON.stringify([lines(), d1.q("SELECT * FROM orders WHERE orderId = ?", id), d1.q("SELECT count(*) AS n FROM audit_log")]), was = file();
+    const p = await admin({ action: "priceOrderEdit", orderId: id, ...edit1 });
+    ok("priceOrderEdit: a price for the changed line and the new one, in that order", p.status === 200 && p.body.lineTotals.length === 2 && p.body.lineTotals.every(n => n > 0));
+    ok("…and nothing written: lines, order, activity log", file() === was);
+    globalThis.__role313 = "production"; const no = await admin({ action: "priceOrderEdit", orderId: id, ...edit1 }); globalThis.__role313 = "admin";
+    ok("…refused to a role that can't see an order's money", no.status === 403 && !/lineTotals/.test(JSON.stringify(no.body)));
+    const s = await admin({ action: "editOrder", orderId: id, ...edit1 }), now = lines().filter(l => !l.cancelDate).map(l => l.lineTotalCents / 100);
+    ok("…and the edit saves at those prices", s.status === 200 && JSON.stringify(now) === JSON.stringify(p.body.lineTotals));
+  }
+
   console.log("\n=== Saving a product's breaks: createProduct ===");
   const listed = async (productId) => ((await admin({ action: "listProducts" })).body.products || []).find(p => p.productId === productId) || null;
   ok("the breaks are stored in order, in cents", storedBreaks("tee") === '[{"minQty":12,"offCents":200},{"minQty":24,"offCents":350}]');

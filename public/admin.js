@@ -35266,7 +35266,7 @@ function showEditOrderModal(order, products, ctx){
         };
       });
 
-    const state = { rows, nextId: 0, originalTotal: order.total };
+    const state = { rows, nextId: 0, originalTotal: order.total }, asked = { key: "", wait: null };
     // Sales tax added on top of the prices is worked out by the server when the edit is saved, so
     // the running total here is the listed prices only — compare like with like.
     const taxOnTop = order.taxMode === "exclusive";
@@ -35299,14 +35299,15 @@ function showEditOrderModal(order, products, ctx){
 
     function calcRowTotal(row){
       if(asOrdered_(row)) return Number(row.originalLineTotal) || 0;
-      // A changed line or a new one is priced from the catalog, with the quantity break its product's pieces reach on the
+      if(row._priced && row._priced.key === asked.key) return row._priced.total;   // what the server will charge (askPrices_)
+      // Until the server has answered: a changed line or a new one is priced from the catalog, with the quantity break its product's pieces reach on the
       // whole order (db.js priceItem): off the price itself, not the add-ons.
       const prod = getProductById(row.productId), off = (base) => Math.min(base, breakOff_(prod));
       if(row.configurable) return row.qty * (prod ? cfgUnitPrice_(row, prod) - off(cfgBase_(prod, row.size, row.config && row.config.garmentColor)) : row.unitPrice);
       const custom = row._plainCustomCents && row.productId === row._origProductId ? row._plainCustomCents / 100 : 0;
       // A new line made from the customer's own design adds its add-on.
       const newCustom = prod && row.itemId == null && row.customDesign ? Number(prod.customDesignPrice) || 0 : 0;
-      const now = getPriceForProduct(prod, row.size, row.personalized), base = now.unitPrice || row.unitPrice;
+      const now = getPriceForProduct(prod, row.size, row.personalized), base = prod ? now.unitPrice : row.unitPrice;
       return row.qty * (base - off(base) + (prod ? now.personalizationFee : row.personalizationFee) + custom + newCustom);
     }
     function breakOff_(prod){
@@ -35343,9 +35344,9 @@ function showEditOrderModal(order, products, ctx){
     }
 
     function calcNewTotal(){
-      return order.shippingCost + state.rows.reduce((s, r) => s + (r._removed ? 0 : calcRowTotal(r)), 0);
+      return order.shippingCost - (Number(order.shippingDiscount) || 0) + (Number(order.rushFee) || 0) + state.rows.reduce((s, r) => s + (r._removed ? 0 : calcRowTotal(r)), 0);
     }
-    if(taxOnTop) state.originalTotal = calcNewTotal();
+    state.originalTotal = calcNewTotal();   // compared with what is drawn, so an order that wasn't touched shows no change
 
     function renderRows(tbody){
       tbody.innerHTML = "";
@@ -35445,7 +35446,8 @@ function showEditOrderModal(order, products, ctx){
     // changes takes the rate the order's lines have. No goods left on it: nothing to pay (its shipping goes too). A large
     // order discount is worked out again by the server, from what is then on the order: counted as gone here, so that a
     // refund never starts too high (updateSummary says so).
-    const largeAgain_ = () => Number(order.largeOrderDiscount) > 0 && state.rows.some(r => r._removed ? r.itemId != null : !asOrdered_(r)) ? Number(order.largeOrderDiscount) : 0;
+    // The codes come off what is left after it, so they are worked out again too: all of the order's discounts.
+    const largeAgain_ = () => Number(order.largeOrderDiscount) > 0 && state.rows.some(r => r._removed ? r.itemId != null : !asOrdered_(r)) ? Math.max(Number(order.largeOrderDiscount), Number(order.discountAmount) || 0) : 0;
     function costAfter_(){
       const goods = (order.items || []).filter(it => !it.cancelDate), sumOf = (k) => goods.reduce((t, it) => t + (Number(it[k]) || 0), 0);
       const rate = taxOnTop && sumOf("lineTotal") > 0 ? 1 + sumOf("tax") / sumOf("lineTotal") : 1;
@@ -35468,10 +35470,35 @@ function showEditOrderModal(order, products, ctx){
       return room ? room.loose - loose : 0;
     }
 
+    // What a changed line and a new one will cost is the server's word (the published prices, quantity breaks, add-ons,
+    // surcharge): asked for whenever the lines change, and drawn when it answers. Until then, or if it can't answer, the
+    // figures are the ones worked out here. asked: { key: the edit asked about, wait: its answer, while it is on its way }.
+    function askPrices_(){
+      if(!showMoney_) return;
+      const d = editDiff_(), key = d.updates.length || d.additions.length ? JSON.stringify([d.removals.map(r => r.itemId), d.updates, d.additions]) : "";
+      if(key === asked.key) return;
+      asked.key = key; asked.wait = null;
+      if(!key) return;
+      const wait = asked.wait = (async () => {
+        try{
+          const r = await adminApi_({ action: "priceOrderEdit", org: order.orgId, orderId: order.orderId, removals: d.removals.map(x => ({ itemId: x.itemId })), updates: d.updates, additions: d.additions });
+          if(asked.key !== key) return;
+          d.updateRows.concat(d.additionRows).forEach((row, i) => { row._priced = { key, total: Number(r.lineTotals[i]) || 0 }; });
+          updateSummary(overlay);
+        }catch(e){ /* the figures stay as worked out here; what is wrong with a line is said when it is saved */ }
+        finally{ if(asked.wait === wait) asked.wait = null; }
+      })();
+    }
+    function drawPrices_(){
+      state.rows.forEach((row, idx) => { const td = tbody.children[idx] && tbody.children[idx].querySelector(".eo-price"); if(td) td.textContent = adminMoney_(calcRowTotal(row)); });
+    }
+
     function updateSummary(overlay){
+      askPrices_();
+      drawPrices_();
       const inPayments = suggestRefunds_() / 100, large = largeAgain_();
       const moneyNote = overlay.querySelector("#editOrderMoneyNote");
-      if(moneyNote) moneyNote.textContent = !showMoney_ ? "" : [large ? `The ${adminMoney_(large)} large order discount is worked out again when you save. The refund and the credit here count it as gone; if some of it stays, Payments shows what is still to give back.` : "",
+      if(moneyNote) moneyNote.textContent = !showMoney_ ? "" : [large ? `This order's ${adminMoney_(large)} of discounts, with its large order discount, are worked out again when you save. The refund and the credit here count them as gone; if some of it stays, Payments shows what is still to give back.` : "",
         inPayments ? `${adminMoney_(inPayments)} of the card refund is in Payments already; saving only notes it on the line.` : ""].filter(Boolean).join(" ");
       const newTotal = calcNewTotal();
       const diff = Math.round((newTotal - state.originalTotal) * 100) / 100;
@@ -35607,7 +35634,6 @@ function showEditOrderModal(order, products, ctx){
         renderRows(tbody);
       } else if(field === "customerOwned"){
         row.customerOwned = el.checked;   // only the blank goes; the line is priced again, as any changed line is
-        renderRows(tbody);
       } else if(field === "size"){
         row.size = el.value;
         const prod = getProductById(row.productId);
@@ -35628,7 +35654,6 @@ function showEditOrderModal(order, products, ctx){
         renderRows(tbody);
       } else if(field === "persName"){
         row.persName = el.value;
-        return;
       } else if(field === "_refundReason"){
         row._refundReason = el.value;
         return;
@@ -35695,24 +35720,11 @@ function showEditOrderModal(order, products, ctx){
       updateSummary(overlay);
     });
 
-    function finish(requestPayment){
-      // A line of a product with choices needs a graphic somewhere, as on the shop's page — unless the product is
-      // decorated already (its printed transfers) or has no locations. Said here, before anything is sent.
-      const errEl = overlay.querySelector("#editOrderErr");
-      for(const [i, row] of state.rows.entries()){
-        if(row._removed || !row.configurable) continue;
-        const prod = getProductById(row.productId);
-        if(prod && !((row.config && row.config.locations) || []).length && !(prod.fixedTransfers || []).length && (prod.locations || []).length){
-          errEl.textContent = `Item ${i + 1} (${row.name}): Choose a graphic for at least one location.`;
-          errEl.style.display = "";
-          return;
-        }
-      }
-      errEl.style.display = "none";
-      // Build diff arrays
+    // The edit as it is sent: the lines taken off, changed and added.
+    function editDiff_(){
       const removals = [];
       const updates = [];
-      const additions = [];
+      const additions = [], updateRows = [], additionRows = [];   // …and the rows they come from
 
       for(const row of state.rows){
         if(row._removed && row.itemId != null){
@@ -35733,6 +35745,7 @@ function showEditOrderModal(order, products, ctx){
           // doesn't know it is never asked about it otherwise.
           const ownChanged = !!orig && !!orig.customerOwned !== !!row.customerOwned;
           if(changed || ownChanged){
+            updateRows.push(row);
             updates.push({
               itemId: row.itemId,
               productId: row.productId,
@@ -35745,6 +35758,7 @@ function showEditOrderModal(order, products, ctx){
             });
           }
         } else if(!row._removed && row.itemId == null){
+          additionRows.push(row);
           additions.push({
             productId: row.productId,
             size: row.size,
@@ -35757,6 +35771,39 @@ function showEditOrderModal(order, products, ctx){
           });
         }
       }
+      return { removals, updates, additions, updateRows, additionRows };
+    }
+
+    async function finish(requestPayment){
+      // A line of a product with choices needs a graphic somewhere, as on the shop's page — unless the product is
+      // decorated already (its printed transfers) or has no locations. Said here, before anything is sent.
+      const errEl = overlay.querySelector("#editOrderErr");
+      for(const [i, row] of state.rows.entries()){
+        if(row._removed || !row.configurable) continue;
+        const prod = getProductById(row.productId);
+        if(prod && !((row.config && row.config.locations) || []).length && !(prod.fixedTransfers || []).length && (prod.locations || []).length){
+          errEl.textContent = `Item ${i + 1} (${row.name}): Choose a graphic for at least one location.`;
+          errEl.style.display = "";
+          return;
+        }
+      }
+      errEl.style.display = "none";
+      // A price still being worked out is waited for (a little); one that changes what goes back, or what the customer is
+      // asked to pay, is looked at before it is saved.
+      if(asked.wait){
+        const figures = () => JSON.stringify([state.rows.map(r => r._removed && !r._refundTyped ? r._refundAmount : ""), requestPayment ? Math.round(calcNewTotal() * 100) : 0]);
+        const was = figures(), btns = ["#editOrderSave", "#editOrderPay"].map(q => overlay.querySelector(q)).filter(Boolean);
+        btns.forEach(b => { b.disabled = true; });
+        await Promise.race([asked.wait, new Promise(next => setTimeout(next, 5000))]);
+        btns.forEach(b => { b.disabled = false; });
+        if(!overlay.isConnected) return;
+        if(figures() !== was){
+          errEl.textContent = "The prices were just worked out, and what you see changed. Check it, then press the button again.";
+          errEl.style.display = "";
+          return;
+        }
+      }
+      const { removals, updates, additions } = editDiff_();
 
       // The typed message goes out with the payment request (#91); blank means the standard note.
       const bodyEl = overlay.querySelector("#editOrderEmailBody");

@@ -423,6 +423,8 @@ function makeGsMock(calls){ return async (url, opts) => {
   console.log("\n=== stripe-webhook.js: charge.refunded → setOrderRefunded ===");
   const refundBody = JSON.stringify({type:"charge.refunded", data:{object:{metadata:{orderId:"ORD-R1",orgId:"league-101"},amount_refunded:2300}}});
   const {header:rHeader} = makeStripeSignature("whsec_test", refundBody);
+  // The database as the refund code reads it: no failed refund noted, and the refund just recorded still stands.
+  const refundsDb = { prepare: () => ({ bind: () => ({ first: async () => null, all: async () => ({ results: [{ externalRef: "re_1" }] }), run: async () => ({ meta: { changes: 1 } }) }) }) };
   let setOrderRefundedCalled = false;
   let setOrderRefundedId = null;
   global.setOrderRefunded = async (db, orderId) => { setOrderRefundedCalled = true; setOrderRefundedId = orderId; };
@@ -432,7 +434,7 @@ function makeGsMock(calls){ return async (url, opts) => {
     : { json: async () => ({status:"ok"}) };
   await webhookHandler({
     request:{text:async()=>refundBody, headers:{get:(h)=>h==="stripe-signature"?rHeader:null}},
-    env:{DB:{}, STRIPE_WEBHOOK_SECRET:"whsec_test"}
+    env:{DB:refundsDb, STRIPE_WEBHOOK_SECRET:"whsec_test"}
   });
   console.log("setOrderRefunded called on D1:", setOrderRefundedCalled);
   console.log("setOrderRefunded called with correct orderId:", setOrderRefundedId === "ORD-R1");
@@ -577,12 +579,12 @@ function makeGsMock(calls){ return async (url, opts) => {
       piFetched = true;
       return { json: async () => ({id:"pi_123", metadata:{orderId:"ORD-R1", orgId:"league-101"}}) };
     }
-    if(String(url).includes("/v1/refunds")) return { json: async () => ({ data: [] }) };
+    if(String(url).includes("/v1/refunds")) return { json: async () => ({ data: [{ id: "re_1", amount: 2300, status: "succeeded", created: 1790000000 }] }) };
     return { json: async () => ({status:"ok"}) };
   };
   const whBare = await webhookHandler({
     request:{text:async()=>bareRefundBody, headers:{get:(h)=>h==="stripe-signature"?brHeader:null}},
-    env:{DB:{}, STRIPE_WEBHOOK_SECRET:"whsec_test", SIGNING_SECRET:"test-signing-secret", STRIPE_SECRET_KEY:"sk_test_fake"}
+    env:{DB:refundsDb, STRIPE_WEBHOOK_SECRET:"whsec_test", SIGNING_SECRET:"test-signing-secret", STRIPE_SECRET_KEY:"sk_test_fake"}
   });
   console.log("PaymentIntent fetched to resolve metadata:", piFetched);
   console.log("setOrderRefunded called on D1 with recovered orderId:", !!(brD1Written && brD1OrderId === "ORD-R1"));

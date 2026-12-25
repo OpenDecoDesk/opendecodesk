@@ -1,5 +1,6 @@
 // Incremental companion to d1-backup.sh. Only the final inventory marks a complete snapshot.
 // Restore to a new local directory. Remote object names are data, never local paths.
+import { retention } from "./file-retention.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { get } from "node:https";
 import { mkdir, writeFile, readFile, lstat, rename, unlink } from "node:fs/promises";
@@ -35,17 +36,17 @@ export function storage(env, send = fetch, sleep = pause) {
   const bucket = b => /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(b);
   check(account && token && bucket(dest), "Set Cloudflare credentials and a valid private backup bucket");
   const root = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account) + "/r2/buckets/";
-  async function request(b, path, body, binary = false) {
+  async function request(b, path, body, binary = false, method = body ? "PUT" : "GET") {
     const headers = { Authorization: "Bearer " + token, "Accept-Encoding": "identity" };
     if (body) headers["Content-Type"] = "application/octet-stream";
     const transport = binary && b !== dest && send === fetch ? rawObject : send;
-    // Only GETs and repeatable PUTs to the same archive key come through here.
+    // Retry reads and repeatable archive uploads. Replan cleanup on the next run after a failed deletion.
     for (let attempt = 0; ; attempt++) {
       if (send === fetch) await sleep(300);
       let delay = 1000 * 2 ** attempt;
       let failure;
       try {
-        const r = await transport(root + b + "/" + path, { method: body ? "PUT" : "GET", headers, body,
+        const r = await transport(root + b + "/" + path, { method, headers, body,
           redirect: "error", signal: AbortSignal.timeout(120000) });
         if (r.ok) return binary ? { headers: r.headers, data: Buffer.from(await r.arrayBuffer()) } : await r.json();
         await r.body?.cancel();
@@ -61,7 +62,7 @@ export function storage(env, send = fetch, sleep = pause) {
             !["ETIMEDOUT", "ECONNRESET", "EAI_AGAIN"].includes(e.code)) throw e;
         failure = e;
       }
-      if (attempt >= 3 || delay > 120000) throw failure;
+      if (method === "DELETE" || attempt >= 3 || delay > 120000) throw failure;
       await sleep(delay);
     }
   }
@@ -96,6 +97,7 @@ export function storage(env, send = fetch, sleep = pause) {
     check(managed?.enabled === false && Array.isArray(custom?.domains), "Cannot verify backup bucket privacy");
   }
   async function preflight() {
+    check(["", "off", "preview", "apply"].includes(env.R2_FILE_RETENTION || ""), "Use off, preview or apply for R2_FILE_RETENTION");
     await destination();
     const sources = env.R2_BACKUP_BUCKETS?.split(",").map(s => s.trim());
     check(sources?.every(bucket) && new Set(sources).size === sources.length && !sources.includes(dest),
@@ -133,7 +135,22 @@ export function storage(env, send = fetch, sleep = pause) {
     }
     const inventory = base + "snapshots/" + stamp + ".json.gz";
     await api(dest, objectPath(inventory), gzipSync(JSON.stringify({ db, stamp, sources, entries })));
-    return { inventory, copied, total: entries.length };
+    const result = { inventory, copied, total: entries.length };
+    const mode = env.R2_FILE_RETENTION;
+    if (mode && mode !== "off") {
+      result.retention = await retention({
+        db, stamp, mode, list: prefix => list(dest, prefix),
+        async read(key) {
+          const { data } = await request(dest, objectPath(key), undefined, true);
+          return JSON.parse(gunzipSync(data));
+        },
+        async remove(key) {
+          const r = await request(dest, objectPath(key), undefined, false, "DELETE");
+          check(r.success === true, "R2 refused file cleanup");
+        },
+      });
+    }
+    return result;
   }
   async function restore(inventory, dir) {
     const match = /^([a-zA-Z0-9_-]+)\/files\/snapshots\/(\d{4}-\d\d-\d\dT\d{6}Z)\.json\.gz$/.exec(inventory);

@@ -11,6 +11,7 @@ const { createHash } = require("node:crypto");
   assert.match(workflow, /vars\.R2_BACKUP_BUCKETS/);
   const env = { CLOUDFLARE_ACCOUNT_ID: "acct", CLOUDFLARE_API_TOKEN: "example", BACKUP_BUCKET: "private",
     R2_BACKUP_BUCKETS: "images, receipts, designs" };
+  const deleted = [];
   const saved = new Map(), live = {
     images: new Map([["a/b #1.jpg", Buffer.from([0, 255, 12])], ["other", Buffer.from("B")]]),
     receipts: new Map([["a/b #1.jpg", Buffer.from("receipt")]]), designs: new Map(),
@@ -30,11 +31,17 @@ const { createHash } = require("node:crypto");
     if (action === "objects") {
       const rows = [...store].filter(([key]) => key.startsWith(u.searchParams.get("prefix") || ""));
       const at = Number(u.searchParams.get("cursor"));
-      return response(rows.slice(at, at + 1).map(([key, data]) => ({ key, size: data.length, etag: Buffer.isBuffer(data) ? tag(data) : "huge",
+      return response(rows.slice(at, at + 1).map(([key, data]) => ({ key, size: data.length, last_modified: "2026-12-14T03:00:00Z", etag: Buffer.isBuffer(data) ? tag(data) : "huge",
         custom_metadata: { name: "Original file" }, http_metadata: { contentType: "image/jpeg" } })),
         { is_truncated: at + 1 < rows.length, cursor: badCursor ? "" : String(at + 1) });
     }
     const key = decodeURIComponent(action.slice("objects/".length));
+    if (init.method === "DELETE") {
+      assert.equal(bucket, "private");
+      assert.ok(saved.delete(key));
+      deleted.push(key);
+      return response(null);
+    }
     if (init.method === "PUT") {
       assert.equal(bucket, "private");
       if (failPut) return new Response("", { status: 503 });
@@ -109,6 +116,28 @@ const { createHash } = require("node:crypto");
   live.designs.set("huge", { length: 300000001 });
   await assert.rejects(run(13), /300 MB.*designs\/huge/);
   live.designs.delete("huge");
+  assert.equal(next.retention, undefined);
+  live.images.delete("a/b #1.jpg");
+  env.R2_FILE_RETENTION = "preview";
+  const preview = await client.backup("shop", "2027-02-01T030000Z");
+  assert.deepEqual(preview.retention, { mode: "preview", kept: 2, expired: 2, files: 1, bytes: 3 });
+  assert.equal(deleted.length, 0);
+  env.R2_FILE_RETENTION = "apply";
+  let attempts = 0;
+  const blocked = storage(env, async (url, init) => {
+    if (init.method !== "DELETE") return send(url, init);
+    attempts++;
+    return new Response("", { status: 503 });
+  }, async () => {});
+  await assert.rejects(blocked.backup("shop", "2027-02-02T030000Z"), /503/);
+  assert.equal(attempts, 1); // a failed deletion must trigger a fresh plan on the next run
+  assert.equal(deleted.length, 0);
+  const applied = await client.backup("shop", "2027-02-03T030000Z");
+  assert.deepEqual(applied.retention, { mode: "apply", kept: 4, expired: 2, files: 1, bytes: 3 });
+  assert.equal(deleted.length, 3);
+  assert.ok(deleted[0].includes("/snapshots/") && deleted[1] === next.inventory && deleted[2].includes("/objects/"));
+  assert.ok(saved.has(first.inventory) && saved.has(preview.inventory));
+  delete env.R2_FILE_RETENTION; // shell fixture exercises the default, without cleanup
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "odd-restore-"));
   try {
     const dir = path.join(tmp, "old");
@@ -155,7 +184,7 @@ const { createHash } = require("node:crypto");
     await assert.rejects(interrupted.restore(first.inventory, partial), /503/);
     assert.deepEqual(downloads.splice(0), [0, 1, 2, 2, 2, 2]);
     assert.ok(!fs.existsSync(path.join(partial, "inventory.json")));
-    await assert.rejects(client.restore(next.inventory, partial), /matching partial/);
+    await assert.rejects(client.restore(preview.inventory, partial), /matching partial/);
     fs.writeFileSync(path.join(partial, entries[1].version), "Z");
     block = false;
     assert.equal((await interrupted.restore(first.inventory, partial)).verified, 3);

@@ -95,7 +95,7 @@ const ok = (m, c) => console.log(m + ":", !!c);
     ["threadDelete_", "hoopDelete_", "abortReasonDelete_", "graphicDelete_"].every(f => new RegExp(`data-need="[a-z]+\\.[A-Za-z]+:full" data-admin-action="${f}"`).test(adminJs)) &&
     tagged(/data-need="catalog\.designs:full" data-org="\$\{escapeHtml\(orgId\)\}" data-did="[^"]*" data-admin-action="deleteDesign_"/) &&
     tagged(/data-loc-del="\$\{l\.id\}" data-need="catalog\.locations:full"/) && tagged(/data-pc-del="\$\{escapeHtml\(c\.key\)\}" data-need="catalog\.categories:full"/));
-  ok("Order popups: recording a payment needs Edit, a refund Full; voiding the order Full", tagged(/data-need="orders\.payments:edit" style="border-top:1px solid #e5e7eb;padding-top:14px;margin-bottom:14px;">\n\s*<div[^>]*>Record payment/) &&
+  ok("Order popups: recording a payment needs Edit, a refund Full; voiding the order Full", tagged(/data-need="orders\.payments:edit"\$\{o\.voidedAt \? " hidden" : ""\} style="border-top:1px solid #e5e7eb;padding-top:14px;margin-bottom:14px;">\n\s*<div[^>]*>Record payment/) &&
     tagged(/data-need="orders\.payments:full" style="border-top:1px solid #e5e7eb;padding-top:14px;margin-bottom:14px;">\n\s*<div[^>]*>Record refund/) && tagged(/data-need="orders\.details:full" data-admin-action="deleteTransaction"/));
   ok("Blanks, transfers, money, reconcile, books: voids, write-offs, deletes and reopening need Full",
     tagged(/data-need="inventory\.blanks:full" data-admin-action="voidBlankMovement_"/) && tagged(/data-need="inventory\.transfers:full" data-admin-action="transferWriteOff_"/) && tagged(/data-need="finance\.money:full" data-kind=/) &&

@@ -13,6 +13,9 @@ import { verificationExpired, isOwnVerifyImage } from "../_lib/verifyLinks.js";
 // "not available" answer, and nothing can be approved or uploaded through them.
 const VERIFY_OFF_MSG = "Design approval isn't available right now. Please contact us about your order.";
 
+// The order was voided after its proof went out: nothing is approved any more.
+const VOIDED_MSG = "This order was cancelled, so there's nothing to approve. Contact us if you have a question.";
+
 export async function onRequestGet(context) {
   const { request, env } = context;
   if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
@@ -26,6 +29,7 @@ export async function onRequestGet(context) {
   if (row.status === "pending" && verificationExpired(row)) {
     return jsonResponse({ status: "error", message: "This link has expired — contact us for a new one." }, 410);
   }
+  if (row.status === "pending" && row.orderVoidedAt) return jsonResponse({ status: "error", message: VOIDED_MSG }, 410);
 
   // Fetch org for branding — fail gracefully if missing
   let orgName = row.orgId, orgAccent = "#1d4ed8";
@@ -79,6 +83,7 @@ export async function onRequestPost(context) {
   if (verificationExpired(row)) {
     return jsonResponse({ status: "error", message: "This link has expired — contact us for a new one." }, 410);
   }
+  if (row.orderVoidedAt) return jsonResponse({ status: "error", message: VOIDED_MSG }, 410);
 
   const respondedAt = new Date().toISOString();
   const updated = await respondToDesignVerification(env.DB, token, {

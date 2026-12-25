@@ -854,6 +854,8 @@ function sampleOrder_({ example = "shipping", method = "Check", paid = false, sa
     paid, paidAt: paid ? now : "" };
 }
 
+const VOID_CLOSED_WORK_ = new Set(["startRun", "markManufacturedOnMachine", "markHoopingDone", "makeTransferLine", "makeDecoratedLine", "setTransfersApplied",
+  "setDecorationStarted", "saveOrderItemDesign", "saveOrderItemFile"]);
 const CATALOG_ADMIN_ACTIONS = new Set([
   "createOrg", "updateOrg", "listOrgsAdmin", "setupOrgDomain", "getOrgDomainStatus", "previewDeliveryDates",
   "listProducts", "createProduct", "updateProduct", "applyDesignToProducts", "setProductVisible", "setProductOrder", "createProductVersion", "copyProductVersionSettings", "separateProductVersion", "copyProductsFromOrg", "importProducts", "importBlanks", "getBlanksToOrder",
@@ -1809,6 +1811,17 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (d.getTime() > Date.now() + 5 * 60000) return { error: "That's in the future — pick when it happened." };
     if (d < new Date("2020-01-01T00:00:00Z")) return { error: "That date is too far back." };
     return { at: d.toISOString() };
+  };
+  // A voided order is closed: no payment, discount, step, date, line or shipping is put on it any more. What stays is what
+  // sets its money right (a refund, voiding an entry, an entry's date or account) and finishing a machine run already going.
+  // voidedNo_(order): the refusal, or null. voidedLineNo_: the same for an action that knows only the order's number or a
+  // line's. Several orders at once: the voided ones are left out. test660 lists every order action by which of these it does.
+  const voidedNo_ = (o, more = "") => o && o.voidedAt ? jsonResponse({ status: "error", message: "This order is voided" + (more || ", so it can't be changed") + "." }, 409) : null;
+  const voidedLineNo_ = async (orderId, itemId) => {
+    const line = Number(itemId) || 0;
+    if (!orderId && !line) return null;
+    return voidedNo_(await env.DB.prepare(line
+      ? "SELECT o.voidedAt FROM order_items i JOIN orders o ON o.orderId = i.orderId WHERE i.id = ?" : "SELECT voidedAt FROM orders WHERE orderId = ?").bind(line || String(orderId)).first());
   };
   const periodGuard = async (b) => {
     const months = [], tz = await bizZone_();
@@ -3931,6 +3944,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // source of truth for "paid"), rather than flipping a flag nothing backs up.
     const before = await getOrderById(env.DB, body.orderId);
     if (!before) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    { const no = voidedNo_(before, ", so no payment can be recorded on it. A refund still can"); if (no) return no; }
     // When the money came in (date and time, default now): the payment's date and the order's paid date.
     const when = actionTime(body);
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
@@ -3945,6 +3959,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     const order = await getOrderById(env.DB, body.orderId);
     const paidAt = (order && order.paidAt) || new Date().toISOString();
+    if (!tookRow) { const no = voidedNo_(order, ", so no payment can be recorded on it. A refund still can"); if (no) return no; }   // voided just now
     if (!tookRow) return jsonResponse({ status: "ok", alreadyPaid: !!(order && order.paid), amountRecorded: 0 });
     const receipt = body.emailReceipt === false ? null : await emailReceipt_(order, paymentId, when ? when.at : null);
     audit({ orgId: body.org, orderId: body.orderId, action: "order.marked_paid", detail: { paidAt, amountRecorded: recorded } });
@@ -4070,10 +4085,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     // Recorded once per Save (requestKeyOf): the same request again — a double click, a retry — changes nothing.
     const requestKey = requestKeyOf(body, "payment");
-    const inserted = await alreadyRecorded(requestKey) ? 0
-      : await addOrderPayment(env.DB, orderId, amount, note, "", { method, reference, receivedAt: when ? when.receivedAt : undefined, accountId, ...(requestKey ? { requestKey } : {}) });
-    if (!inserted && requestKey) {
+    const again = await alreadyRecorded(requestKey);
+    if (!again) { const no = voidedNo_(before, ", so no payment can be recorded on it. A refund still can"); if (no) return no; }
+    const inserted = again ? 0
+      : await addOrderPayment(env.DB, orderId, amount, note, "", { method, reference, receivedAt: when ? when.receivedAt : undefined, accountId, notVoided: true, ...(requestKey ? { requestKey } : {}) });
+    if (!inserted) {   // recorded before, or the order was voided just now
       const same = await getOrderById(env.DB, orderId);
+      if (!(requestKey && await alreadyRecorded(requestKey))) { const no = voidedNo_(same, ", so no payment can be recorded on it. A refund still can"); if (no) return no; }
       return jsonResponse({ status: "ok", orderId, duplicate: true,
         amountReceived: same.amountReceived, refundedAmount: same.refundedAmount, netReceived: same.netReceived, balanceDue: same.balanceDue,
         discountAmount: same.discountAmount, discountNote: same.discountNote,
@@ -4502,6 +4520,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const note = String(body.note || "").trim().slice(0, 500);
     const before = await getOrderById(env.DB, orderId);
     if (!before) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    { const no = voidedNo_(before); if (no) return no; }
     // A manual discount and discount codes don't mix (phase 6): the codes' discount is worked out from the codes, so a
     // typed one would overwrite it. Take the code off first (removeOrderDiscountCode).
     if (before.discountCode) return jsonResponse({ status: "error", message: ORDER_HAS_CODE_MSG_ }, 409);
@@ -5206,8 +5225,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     const customerId = customerIdOf_(body.customerId);
     if (customerId === false) return jsonResponse({ status: "error", message: "That customer isn't valid. Pick one from the list." }, 400);
     return customersReady_(async () => {
-      const order = await env.DB.prepare("SELECT orgId, customerId FROM orders WHERE orderId = ?").bind(orderId).first();
+      const order = await env.DB.prepare("SELECT orgId, customerId, voidedAt FROM orders WHERE orderId = ?").bind(orderId).first();
       if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+      { const no = voidedNo_(order); if (no) return no; }
       if (customerId) {
         const row = await customerRow_(customerId);
         if (!row) return customerNotFound_();
@@ -6404,6 +6424,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     const order = body.orderId ? await getOrderById(env.DB, String(body.orderId)) : null;
     if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    { const no = voidedNo_(order); if (no) return no; }
     const why = workCleared(order) || order.digitalOnly ? stagePrereqError(order, "blankOrdered") : "";
     if (why) return jsonResponse({ status: "error", message: `Can't use blanks from stock: ${why}.` }, 409);
     const when = actionTime(body);
@@ -6424,6 +6445,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     const order = body.orderId ? await getOrderById(env.DB, String(body.orderId)) : null;
     if (!order || (body.org && order.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    { const no = voidedNo_(order); if (no) return no; }
     let res;
     try { res = await releaseSetAsideStock(env.DB, order.orderId); }
     catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
@@ -6595,6 +6617,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     { const locked = await periodGuard(body); if (locked) return locked; }
     if (!body.org || !body.sheetRow) return jsonResponse({ status: "error", message: "Pick a shop and an order." }, 400);
+    { const no = await voidedLineNo_(null, body.sheetRow); if (no) return no; }
     const when = actionTime(body);
     if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
     if (when) {
@@ -6773,6 +6796,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const working = !!own.detail.save.todo && Date.now() - Date.parse(own.at) < 60000;
       return ownSave_(working ? await waitForSave_(own, 3) : own, working);
     }
+    { const no = voidedNo_(order); if (no) return no; }
     {
       const clash = clashOf_("order", body.seen && !pricesOnly ? await orderChangedSince(env.DB, order, body.seen, ["items"], {}, { save, saved: null }) : null);
       if (clash) {   // what changed may be this very save, sent twice, that went in between the two reads above
@@ -7007,6 +7031,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     if (!body.org || !body.orderId) return jsonResponse({ status: "error", message: "Pick a shop and an order." }, 400);
+    { const no = await voidedLineNo_(body.orderId); if (no) return no; }
     await setTrackingNumbers(env.DB, [body.orderId], body.trackingNumber || "");
     audit({ orgId: body.org, orderId: body.orderId, action: "order.tracking_set",
       detail: { trackingNumber: body.trackingNumber || "" } });
@@ -7063,6 +7088,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (CATALOG_ADMIN_ACTIONS.has(body.action)) {
     const denied = await requireAdmin(env, host, body.key, request, "Not available here.", ACTION_PERM_[body.action]);
     if (denied) return denied;
+    // Work isn't started or marked made on a voided order, nor a file added to one. A run already going is finished or
+    // aborted as ever (the piece was sewn), and what was started can be taken back.
+    if (VOID_CLOSED_WORK_.has(body.action) && body.applied !== false && body.on !== false) { const no = await voidedLineNo_(body.orderId, body.itemId); if (no) return no; }
     if (typeof env.DB.forgetSettings === "function") env.DB.forgetSettings();   // what is saved here is built on the settings as they are now
     { const vbad = await checkVendors_(); if (vbad) return vbad; }
 
@@ -11464,6 +11492,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     for (const orderId of orderIds) {
       const order = loaded.get(orderId);
       if (!order) { skipped++; skippedReasons.push(orderId + ": not found"); continue; }
+      if (order.voidedAt) { skipped++; skippedReasons.push(orderId + ": voided"); continue; }
       if (!order.contact || !order.contact.includes("@")) {
         skipped++; skippedReasons.push(orderId + ": no email"); continue;
       }
@@ -11570,7 +11599,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // address isn't stamped "US".
     const usFormats = (await getLocaleSettings(env.DB)).country === "US";
     // The window shows no phone and no country, so those stay as they are on file (a page opened earlier sends "US" anywhere).
-    const cur = await env.DB.prepare("SELECT shippingCostCents, shippingAddress, totalWeightOz, shippingMethod, parcelLength, parcelWidth, parcelHeight FROM orders WHERE orderId=?").bind(orderId).first();
+    const cur = await env.DB.prepare("SELECT voidedAt, shippingCostCents, shippingAddress, totalWeightOz, shippingMethod, parcelLength, parcelWidth, parcelHeight FROM orders WHERE orderId=?").bind(orderId).first();
+    { const no = voidedNo_(cur); if (no) return no; }
     let curAddr = null; try { curAddr = cur && cur.shippingAddress ? JSON.parse(cur.shippingAddress) : null; } catch (e) { curAddr = null; }
     const had = curAddr && typeof curAddr === "object" ? curAddr : {};
     const ac = cleanShippingAddress({ ...addr, phone: addr.phone === undefined ? had.phone : addr.phone, country: had.country || (usFormats ? "US" : "") }, usFormats ? "US" : "OTHER");
@@ -11628,6 +11658,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!env.DB) return jsonResponse({ status: "error", message: "The server isn't set up correctly." }, 500);
     const orderId = String(body.orderId || "").trim();
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
+    { const no = await voidedLineNo_(orderId); if (no) return no; }
     const amount = Math.max(0, Number(body.amount) || 0);
     await setShippingPaidAmount(env.DB, orderId, amount);
     return jsonResponse({ status: "ok", orderId, shippingPaidAmount: amount });
@@ -11793,6 +11824,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!ORDER_ID_RE.test(orderId)) return jsonResponse({ status: "error", message: "That isn't an order number." }, 400);
     const order = await getOrderById(env.DB, orderId);
     if (!order) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    { const no = voidedNo_(order); if (no) return no; }
     const NAMES = { placedAt: "The order date", blankOrderedAt: "Blank ordered", blankReceivedAt: "Blank received", digitizingCompleteAt: "Digitizing complete",
       designApprovedAt: "Design approved", manufacturedAt: "Manufactured", qaPackedAt: "QA and packed", readyForPickupAt: "Ready for pickup", shippedAt: "Shipped", deliveredAt: "Delivered", completedAt: "Completed" };
     const changes = {};
@@ -11882,6 +11914,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const placedAt = parsed.toISOString();
     const prevOrder = await getOrderById(env.DB, orderId);
     if (!prevOrder) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    { const no = voidedNo_(prevOrder); if (no) return no; }
     const auditErr = await auditStrict({ orgId: prevOrder.orgId, orderId, action: "order.date_changed",
       detail: { from: prevOrder.placedAt, to: placedAt } });
     if (auditErr) return auditErr;
@@ -11899,6 +11932,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (raw && !isRealDay(raw)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
     const prev = await getOrderById(env.DB, orderId);
     if (!prev) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    { const no = voidedNo_(prev); if (no) return no; }
     const dueDate = await setOrderDueDate(env.DB, orderId, raw || null);
     audit({ orgId: prev.orgId, orderId, action: "order.due_date_set", detail: { from: prev.dueDate || "", to: dueDate || "" } });
     return jsonResponse({ status: "ok", orderId, dueDate: dueDate || "" });
@@ -11914,7 +11948,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!orderIds.length) return jsonResponse({ status: "error", message: "Pick at least one order." }, 400);
     if (orderIds.length > BULK_ORDERS_MAX) return jsonResponse({ status: "error", message: `That's too many orders at once. Pick up to ${BULK_ORDERS_MAX}.` }, 400);
     // The due dates before, for the audit: one read for the lot, not a full order read each.
-    const { results: prevRows } = await env.DB.prepare("SELECT orderId, orgId, dueDate FROM orders WHERE orderId IN (SELECT value FROM json_each(?))")
+    const { results: prevRows } = await env.DB.prepare("SELECT orderId, orgId, dueDate FROM orders WHERE voidedAt IS NULL AND orderId IN (SELECT value FROM json_each(?))")
       .bind(JSON.stringify(orderIds)).all();
     const prevById = byId_();
     for (const r of prevRows) prevById[r.orderId] = r;

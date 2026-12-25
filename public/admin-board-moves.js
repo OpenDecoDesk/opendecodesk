@@ -897,9 +897,9 @@
       if (a.act === "showPaymentsModal") {
         const sub = [{ label: "💰 Payments…", act: a.act, data: a.data }];
         if (adminCan_("orders.payments", "edit")) {
-          sub.push({ label: "Record a payment…", act: a.act, data: { section: "payment" } }, { label: "Discount…", act: a.act, data: { section: "discount" } });
-          if (adminFeatureOn_("discounts")) sub.push({ label: "Discount code…", act: a.act, data: { section: "code" } });
-          if (adminFeatureOn_("giftCards")) sub.push({ label: "Gift card…", act: a.act, data: { section: "giftcard" } });
+          if (!fo.voidedAt) sub.push({ label: "Record a payment…", act: a.act, data: { section: "payment" } }, { label: "Discount…", act: a.act, data: { section: "discount" } });
+          if (!fo.voidedAt && adminFeatureOn_("discounts")) sub.push({ label: "Discount code…", act: a.act, data: { section: "code" } });
+          if (!fo.voidedAt && adminFeatureOn_("giftCards")) sub.push({ label: "Gift card…", act: a.act, data: { section: "giftcard" } });
           sub.push({ label: "Refund…", act: a.act, data: { section: "refund" } });
           groups.payment.push({ label: "💰 Payments", sub });
         } else groups.payment.push(sub[0]);

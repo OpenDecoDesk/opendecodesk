@@ -793,7 +793,10 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
     let n = 0; const diff = [], lost = [], shape = [], prim = [], moreBad = [];
     const usableBtn = (b) => (!b.dataset.need || w.adminPermOk_(b.dataset.need)) && !b.disabled;
     const NOTE = /^(Cancelled|Unpaid|Pay on delivery|All stages ✓|Downloads only|Completed .+|Invoice sent[\s\S]*)$/;
+    // A voided order is closed since then (test660): what it offers is checked by itself, below.
+    const voidOffers = new Set(["showPaymentsModal", "reorderOrder_", "showOrderDigitizing_", "labelRefunded_", "reprintLabel", "setLineItemRefund"]), voidMore = [];
     for (const [org, o0] of list) for (const o of variants(o0)) {
+      if (o.voidedAt) { voidMore.push(...w.orderActionList_(org, o, false).filter(a => a && a.act && !voidOffers.has(a.act)).map(a => o.orderId + " " + a.act)); continue; }
       n++;
       // What the stacked cell offered: orderActionList_'s cell pieces, still exactly the frozen cell's markup.
       const cellPieces = w.orderActionList_(org, o, true).filter(a => a && a.cell === "action").map(a => a.html).join("");
@@ -836,6 +839,7 @@ window.frozenActionCell_ = frozenActionCell_; window.frozenTrackingCell_ = froze
       if (!!more !== (others.length > 0) || (more && (more.dataset.adminAction !== "openOrderMenu_" || more.dataset.order !== o.orderId || more.getAttribute("aria-label") !== "Actions for order " + o.orderId)))
         moreBad.push(o.orderId + (more ? " ⋯" : " no ⋯") + " / " + others.slice(0, 2).join(","));
     }
+    ok(`${role}: a voided order offers its Payments, papers, digitizing costs and Reorder, and nothing that goes on with it (${voidMore.slice(0, 4).join("; ") || "none"})`, voidMore.length === 0);
     ok(`${role}: the actions the Action cell offered, and the tracking and invoice cells, are what they were before, for ${n} orders (${diff.slice(0, 3).join("; ") || "all the same"})`, n >= 100 && diff.length === 0);
     ok(`${role}: every button the old Action cell showed, and every step of its dropdown, is on the row's ⋯ menu (${lost.slice(0, 3).join("; ") || "all"})`, lost.length === 0);
     ok(`${role}: the Action cell is the old cell's state notes, then one primary at most and the ⋯ (${shape.slice(0, 3).join("; ") || "all"})`, shape.length === 0);

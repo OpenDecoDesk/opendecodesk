@@ -34,7 +34,7 @@ function fakeWorld() {
   const copyFiles = { "a.js": "A1", "b.js": "B1", "c.js": "C-mine", "gone.js": "G", "run.sh": "echo 1", "functions/_lib/version.js": vjs(OLD), "wrangler.toml": "W-own database id", "own.txt": "mine" };
   repos["OpenDecoDesk/opendecodesk"] = { refs: { ["web-v" + OLD]: commitOf(treeOf(oldFiles)), ["web-v" + NEW]: commitOf(treeOf(newFiles)) } };
   repos[COPY] = { refs: { main: commitOf(treeOf(copyFiles), [], "Initial commit") } };
-  const cf = { r2On: false, buckets: new Set(), objects: new Map(), secrets: {}, exportPolls: 0, exportsStarted: 0, d1Refused: false, sql: "CREATE TABLE t (x);\nINSERT INTO t VALUES (1);\n" };
+  const cf = { bindings: [{ name: "OTHER", type: "d1", id: "x" }, { name: "DB", type: "d1", id: "db-uuid-1" }], r2On: false, buckets: new Set(), objects: new Map(), secrets: {}, exportPolls: 0, exportsStarted: 0, d1Refused: false, sql: "CREATE TABLE t (x);\nINSERT INTO t VALUES (1);\n" };
   const calls = [];
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const cfOk = (result) => json(200, { success: true, errors: [], result });
@@ -86,7 +86,12 @@ function fakeWorld() {
         const name = JSON.parse(body).name; if (cf.buckets.has(name)) return json(409, { success: false, errors: [{ code: 10004, message: "The bucket you tried to create already exists." }] });
         cf.buckets.add(name); return cfOk({ name });
       }
-      if (p === "/accounts/acct-1/d1/database") return cf.d1Refused ? json(403, { success: false, errors: [{ code: 10000, message: "Authentication error" }] }) : cfOk([{ name: "opendecodesk-db", uuid: "db-uuid-1" }, { name: "other", uuid: "x" }]);
+      if (p === "/accounts/acct-1/d1/database/db-uuid-1/query" && method === "POST") {
+        if (cf.d1Refused) return json(403, { success: false, errors: [{ message: "Authentication error" }] });
+        const { sql, params } = JSON.parse(body);
+        const results = cf.db ? cf.db.q(sql, ...params) : [{ matched: 1 }];
+        return cfOk([{ success: true, results }]);
+      }
       if (p === "/accounts/acct-1/d1/database/db-uuid-1/time_travel/bookmark") return cfOk({ bookmark: "00000001-bookmark" });
       if (p === "/accounts/acct-1/d1/database/db-uuid-1/export" && method === "POST") {
         const b = JSON.parse(body);
@@ -100,7 +105,7 @@ function fakeWorld() {
         if (!cf.buckets.has(bucket)) return json(404, { success: false, errors: [{ code: 10006, message: "The specified bucket does not exist." }] });
         cf.objects.set(bucket + "/" + decodeURIComponent(key), Buffer.from(body).toString()); return cfOk({ key });
       }
-      if (p === "/accounts/acct-1/workers/scripts/opendecodesk/settings") return cfOk({ bindings: [] });
+      if (p === "/accounts/acct-1/workers/scripts/opendecodesk/settings") return cf.settingsRefused ? json(403, { success: false }) : cfOk({ bindings: cf.bindings });
       if (p === "/accounts/acct-1/workers/scripts/opendecodesk/secrets" && method === "PUT") { const b = JSON.parse(body); cf.secrets[b.name] = b.text; return cfOk({ name: b.name }); }
       if (p.startsWith("/accounts/acct-1/workers/scripts/opendecodesk/secrets/") && method === "DELETE") { const nm = decodeURIComponent(p.split("/").pop()); if (!(nm in cf.secrets)) return json(404, { success: false, errors: [] }); delete cf.secrets[nm]; return cfOk(null); }
       return json(404, { success: false, errors: [{ message: "no route " + p }] });
@@ -196,7 +201,7 @@ function fakeWorld() {
   W.calls.length = 0;
   run = await step(run);
   ok("R2 off: it stops before anything changes, saying how to switch R2 on", run.phase === "failed" && run.code === "r2_off" && /switch it on/.test(run.error) && /payment method/.test(run.error) &&
-    W.calls.every(c => c.method === "GET" || c.path.endsWith("/r2/buckets")));
+    W.calls.every(c => c.method === "GET" || c.path.endsWith("/r2/buckets") || c.path.endsWith("/query")));
   ok("…and no step is offered after it", run.next === false);
 
   console.log("=== Update now: the whole way ===");
@@ -213,7 +218,7 @@ function fakeWorld() {
   run = await step(run);
   const saved = [...W.cf.objects.keys()];
   ok("…when it is done the whole SQL file is saved in the bucket, named for the time and the version it comes before", run.phase === "plan" && saved.length === 1 &&
-    saved[0] === "opendecodesk-db-backups/opendecodesk-db-20261210T050000Z-before-" + NEW + ".sql" && W.cf.objects.get(saved[0]) === W.cf.sql && W.cf.exportsStarted === 1);
+    saved[0] === "opendecodesk-db-backups/opendecodesk-db-db-uuid-1-20261210T050000Z-before-" + NEW + ".sql" && W.cf.objects.get(saved[0]) === W.cf.sql && W.cf.exportsStarted === 1);
   ok("…and the page has where it is", run.backup.bucket === "opendecodesk-db-backups" && run.backup.bytes === Buffer.byteLength(W.cf.sql));
   const headBefore = W.repos[COPY].refs.main;
   run = await step(run);
@@ -239,12 +244,38 @@ function fakeWorld() {
 
   console.log("=== When it can't be done ===");
   const fresh = async (setup) => {
-    W = fakeWorld(); W.cf.r2On = true; if (setup) setup(W);
+    W = fakeWorld(); W.cf.r2On = true; W.cf.db = d1; if (setup) setup(W);
     d1.q("DELETE FROM global_settings WHERE key = 'webUpdateRun'");
     let r = await S.startSelfUpdate(env, {}, { version: OLD, now: T0 });
     for (let i = 0; i < 20 && (r.next || r.phase === "conflicts"); i++) r = await S.stepSelfUpdate(env, { id: r.id, replace: true }, { fetch: W.fetchImpl, version: OLD, exportWaitMs: 0, pollMs: 0, now: T0 });
     return r;
   };
+  run = await fresh(w => { w.cf.settingsRefused = true; });
+  ok("unreadable Worker settings stop the update", run.code === "worker_settings" && W.cf.buckets.size === 0);
+  const binding = { name: "DB", type: "d1", id: "db-uuid-1" };
+  for (const bindings of [[], [binding, binding], [{ ...binding, type: "kv_namespace" }], [{ ...binding, id: "" }]]) {
+    run = await fresh(w => { w.cf.bindings = bindings; });
+    ok("missing, ambiguous or invalid binding never falls back to a name", run.code === "no_database" && !W.calls.some(c => c.path.includes("/d1/")));
+  }
+  const second = await createD1();
+  second._raw.exec(`CREATE TABLE global_settings(key TEXT PRIMARY KEY, value TEXT); INSERT INTO global_settings VALUES ('webUpdateRun', '{"id":"other"}')`);
+  run = await fresh(w => { w.cf.db = second; });
+  ok("a different installation stops before a bookmark, bucket or export", run.code === "database_mismatch" && !run.bookmark && W.cf.buckets.size === 0 && !W.cf.exportsStarted);
+  run = await fresh(w => { w.cf.bindings = [binding]; });
+  ok("the bound database sees the current run and no database list is needed", run.phase === "deploying" && run.dbId === binding.id && !W.calls.some(c => c.path.includes("/d1/database?")));
+  W = fakeWorld(); W.cf.r2On = true; d1.q("DELETE FROM global_settings WHERE key = 'webUpdateRun'");
+  run = await step(await S.startSelfUpdate(env, {}, { version: OLD, now: T0 }));
+  W.cf.bindings = [{ ...binding, id: "replacement" }];
+  run = await step(run);
+  ok("changing the binding after the bookmark prevents export", run.code === "database_mismatch" && !W.cf.exportsStarted);
+  W = fakeWorld(); W.cf.r2On = true; W.cf.db = d1;
+  d1.q("DELETE FROM global_settings WHERE key = 'webUpdateRun'");
+  run = await S.startSelfUpdate(env, {}, { version: OLD, now: T0 });
+  for (let i = 0; i < 20 && run.phase !== "commit"; i++) run = await step(run, { replace: true });
+  const beforeSwitch = W.repos[COPY].refs.main;
+  W.cf.db = second;
+  run = await step(run);
+  ok("a different database at commit time leaves the branch alone", run.code === "database_mismatch" && !!run.backup && W.repos[COPY].refs.main === beforeSwitch);
   run = await fresh((w) => { w.cf.d1Refused = true; });
   ok("a Cloudflare key without D1: stops at the backup, saying to make the key again with D1", run.phase === "failed" && run.code === "d1_permission" && /D1/.test(run.error));
   run = await fresh((w) => { const up = w.repos["OpenDecoDesk/opendecodesk"]; const t = new Map(w.trees.get(w.commits.get(up.refs["web-v" + NEW]).tree)); t.set("wrangler.toml", { mode: "100644", sha: blobSha(Buffer.from("W2")) }); const s = "treeW"; w.trees.set(s, t); w.commits.set("cW", { tree: s, parents: [] }); up.refs["web-v" + NEW] = "cW"; });
@@ -439,7 +470,7 @@ function fakeWorld() {
   // A run, driven step by step by the page.
   const phases = ["backup", "export", "plan", "conflicts"];
   const runAt = (phase, extra = {}) => Object.assign({}, base, { blocker: "", copy: { repo: COPY, branch: "main", last4: "ab12" }, tokenSet: true,
-    run: Object.assign({ id: "r1", from: OLD, target: NEW, phase, next: ["backup", "export", "plan", "copy", "commit"].includes(phase), files: 7, copied: 3, conflicts: [], conflictCount: 0, bookmark: "00000001-bookmark", backup: { bucket: "opendecodesk-db-backups", key: "k.sql", bytes: 9 } }, extra) });
+    run: Object.assign({ id: "r1", from: OLD, target: NEW, phase, next: ["backup", "export", "plan", "copy", "commit"].includes(phase), files: 7, copied: 3, conflicts: [], conflictCount: 0, dbId: "db-uuid-1", bookmark: "00000001-bookmark", backup: { bucket: "opendecodesk-db-backups", key: "k.sql", bytes: 9 } }, extra) });
   let k = 0;
   P = page((b) => b.action === "startSelfUpdate" ? { body: { status: "ok", selfUpdate: runAt("backup") } }
     : b.action === "stepSelfUpdate" ? (++k === 2 ? { status: 409, body: { status: "error", code: "busy" } } : { body: { status: "ok", selfUpdate: runAt(phases[Math.min(k - 1, 3)], k >= 4 ? { conflicts: ["c.js"], conflictCount: 1 } : {}) } })
@@ -450,7 +481,7 @@ function fakeWorld() {
   ok("Update now: password asked, then the page takes the steps one by one (waiting out a busy answer)", P.sent[0].action === "startSelfUpdate" && P.sent[0].password === "pw" && P.sent.filter(b => b.action === "stepSelfUpdate").every(b => b.id === "r1"));
   await new Promise(r => setTimeout(r, 3200));
   ok("…until the file the owner changed, which is named, with Replace and Cancel", /c\.js/.test(P.doc.getElementById("selfUpdateBox").textContent) && P.doc.getElementById("suReplace") && P.doc.getElementById("suCancel"));
-  ok("…and how to go back: the backup's name and the Time Travel command", /k\.sql/.test(P.doc.getElementById("selfUpdateBox").textContent) && /npx wrangler d1 time-travel restore opendecodesk-db --bookmark=00000001-bookmark/.test(P.doc.getElementById("selfUpdateBox").textContent));
+  ok("…and how to go back: the backup's name and the Time Travel command", /k\.sql/.test(P.doc.getElementById("selfUpdateBox").textContent) && /db-uuid-1/.test(P.doc.getElementById("selfUpdateBox").textContent) && /npx wrangler d1 time-travel restore DB --bookmark=00000001-bookmark/.test(P.doc.getElementById("selfUpdateBox").textContent));
   P = page((b) => b.action === "getSelfUpdate" ? { body: { status: "ok", selfUpdate: runAt("done") } } : { body: { status: "ok", selfUpdate: runAt("deploying", { commit: { sha: "abc", url: "https://github.com/" + COPY + "/commit/abc" } }) } });
   P.draw(runAt("deploying", { commit: { sha: "abc", url: "https://github.com/" + COPY + "/commit/abc" } }));
   ok("committed: a link to the commit, and where to look if the build doesn't come", P.doc.querySelector("#suRun a").href === "https://github.com/" + COPY + "/commit/abc" && /Deployments/.test(P.doc.getElementById("selfUpdateBox").textContent));

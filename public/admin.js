@@ -14526,8 +14526,8 @@ function selfUpdateRunHtml_(run){
   else if (run.phase === "cancelled") tail = `<div class="admin-note" style="margin-top:8px;">Cancelled. Nothing in your copy changed.</div>`;
   const restore = run.bookmark && (run.phase !== "cancelled" || run.left === "commit") ? `<details style="margin-top:8px;font-size:13px;"><summary>If you need to go back</summary>
       <p style="margin:6px 0;">The database as it was before the update: the full export ${run.backup ? `<code>${escapeHtml(run.backup.key)}</code> in the R2 bucket <code>${escapeHtml(run.backup.bucket)}</code>` : "(not saved)"}, and this D1 Time Travel restore point:</p>
-      <pre style="white-space:pre-wrap;font-size:12px;">npx wrangler d1 time-travel restore opendecodesk-db --bookmark=${escapeHtml(run.bookmark)}</pre>
-      <p style="margin:6px 0;">(<code>opendecodesk-db</code> is the database's name in a site made with the Deploy button: the one Update now backs up. Use your database's own name if you changed it.)</p>
+      <pre style="white-space:pre-wrap;font-size:12px;">npx wrangler d1 time-travel restore DB --bookmark=${escapeHtml(run.bookmark)}</pre>
+      <p style="margin:6px 0;">Run this from your site's project folder. First check that <code>DB</code> in <code>wrangler.toml</code> points to ${run.dbId ? `database ID <code>${escapeHtml(run.dbId)}</code>` : "the database you backed up"}.</p>
       <p style="margin:6px 0;">Restoring also undoes everything saved after it. To go back to the old code, revert the update's commit in your copy on GitHub; Cloudflare deploys that too.</p></details>` : "";
   return `<div id="suRun" style="margin-top:8px;"><strong>Updating ${escapeHtml(run.from)} → ${escapeHtml(run.target)}</strong>
     <ul style="list-style:none;margin:6px 0 0;padding:0;font-size:14px;">${rows}</ul>${tail}${restore}</div>`;

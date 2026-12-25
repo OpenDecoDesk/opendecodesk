@@ -10,16 +10,29 @@
 // and also records something "now" stopped finding it once the year was over.
 //
 // Nothing waits, and time passes at its usual speed. Every "now" in this process agrees: Date.now(), new Date() and
-// SQLite's. A test that replaces Date.now itself still can. A jsdom window and a program the test starts have clocks
-// of their own.
+// SQLite's, and a jsdom window's (the page's) made after this. A test that replaces Date.now itself still can. A
+// program the test starts, and the times of files, go by the computer's clock.
+const vm = require("vm");
 const RealDate = Date, realNow = RealDate.now.bind(RealDate), QUARTER = 15 * 60 * 1000;
 let shift = 1000 - realNow() % QUARTER;
 const now = () => realNow() + shift;
-RealDate.now = now;
-globalThis.Date = new Proxy(RealDate, {
-  construct: (target, args, newTarget) => Reflect.construct(target, args.length ? args : [now()], newTarget),
-  apply: () => new RealDate(now()).toString(),
-});
+const steady = (D) => {
+  D.now = now;
+  return new Proxy(D, {
+    construct: (target, args, newTarget) => Reflect.construct(target, args.length ? args : [now()], newTarget),
+    apply: () => new D(now()).toString(),
+  });
+};
+globalThis.Date = steady(RealDate);
+
+// jsdom gives each window a context of its own, with its own Date.
+const createContext = vm.createContext;
+vm.createContext = function (...args) {
+  const context = createContext.apply(vm, args);
+  const date = steady(vm.runInContext("Date", context));
+  Object.defineProperty(context, "Date", { value: date, writable: true, configurable: true, enumerable: false });
+  return context;
+};
 
 function startAt(iso) {
   const at = RealDate.parse(iso);

@@ -1,3 +1,4 @@
+require("./testlib/steady-clock.js").startAt("2026-12-15T15:00:01Z");   // past purchases are matched only so far back, and these are 2025's and 2026's
 const fs = require("fs");
 const { storefrontPage } = require("./testlib/storefront-page");
 const { createD1 } = require("./testlib/d1-shim.js");

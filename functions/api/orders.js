@@ -4645,7 +4645,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (did.kept) return jsonResponse({ status: "error", message: "This order was just changed: a payment came in, or someone else voided it. Reload the order and look at 💰 Payments." }, 409);
     try { await revokeOrderDownloads(env.DB, orderId); } catch (e) { /* digital products (migrations/0086): none to revoke */ }
-    return jsonResponse({ status: "ok", orderId, voided: true });
+    return jsonResponse({ status: "ok", orderId, voided: true, ...(did.unfinished ? { warning: `The order is voided, but this didn't work: ${did.unfinished.join(", ")}. Check it by hand.` } : {}) });
   }
 
   // ---- getStaleUnpaidOrders — Home's flag: orders still unpaid a week after they were placed, every shop ----
@@ -7097,7 +7097,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     // Work isn't started or marked made on a voided order, nor a file added to one. A run already going is finished or
     // aborted as ever (the piece was sewn), and what was started can be taken back.
-    if (VOID_CLOSED_WORK_.has(body.action) && body[VOID_WORK_UNDO_[body.action]] !== false) { const no = await voidedLineNo_(body.orderId, body.itemId); if (no) return no; }
+    const undo_ = VOID_WORK_UNDO_[body.action];
+    if (VOID_CLOSED_WORK_.has(body.action) && !(undo_ && body[undo_] === false)) { const no = await voidedLineNo_(body.orderId, body.itemId); if (no) return no; }
     if (typeof env.DB.forgetSettings === "function") env.DB.forgetSettings();   // what is saved here is built on the settings as they are now
     { const vbad = await checkVendors_(); if (vbad) return vbad; }
 

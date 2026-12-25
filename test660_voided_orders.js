@@ -117,7 +117,7 @@ const TABLES = ["orders", "order_items", "order_payments", "order_item_files", "
     const o = await order(); await admin({ action: "markPaidManual", orderId: o.orderId, emailReceipt: false }); voided(o.orderId);
     const got = [], was = dump();   // a flag another action uses to take its mark back opens nothing here
     for (const a of ["startRun", "markHoopingDone", "markManufacturedOnMachine", "makeTransferLine", "makeDecoratedLine", "saveOrderItemDesign", "saveOrderItemFile"])
-      for (const flag of ["on", "applied", "received"]) got.push((await admin({ action: a, orderId: o.orderId, itemId: o.items[0].sheetRow, fileKey: "order-files/1/a.png", machineFileKey: "order-files/1/a.dst", [flag]: false })).status);
+      for (const flag of ["on", "applied", "received", "undefined"]) got.push((await admin({ action: a, orderId: o.orderId, itemId: o.items[0].sheetRow, fileKey: "order-files/1/a.png", machineFileKey: "order-files/1/a.dst", [flag]: false })).status);
     ok("…whatever flags come with it, and nothing is written", got.every(x => x === 409) && dump() === was);
     r1 = await admin({ action: "setDecorationStarted", orderId: o.orderId, itemId: o.items[0].sheetRow, on: false });
     ok("a mark can be taken back on a voided order", r1.status !== 409);
@@ -181,6 +181,20 @@ const TABLES = ["orders", "order_items", "order_payments", "order_item_files", "
   const e3 = await order();
   r = await admin({ action: "voidOrder", orderId: e3.orderId, reason: "Twice" });
   ok("…an order with no money is voided, with its entry", r.status === 200 && !!(await orderOf(e3.orderId)).voidedAt && !!q1("SELECT 1 AS x FROM audit_log WHERE orderId = ? AND action = 'order.voided'", e3.orderId));
+
+  const e4 = await order(); let fails = 0;   // what follows the void: one hiccup is tried again, a lasting one is said
+  const stuck = async (times, id) => { const real = d1.prepare; fails = 0;
+    d1.prepare = function (sql) { if (/SELECT u\.id, c\.code FROM discount_code_uses/.test(sql) && fails < times) { fails++; throw new Error("D1 down"); } return real.call(d1, sql); };
+    try { return await admin({ action: "voidOrder", orderId: id, reason: "x" }); } finally { d1.prepare = real; } };
+  r = await stuck(1, e4.orderId);
+  ok("…a step after the void that fails once is tried again", fails === 1 && r.status === 200 && r.body.voided === true && !r.body.warning && !!(await orderOf(e4.orderId)).voidedAt);
+  const e5 = await order(); r = await stuck(9, e5.orderId);
+  ok("…one that keeps failing: the order is voided, and the answer says what to check", r.status === 200 && r.body.voided === true && /discount code/.test(r.body.warning || "") && !!(await orderOf(e5.orderId)).voidedAt);
+  const adminJs = read("public/admin.js"), at = adminJs.indexOf("function runsOffListHtml_("), offList = new Function("escapeHtml", adminJs.slice(at, adminJs.indexOf("\n}\n", at) + 3) + "return runsOffListHtml_;")((x) => String(x));
+  const run = (itemId, more = {}) => ({ runId: itemId, itemId, orgId: "acme", orderId: "O-" + itemId, machineName: "M" + itemId, stepNo: 1, stepCount: 1, ...more });
+  const box = offList([run(1), run(2), run(3, { lineCancelled: true })], [{ itemId: "1" }]);
+  ok("Run order: a run whose line has a card isn't listed twice; one without can be finished or aborted, a cancelled line's only aborted",
+    !box.includes("O-1") && box.includes("O-2") && (box.match(/run-complete-btn/g) || []).length === 1 && (box.match(/run-abort-btn/g) || []).length === 2 && offList([run(1)], [{ itemId: 1 }]) === "");
 
   console.log("\n=== The customer's proof link and a shipping label ===");
   const proof = await order(), open = await order();

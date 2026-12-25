@@ -6922,7 +6922,7 @@ async function deleteTransaction(orgId, orderId){
       showToast("Couldn't void order: " + ((data && data.message) || "unknown error"), true);
       return;
     }
-    showToast("Order " + orderId + " voided — kept on record, excluded from reports.");
+    showToast(data.warning || "Order " + orderId + " voided — kept on record, excluded from reports.", !!data.warning);
     // Voided now, with this reason: it leaves the list unless "Include cancelled" is ticked. No reload.
     patchKnownOrders_(orgId, [orderId], o => { o.voidedAt = new Date().toISOString(); o.voidReason = reason; });
   }catch(e){
@@ -34302,11 +34302,11 @@ function runsOffListHtml_(runs, queue){
   if (!off.length) return "";
   return `<div class="ro-off-list" style="border:1px solid #f59e0b;background:#fffbeb;border-radius:10px;padding:14px 16px;margin-bottom:16px;">
       <div style="font-weight:700;margin-bottom:4px;">Still running, but no longer on this list</div>
-      <div style="font-size:13px;color:#666;margin-bottom:8px;">The order was voided, cancelled or is not paid any more. Its machine stays taken until the job is finished or aborted.</div>
+      <div style="font-size:13px;color:#666;margin-bottom:8px;">Its order isn't ready to run any more: voided, cancelled, not paid, already made, or waiting for something. The machine stays taken until the job is finished or aborted.</div>
       ${off.map(r => { const ids = `data-need="run.runs:edit" data-runid="${r.runId}" data-orgid="${escapeHtml(r.orgId)}" data-orderid="${escapeHtml(r.orderId)}" data-step="${r.stepNo || 1}"`, last = (r.stepNo || 1) >= (r.stepCount || 1);
         return `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:6px 0;">
         <span style="flex:1 1 220px;"><strong>${escapeHtml(r.machineName || "Machine")}</strong> · ${escapeHtml(r.orderId)}${r.designName ? " · " + escapeHtml(r.designName) : ""}</span>
-        <button type="button" class="admin-btn run-complete-btn" ${ids}>${last ? "Mark piece done" : `Mark hooping ${r.stepNo} done`}</button>
+        ${r.lineCancelled ? "" : `<button type="button" class="admin-btn run-complete-btn" ${ids}>${last ? "Mark piece done" : `Mark hooping ${r.stepNo} done`}</button>`}
         <button type="button" class="admin-btn admin-btn-danger run-abort-btn" ${ids}>Abort job</button></div>`; }).join("")}
     </div>`;
 }

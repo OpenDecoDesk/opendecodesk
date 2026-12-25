@@ -10137,7 +10137,7 @@ export async function deleteAbortReason(db, id) {
 // machines are therefore busy. Newest first.
 export async function listActiveRuns(db) {
   const { results } = await db.prepare(
-    `SELECT * FROM production_runs WHERE status='running' ORDER BY startedAt DESC, id DESC`
+    `SELECT r.*, (SELECT COALESCE(i.cancelDate, '') <> '' FROM order_items i WHERE i.id = r.itemId) AS lineCancelled FROM production_runs r WHERE r.status='running' ORDER BY r.startedAt DESC, r.id DESC`
   ).all();
   return results.map(r => ({
     runId: Number(r.id), orgId: r.orgId, orderId: r.orderId, itemId: Number(r.itemId),
@@ -10145,7 +10145,7 @@ export async function listActiveRuns(db) {
     designId: r.designId == null ? null : Number(r.designId), designName: r.designName || "", startedAt: r.startedAt,
     pieceNo: r.pieceNo == null ? null : Number(r.pieceNo), stepNo: r.stepNo == null ? null : Number(r.stepNo),
     stepCount: r.stepCount == null ? null : Number(r.stepCount), stepLabel: r.stepLabel || "",
-    hoopId: r.hoopId == null ? null : Number(r.hoopId),
+    hoopId: r.hoopId == null ? null : Number(r.hoopId), ...(r.lineCancelled ? { lineCancelled: true } : {}),
   }));
 }
 
@@ -18991,11 +18991,20 @@ export async function voidOrder(db, orderId, reason, { audit = null } = {}) {
     ]))[1];
     if (!(done.meta && done.meta.changes)) return { kept: true };
   } else done = await db.prepare("UPDATE orders SET voidedAt = ?, voidReason = ? WHERE orderId = ? AND voidedAt IS NULL").bind(at, why, orderId).run();
-  await returnFinishedStock_(db, [orderId], null);   // pieces already pulled from finished stock go back (0060)
-  if (done.meta && done.meta.changes) { await freeOrderedBlanks_(db, "oi.orderId = ? AND oi.cancelDate IS NULL", [orderId], "voided"); await settleBoxesOf_(db, { orderIds: [orderId] }); }
+  // The order is voided now, whatever comes of the rest: each is tried twice and on its own, and what still didn't work is
+  // named (`unfinished`), so it is neither lost with an earlier one nor taken for a void that failed.
+  const unfinished = [];
+  const then = async (what, work) => {
+    for (let n = 0; ; n++) try { return await work(); } catch (e) { if (n) { console.error("VOIDED, BUT NOT FINISHED:", orderId, what, e); unfinished.push(what); return null; } }
+  };
+  await then("putting its finished pieces back in stock", () => returnFinishedStock_(db, [orderId], null));   // pulled already (0060)
+  if (done.meta && done.meta.changes) {
+    await then("freeing its blanks on order", () => freeOrderedBlanks_(db, "oi.orderId = ? AND oi.cancelDate IS NULL", [orderId], "voided"));
+    await then("updating its supplier shipments", () => settleBoxesOf_(db, { orderIds: [orderId] }));
+  }
   // A discount code it used is given back (migrations/0115): the customer who never paid can use it again.
-  const released = await releaseDiscountCodeUse(db, orderId);
-  return { discountCode: released.code || "" };
+  const released = await then("giving its discount code back", () => releaseDiscountCodeUse(db, orderId));
+  return { discountCode: (released && released.code) || "", ...(unfinished.length ? { unfinished } : {}) };
 }
 
 // Voids a mistaken payment-ledger entry: stays visible, excluded from totals.

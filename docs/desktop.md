@@ -121,8 +121,10 @@ opens as the new version:
   other things (it was unpacked onto the Desktop, say), or can't be written (Program Files), the new
   version is saved in Downloads instead and you are shown where.
 
-If an update fails, the message also says that antivirus software may be blocking it: pause it for a
-moment, try the update again, then turn it back on, or download the new version from the Releases page.
+If an update fails, keep antivirus protection on. If you see a security warning, stop and ask
+your IT support for help. Otherwise, close other copies of OpenDecoDesk and retry, or download
+the update from the project's Releases page on GitHub.
+
 **Help → Check for updates when OpenDecoDesk opens** turns the question at start-up off (it is on
 unless you untick it, and kept in `updates.json` in the data folder); **Help → Check for updates…**
 still asks whenever you choose it. A copy run from the source, or a build that isn't a release, doesn't check. Releases older than the

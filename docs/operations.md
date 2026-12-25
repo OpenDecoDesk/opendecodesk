@@ -185,10 +185,24 @@ the backup bucket has r2.dev enabled or any custom domains. Do not serve the buc
 a Worker either. Use a different database name per installation. Set `D1_BACKUP_DATABASE`
 and `D1_BACKUP_BUCKET` in Actions if your names differ from the defaults.
 
+Before scheduling, run `node scripts/file-backup.mjs check` with the same token, account,
+bucket and source settings as the job. This read-only check asks Cloudflare about both
+r2.dev and custom domains and checks the source names. If access is refused, confirm the
+account and token permissions before relying on file backups.
+
+A typo in a file source fails the file step after the SQL backup is saved. If the domain
+checks are unavailable, the script exports D1 and retries the privacy check before uploading.
+If it still cannot confirm privacy, it stops with an error and prints the path to the
+compressed SQL file on that machine. A GitHub-hosted runner is temporary, so rerun the job
+as soon as possible. There is no remote copy from that run.
+
 Run the job by hand first. Look for both the daily SQL file and
 `<database>/files/snapshots/<same timestamp>.json.gz`. This inventory is written last.
 A failed file copy can leave a usable SQL backup without an inventory. Run the job again.
 It reuses files already copied, including on a large first run that exceeds the job timeout.
+File transfers retry temporary failures up to three times with increasing delays. A requested
+wait over two minutes ends the run. Empty folder markers are skipped. Files over 300 MB and
+unsupported paths stop the file backup and the error identifies the bucket and key.
 The two backups are taken in sequence. Pick a quiet time because changes during the run
 can leave files and database records out of sync.
 
@@ -208,12 +222,31 @@ Choose the inventory that matches the SQL backup and a folder that doesn't exist
 node scripts/file-backup.mjs restore opendecodesk-db/files/snapshots/2026-12-11T030000Z.json.gz recovered
 ```
 
+If recovery stops, rerun the same command with the same folder. Keep the hidden
+`.recovering` file in place. The script verifies the inventory identity and rechecks the size
+and SHA-256 of each existing file. It downloads only missing or damaged files and refuses
+a folder from another snapshot or a completed recovery.
+
 Only a completed recovery writes `recovered/inventory.json`. Each entry gives the original
 bucket (`source`), object name (`key`), metadata (`http` and `custom`) and local filename
 (`version`). The script checks each file's size and SHA-256 before saving it. It never
-writes to the live site. To put files back, upload the recovered bytes to new private
-buckets under the original keys, preserving the recorded metadata. Check the files against
-the restored database before switching bindings. Keep the recovery folder private.
+writes to the live site. Keep the recovery folder private.
+
+**Optional bulk upload.** To put files back without matching each hash by hand, install
+a current AWS CLI v2 on the recovery computer. Set `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` to R2 S3 credentials for that account, in addition to the Cloudflare
+credentials above. Keep these credentials local. This command needs permission to create a
+bucket and write objects. Run it once per source with a new destination name.
+
+```bash
+node scripts/upload-recovery.mjs recovered opendecodesk-images recovered-images-20261211
+```
+
+The command checks the recovered files, creates a private bucket, checks its domains,
+then uploads the original keys and recorded metadata. It refuses existing buckets and
+uses conditional writes to prevent overwrites. If interrupted, check the partial bucket
+and use another new name to retry. Check the files against the restored database before
+switching bindings. No bindings are changed for you.
 
 ### Restoring
 

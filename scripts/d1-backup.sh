@@ -21,10 +21,13 @@ export CLOUDFLARE_ACCOUNT_ID
 # D1 and R2, so it must never pick up a new release unreviewed.
 WRANGLER="${WRANGLER:-npx --yes wrangler@4.110.0}"
 
-# Check privacy before writing even the SQL export when file backups are enabled.
+# Source settings belong to the optional file step. Only a known public destination
+# stops the export. If the privacy check is unavailable, recheck before upload.
+privacy=0
 if [[ -n "${R2_BACKUP_BUCKETS:-}" ]]; then
   FILES="$(dirname "$0")/file-backup.mjs"
-  node "$FILES" check
+  node "$FILES" destination || privacy=$?
+  if [[ "$privacy" == 2 ]]; then exit 1; fi
 fi
 STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"
 WORK="$(mktemp -d)"
@@ -38,6 +41,12 @@ grep -q "CREATE TABLE" "$OUT" || { echo "Export has no CREATE TABLE statements â
 grep -q "INSERT INTO" "$OUT"  || { echo "Export has no data â€” refusing to upload." >&2; exit 1; }
 
 gzip -9 "$OUT"
+if [[ "$privacy" != 0 ]] && ! node "$FILES" destination; then
+  # Never send customer data to an unverified destination.
+  trap - EXIT
+  echo "Cannot confirm bucket privacy. SQL export kept at $OUT.gz on this machine only. Retry the backup." >&2
+  exit 1
+fi
 put() {
   $WRANGLER r2 object put "$BUCKET/$1" --file "$OUT.gz" --remote \
     --content-type application/gzip </dev/null

@@ -161,7 +161,7 @@ test("the owner makes a percent code and a code for one person on the page; the 
   await expect(toast(page)).toContainText("Code " + amt + " created.");
 
   // The list (reloaded after each save) shows both.
-  await expect(codeRow(page, pct)).toHaveCount(1);
+  await expect(codeRow(page, pct)).toHaveCount(1); await expect(codeRow(page, amt)).toHaveCount(1);   // the reload after the second save
   expect(await cellsOf(codeRow(page, pct))).toEqual([pct, "10% off", shop.name, "Anyone", "0 of 50", "Never", "Active"]);
   expect(await cellsOf(codeRow(page, amt))).toEqual([amt, "$5.00 off", shop.name, PAT, "0 of 1", "Never", "Active"]);
   await expect(page.locator("#dcCount")).toHaveText("2 codes");

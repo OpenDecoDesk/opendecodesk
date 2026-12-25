@@ -422,7 +422,7 @@ test("Print job tickets on the Orders page: three ticked (one downloads only), s
   for (const id of [S.paid, S.other]) await orderRow(page, id).locator(".order-select").uncheck();
   await expect(btn).toHaveText("Print job tickets (0)");
   await expect(btn).toBeDisabled();
-  await expect(btn).toHaveAttribute("title", "None of the ticked orders has anything to make (downloads only)");
+  await expect(btn).toHaveAttribute("title", "None of the ticked orders has anything to make (downloads only, or voided)");
   await page.unroute("**/api/orders");
 });
 

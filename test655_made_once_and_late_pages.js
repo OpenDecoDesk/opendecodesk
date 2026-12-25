@@ -153,7 +153,13 @@ const cents = (x) => Math.round(Number(x) * 100);
   const run = spawn(process.execPath, ["desktop/server.js", dir], { cwd: __dirname, stdio: ["ignore", "pipe", "ignore"] });
   const up = await Promise.race([new Promise(res => { let t = ""; run.stdout.on("data", d => { t += d; if (/Open http/.test(t)) res(true); }); }), tick(60000)]);
   ok("(it started)", up);
-  const children = (pid) => { try { return require("child_process").execFileSync("ps", ["-A", "-o", "pid=,ppid=,command="], { encoding: "utf8" }).split("\n").map(l => l.trim().split(/\s+/)).filter(x => Number(x[1]) === pid && /workerd/.test(x[2])).map(x => Number(x[0])); } catch (e) { return []; } };
+  const children = (pid) => {
+    // Only split the two numeric fields. The executable path can contain spaces.
+    const rows = require("child_process").execFileSync("ps", ["-Aww", "-o", "pid=,ppid=,comm="], { encoding: "utf8" });
+    return rows.split("\n").map(line => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/))
+      .filter(row => row && Number(row[2]) === pid && path.basename(row[3]) === "workerd")
+      .map(row => Number(row[1]));
+  };
   const [left] = children(run.pid);
   run.kill("SIGKILL"); await tick(1000);
   ok("(stopped by force, its server goes on running)", !!left && alive(left), left);

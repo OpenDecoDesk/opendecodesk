@@ -108,7 +108,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
   ok("the handler decides from the write's own result, not from a read made before it", /if \(!tookRow\) return jsonResponse\(\{ status: "ok", alreadyPaid/.test(handler) &&
     !/before\.paid/.test(handler) && !/newlyPaid/.test(handler));
   ok("…and the $0 path's write is guarded on paid = 0 and counted with tookRow_ (D1 counts trigger rows too)",
-    /WHERE orderId = \? AND paid = 0"\)[\s\S]{0,120}tookRow: tookRow_\(r\)/.test(read("functions/_lib/db.js")));
+    /WHERE orderId = \? AND paid = 0 AND voidedAt IS NULL"\)[\s\S]{0,120}tookRow: tookRow_\(r\)/.test(read("functions/_lib/db.js")));
 
   // ---- 2. Delete role: Full only ---------------------------------------------------------------------------------
   console.log("\n=== The Roles tab offers Delete role only with Users and roles at Full ===");

@@ -5938,7 +5938,7 @@ async function bulkAddTracking(orgId, ids){
       return;
     }
     let msg = "Tracking saved for " + (data.updated || 0) + " order" + ((data.updated || 0) === 1 ? "" : "s");
-    if(data.skipped) msg += ", " + data.skipped + " not found (deleted?)";
+    if(data.skipped) msg += ", " + data.skipped + " left out (voided or not found)";
     if(data.errors && data.errors.length) msg += ", " + data.errors.length + " error" + (data.errors.length === 1 ? "" : "s");
     showToast(msg + ".");
     refreshOrderRows_(orgId, orderIds);
@@ -6494,6 +6494,15 @@ function orderActionList_(org, o, cellOnly){
     : Number.isInteger(Number(o.customerId)) && Number(o.customerId) > 0
       ? `<button class="admin-btn" ${dataAttrs} data-need="customers.records:edit" data-admin-action="unlinkOrderCustomer_" title="Take this order off its customer's record" style="margin-top:4px;">Unlink customer</button>`
       : `<button class="admin-btn" ${dataAttrs} data-need="customers.records:edit" data-admin-action="linkOrderCustomer_" title="Put this order on a customer's record" style="margin-top:4px;">Link to a customer…</button>`;
+
+  // Voided: closed. What's left to do is about its money already moved (Payments: a refund, voiding an entry), what the
+  // outside digitizer charged, its papers, and starting a new order like it. The server refuses the rest (voidedNo_).
+  if(o.voidedAt){
+    const digitizing = !can("production.digitizing", "read") ? "" : `<button class="admin-btn" ${dataAttrs} data-admin-action="showOrderDigitizing_" title="Designs sent to an outside digitizer for this order, and what they cost" style="margin-top:4px;">Digitizing…</button>`;
+    return list([A(`<span class="muted-cell" style="font-size:12px;">Voided</span>`, "status"),
+      ...(can("orders.invoices", "read") ? invoiceCellParts_(org, o) : []).map(h => A(h, "documents")),
+      A(digitizing, "order"), A(reorderBtn, "order"), A(paymentsBtn, "payment")]);
+  }
 
   if(o.items.every(it => it.cancelDate)){
     // Payments stays available: money recorded on a cancelled order must be voided/refunded before the order can be voided.
@@ -7071,7 +7080,7 @@ function trackingCellParts_(org, o){
   }
   // Already has a label: never offer "Ship" again (that would buy a second one).
   if(lbl) return [labelBtn.trim()].filter(Boolean);
-  if(shippingOn && o.shippingAddress && o.shippingAddress.line1 && !o.items.every(it => it.cancelDate)){
+  if(shippingOn && !o.voidedAt && o.shippingAddress && o.shippingAddress.line1 && !o.items.every(it => it.cancelDate)){
     if(!o.paid && !o.payOnDelivery){   // pay on delivery (migrations/0105) ships before it's paid
       return [`<span style="color:var(--ink-soft);font-size:12px;">Awaiting payment</span>`];
     }
@@ -7499,6 +7508,7 @@ async function shipOrder(orgId, orderId){
 // If already canceled, shows date/reason/late-cancel flag instead.
 function cancelCell(it, o, orgId){
   if(!it.cancelDate){
+    if(o.voidedAt) return `<span class="muted-cell" title="The order is voided">—</span>`;
     if(o.deliveredAt){
       return `<span class="muted-cell" title="Cannot cancel after delivery">—</span>`;
     }
@@ -8002,7 +8012,7 @@ function orderMoneyHtml_(o){
   return `<div class="ot-total">${adminMoney_(orderActiveTotal_(o))}</div>
     ${paidLine}
     ${o.discountAmount > 0 ? `<div class="ot-dim" data-discount-td>Discount <span style="color:#166534;">−${adminMoney_(Number(o.discountAmount))}</span>${orderDiscountNote_(o) ? ` ${escapeHtml(orderDiscountNote_(o))}` : ""}</div>` : ""}
-    ${due > 0.005 ? `<div class="ot-due">${adminMoney_(due)} due</div>` : o.amountReceived > 0 ? `<div class="ot-dim">Settled</div>` : ""}`;
+    ${due > 0.005 && !o.voidedAt ? `<div class="ot-due">${adminMoney_(due)} due</div>` : o.amountReceived > 0 ? `<div class="ot-dim">Settled</div>` : ""}`;
 }
 
 // Key dates: when it was placed and is due (each with ✎), the emails sent, and every step done so far, in the order the
@@ -8010,8 +8020,8 @@ function orderMoneyHtml_(o){
 function orderKeyDatesHtml_(o, org, verif){
   const ids = `data-org="${escapeHtml(org.orgId)}" data-order="${escapeHtml(o.orderId)}"`;
   // Written out, not built from a value: every data-admin-* name in the admin is a literal (test249).
-  const editDate = `<button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDate" title="Edit order date" aria-label="Edit order date">✎</button>`;
-  const editDue = `<button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDueDate" title="Set due date" aria-label="Set due date">✎</button>`;
+  const editDate = o.voidedAt ? "" : `<button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDate" title="Edit order date" aria-label="Edit order date">✎</button>`;
+  const editDue = o.voidedAt ? "" : `<button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDueDate" title="Set due date" aria-label="Set due date">✎</button>`;
   const shipped = o.shippedAt || o.deliveredAt;
   const late = o.dueDate && !shipped && !o.completedAt && adminDay_(o.dueDate) < localToday_();
   const row = (label, value, cls) => `<div class="ot-date${cls ? " " + cls : ""}"><span class="ot-date-k">${escapeHtml(label)}</span><span>${value}</span></div>`;
@@ -8142,7 +8152,7 @@ function orderCardHtml_(o, org, verif, showShop){
     o.discountAmount > 0 ? `<div>Discount <span class="oc-num" style="color:#166534;">−${money(o.discountAmount)}</span>${orderDiscountNote_(o) ? ` <span class="oc-dim">${escapeHtml(orderDiscountNote_(o))}</span>` : ""}</div>` : "",
     (o.shippingMethod || o.shippingCost) ? `<div>Shipping: ${shippingMethodCell(o)}</div>` : "",
     o.rushRequested && (o.rushFeePending || o.rushFee != null) ? `<div>Rush fee <span class="oc-num">${o.rushFeePending ? "to follow" : money(o.rushFee)}</span></div>` : "",
-    o.balanceDue > 0.005 && orderMoneyOk_() ? `<div style="color:#b03a2e;font-weight:600;">Balance due ${money(o.balanceDue)}</div>` : "",
+    o.balanceDue > 0.005 && !o.voidedAt && orderMoneyOk_() ? `<div style="color:#b03a2e;font-weight:600;">Balance due ${money(o.balanceDue)}</div>` : "",
   ].join("");
   const tracking = trackingCell(org, o);
   const detail = [["“Order received” email", emailBadge(o.receivedEmailAt)], ["“Payment received” email", emailBadge(o.confirmedEmailAt)]]
@@ -8158,8 +8168,8 @@ function orderCardHtml_(o, org, verif, showShop){
       ${!showShop && active.length ? `<input type="checkbox" class="order-select" ${ids} data-keep-check="ord:${escapeHtml(org.orgId)}|${escapeHtml(o.orderId)}" data-admin-change="updateBulkBar" aria-label="Select order ${escapeHtml(o.orderId)}">` : ""}
       <div class="oc-who">
         <div class="oc-name">${orderCustomerNameHtml_(o)}${o.voidedAt ? ` <span class="oc-tag oc-tag-void">VOID</span>` : ""}${o.isTest ? ` <span class="oc-tag oc-tag-test">TEST</span>` : ""}${importedPill_(o)}${brandReviewPills_(o)}${catalogDriftPill_(o)}${rushPill_(o)}${deliveryDatePill_(o)}${orderEstimatePill_(o)}${orderFundraiserPill_(o, org.orgId)}</div>
-        <div class="oc-dim">${escapeHtml(o.orderId)} · ${adminDate_(o.placedAt)} <button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDate" title="Edit date" aria-label="Edit order date">✎</button></div>
-        <div class="oc-dim">Due: ${o.dueDate ? escapeHtml(adminDate_(o.dueDate)) : "—"} <button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDueDate" title="Set due date" aria-label="Set due date">✎</button></div>
+        <div class="oc-dim">${escapeHtml(o.orderId)} · ${adminDate_(o.placedAt)} ${o.voidedAt ? "" : `<button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDate" title="Edit date" aria-label="Edit order date">✎</button>`}</div>
+        <div class="oc-dim">Due: ${o.dueDate ? escapeHtml(adminDate_(o.dueDate)) : "—"} ${o.voidedAt ? "" : `<button type="button" class="oc-icon-btn" ${ids} data-need="orders.details:edit" data-admin-action="editOrderDueDate" title="Set due date" aria-label="Set due date">✎</button>`}</div>
         ${showShop ? `<div class="oc-dim">${escapeHtml(org.name || org.orgId)}</div>` : ""}
       </div>
       <div class="oc-amt">${orderMoneyOk_() ? `<div class="oc-total">${money(total)}</div>` : ""}
@@ -8878,7 +8888,8 @@ async function showPaymentsModal(orgId, orderId, section) {
           </table>
         </div>` : ""}
 
-        <div data-need="orders.payments:edit" style="border-top:1px solid #e5e7eb;padding-top:14px;margin-bottom:14px;">
+        ${o.voidedAt ? `<div class="pm-voided" style="border-top:1px solid #e5e7eb;padding-top:14px;margin-bottom:14px;font-size:13px;color:#666;">This order is voided, so no payment or discount can be put on it.${amountReceived > 0 ? " A refund can still be recorded." : ""}</div>` : ""}
+        <div data-need="orders.payments:edit"${o.voidedAt ? " hidden" : ""} style="border-top:1px solid #e5e7eb;padding-top:14px;margin-bottom:14px;">
           <div style="font-size:13px;font-weight:600;margin-bottom:8px;">Record payment</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
             <div>
@@ -8962,7 +8973,7 @@ async function showPaymentsModal(orgId, orderId, section) {
           </div>
         </div>` : ""}
 
-        <div data-need-form="orders.payments:edit" style="border-top:1px solid #e5e7eb;padding-top:14px;">
+        <div data-need-form="orders.payments:edit"${o.voidedAt ? " hidden" : ""} style="border-top:1px solid #e5e7eb;padding-top:14px;">
           <div style="font-size:13px;font-weight:600;margin-bottom:8px;">Discount</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
             <div>

@@ -588,7 +588,7 @@ test("→ Add tracking sets the number on every selected order in one request, a
   const tn2 = tn + "-B";
   await form.locator(".tracking-input").fill(tn2);
   await form.getByRole("button", { name: "Save tracking" }).click();
-  await expect(toast(page)).toContainText("Tracking saved for 2 orders, 1 not found (deleted?).");
+  await expect(toast(page)).toContainText("Tracking saved for 2 orders, 1 left out (voided or not found).");
   await page.unroute("**/api/orders");
 
   // After a page load both orders have the new number.

@@ -160,6 +160,7 @@ export async function onRequestPost(context){
   if(!orderData){
     return jsonResponse({status:"error", message:"That order wasn't found."}, 404);
   }
+  if(orderData.voidedAt) return jsonResponse({status:"error", message:"This order is voided, so no label can be bought for it."}, 409);
 
   let addr;
   try{

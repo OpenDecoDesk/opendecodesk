@@ -6035,6 +6035,8 @@ export async function addOrderPayment(db, orderId, amount, note, externalRef = "
   const conds = [], condBinds = [];
   if (expect) { conds.push("(SELECT COALESCE(SUM(amountCents), 0) FROM order_payments WHERE orderId = ? AND kind = 'payment' AND voidedAt IS NULL) = ?"); condBinds.push(orderId, Math.round(opts.expectReceivedCents)); }
   if (withinKept) { conds.push("(SELECT COALESCE(SUM(amountCents), 0) FROM order_payments WHERE orderId = ? AND voidedAt IS NULL) >= ?"); condBinds.push(orderId, -toCents(amount)); }
+  // opts.notVoided (a payment entered by hand): not on an order voided meanwhile. Money that really arrived (Stripe) goes in whatever.
+  if (opts.notVoided) { conds.push("NOT EXISTS (SELECT 1 FROM orders WHERE orderId = ? AND voidedAt IS NOT NULL)"); condBinds.push(orderId); }
   const insert = db.prepare(
     `INSERT OR IGNORE INTO order_payments (orderId, amountCents, note, receivedAt, externalRef, method, reference, feeCents, kind, accountId${requestKey ? ", requestKey" : ""})
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${requestKey ? ", ?" : ""}` +
@@ -6219,13 +6221,13 @@ export async function settleOrderBalanceOnce(db, orderId, note, at = null, reque
     const o = await db.prepare("SELECT paymentMethod FROM orders WHERE orderId=?").bind(orderId).first();
     const id = await addOrderPayment(db, orderId, fromCents(balance), note || "Marked paid", "",
       { method: methodFromPaymentMethod(o && o.paymentMethod), ...(at ? { receivedAt: at } : {}),
-        expectReceivedCents: state.paymentsCents, ...(requestKey ? { requestKey } : {}) });
+        expectReceivedCents: state.paymentsCents, notVoided: true, ...(requestKey ? { requestKey } : {}) });
     return id ? { recorded: fromCents(balance), tookRow: true, paymentId: id } : { recorded: 0, tookRow: false };
   }
   if (state.owedCents === 0) {
     // Only while it is still unpaid (paid = 0): the request whose UPDATE took the row is the one that paid it.
     // tookRow_, not === 1 — D1's meta.changes also counts the rows a trigger changed.
-    const r = await runClearing_(db, orderId, db.prepare("UPDATE orders SET paid = 1, paidForWork = 1, paidAt = COALESCE(paidAt, ?) WHERE orderId = ? AND paid = 0")
+    const r = await runClearing_(db, orderId, db.prepare("UPDATE orders SET paid = 1, paidForWork = 1, paidAt = COALESCE(paidAt, ?) WHERE orderId = ? AND paid = 0 AND voidedAt IS NULL")
       .bind(at || new Date().toISOString(), orderId));
     return { recorded: 0, tookRow: tookRow_(r) };
   }
@@ -9231,7 +9233,7 @@ export async function addBlankShipment(db, { carrier, trackingNumber, vendor, sh
   // array (json_each), not one placeholder each: a shipment can cover more lines than D1's 100 bound
   // parameters.
   const { results: rows } = await db.prepare(
-    "SELECT id, orderId FROM order_items WHERE id IN (SELECT value FROM json_each(?)) AND cancelDate IS NULL").bind(JSON.stringify(ids)).all();
+    "SELECT id, orderId FROM order_items WHERE id IN (SELECT value FROM json_each(?)) AND cancelDate IS NULL AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.orderId = order_items.orderId AND o.voidedAt IS NOT NULL)").bind(JSON.stringify(ids)).all();
   if (!rows.length) throw pricingError_("None of the selected items are valid order lines.");
   const res = await db.prepare(
     `INSERT INTO blank_shipments (carrier, trackingNumber, vendor, shippedAt, createdAt, updatedAt)
@@ -17095,6 +17097,7 @@ export async function setOrderDates(db, orderId, changes) {
 
 export function stagePrereqError(o, stage) {
   if (!o) return "order not found";
+  if (o.voidedAt) return "the order is voided";
   // Downloads only (migrations/0086): no stage applies — once it's paid, it's completed.
   if (o.digitalOnly) return "everything on this order is a digital product, so there's nothing to make or ship — mark it completed once it's paid";
   // The typed-in name has to be digitized and uploaded (Edit items → Files → Order design) before
@@ -17404,6 +17407,7 @@ export async function setOrdersCompleted(db, orderIds, completed, at = null) {
       const why = whyNotCompletable_(o) || (at && o.deliveredAt && new Date(at) < timeFloor_(o.deliveredAt) ? `completed can't be before it was delivered (${shopTime_(o.deliveredAt)})` : "");
       if (why) { out.skipped.push({ orderId, reason: why }); continue; }
     } else {
+      if (o.voidedAt) { out.skipped.push({ orderId, reason: "the order is voided" }); continue; }
       if (!o.completedAt) { out.skipped.push({ orderId, reason: "not completed" }); continue; }
     }
     out.updated.push({ orderId, orgId: o.orgId });
@@ -17517,7 +17521,7 @@ export async function setTrackingNumbers(db, orderIds, trackingNumber) {
   const ids = [...new Set((orderIds || []).map(String))];
   if (!ids.length) return { updated: 0, skipped: 0, errors: [] };
   try {
-    const r = await db.prepare("UPDATE orders SET trackingNumber=? WHERE orderId IN (SELECT value FROM json_each(?))")
+    const r = await db.prepare("UPDATE orders SET trackingNumber=? WHERE orderId IN (SELECT value FROM json_each(?)) AND voidedAt IS NULL")
       .bind(trackingNumber, JSON.stringify(ids)).run();
     const updated = Number(r && r.meta && r.meta.changes) || 0;
     return { updated, skipped: Math.max(0, ids.length - updated), errors: [] };
@@ -17552,7 +17556,7 @@ export async function cancelLineItemWithReason(db, itemId, reason, at = null) {
 export async function cancelLinesWithReason(db, itemIds, reason, at = null, after = null) {
   const now = at || new Date().toISOString(), ids = [...new Set(itemIds.map(Number))];
   const out = new Map(ids.map(id => [id, { lateCancel: false, changed: false }]));
-  const [{ results }, suppliers] = await Promise.all([db.prepare("SELECT i.id, i.orderId, o.blankOrderedAt, i.blankOrderedAt AS ordered, i.blankReceivedAt AS received FROM order_items i LEFT JOIN orders o ON o.orderId = i.orderId WHERE i.id IN (SELECT value FROM json_each(?))")
+  const [{ results }, suppliers] = await Promise.all([db.prepare("SELECT i.id, i.orderId, o.blankOrderedAt, i.blankOrderedAt AS ordered, i.blankReceivedAt AS received FROM order_items i LEFT JOIN orders o ON o.orderId = i.orderId WHERE i.id IN (SELECT value FROM json_each(?)) AND o.voidedAt IS NULL")
     .bind(JSON.stringify(ids)).all(), supplierOrdersWith_(db, { itemIds: ids })]);
   const lines = new Map(results.map(l => [Number(l.id), l])), stmts = [], takes = [];
   for (const id of ids) {
@@ -18142,7 +18146,7 @@ export async function updateOrdersCustomerInfo(db, orderIds, updates) {
 // was written don't say, so they count.)
 export async function getOrderForShipping(db, orderId) {
   const [row, itemRows] = await Promise.all([
-    db.prepare(`SELECT orgId, shippingAddress, totalWeightOz, customerName, parcelLength, parcelWidth, parcelHeight,
+    db.prepare(`SELECT orgId, voidedAt, shippingAddress, totalWeightOz, customerName, parcelLength, parcelWidth, parcelHeight,
       EXISTS (SELECT 1 FROM audit_log a WHERE a.orderId = o.orderId AND a.action = 'order.shipping_set'
         AND COALESCE(CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.weightTyped') END, 1) = 1) AS shippingSet
       FROM orders o WHERE orderId=?`).bind(orderId).first(),
@@ -18913,7 +18917,8 @@ async function invoicesByOrder_(db, sub, binds) {
 }
 
 export async function getDesignVerification(db, token) {
-  return await db.prepare("SELECT * FROM design_verifications WHERE token=?").bind(token).first();
+  // orderVoidedAt: the order was voided since, so there is nothing left to answer (functions/api/verify.js).
+  return await db.prepare("SELECT v.*, (SELECT o.voidedAt FROM orders o WHERE o.orderId = v.orderId) AS orderVoidedAt FROM design_verifications v WHERE v.token=?").bind(token).first();
 }
 
 export async function respondToDesignVerification(db, token, { status, customerNote, customerImagesJson, respondedAt }) {

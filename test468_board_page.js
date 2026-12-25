@@ -643,6 +643,13 @@ const api = new Function(
   runPolls(); await settle();
   ok("after 90 seconds the board asks again", boards().length === n0 + 1);
   ok("the timer checks the snapshot and keeps the cards", !!lastBoard().known?.key && !!card("N1"));
+  const cached = w.__board.order("club", "N1");
+  sql("INSERT INTO order_presence VALUES ('N1', 887, 'Kim', 'editing', ?)", [new Date(NOW).toISOString()]);
+  runPolls(); await settle();
+  ok("a viewer appears without replacing the card data", w.__board.order("club", "N1") === cached && text(card("N1")).includes("Kim is editing"));
+  sql("DELETE FROM order_presence WHERE userId=887");
+  runPolls(); await settle();
+  ok("a viewer leaves without replacing the card data", w.__board.order("club", "N1") === cached && !text(card("N1")).includes("Kim is editing"));
   const originalName = w.__board.order("club", "N1").customerName;
   sql("UPDATE orders SET customerName='Changed elsewhere' WHERE orderId='N1'");
   runPolls(); await settle();

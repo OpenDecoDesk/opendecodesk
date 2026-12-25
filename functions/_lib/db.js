@@ -22688,16 +22688,16 @@ export async function getBoardOrders(db, opts = {}) {
   const snapshot = !ids && opts.poll ? await boardSnapshot_(db) : null;
   const givenDay = isRealDay(String(opts.today || ""));   // anything else: the business's own day
   const today = givenDay ? opts.today : dateInTimeZone(new Date(), await termsZone_(db));
-  // Read only the live two-minute presence window. A heartbeat for the same person and
-  // mode doesn't invalidate the board, but expiry, even without a write, changes the key.
+  // Refresh the two-minute presence window independently of the cards. Even the
+  // order of two viewers can change on each heartbeat.
   const active = snapshot && presence ? await orderPresenceBy_(db, null, [], presence.userId) : null;
   const stamp = {};
   if (snapshot) {
     const key = await sha256Hex_(JSON.stringify([snapshot, today, money, orgIds, limit, completedDays,
-      cancelledDays, opts.viewId, presence, active]));
+      cancelledDays, opts.viewId, presence]));
     const now = Date.now(), known = opts.known;
     if (known && known.key === key && Number.isFinite(known.until) && now < known.until)
-      return { unchanged: true, asOf: new Date(now).toISOString() };
+      return { unchanged: true, asOf: new Date(now).toISOString(), openBy: active };
     stamp.snapshot = { key, until: now + 3600000 }; // periodic full reconciliation
   }
   const [stage, nb, dg, og, pod, n30] = await Promise.all([stageSql_(db), noBlankLine_(db), digitalLine_(db), ownGarmentSql_(db),

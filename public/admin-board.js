@@ -289,7 +289,7 @@
       if (known) body.known = known;
     }
     const d = await adminApi_(body);
-    if (known && d.unchanged) return { unchanged: true, asOf: d.asOf };
+    if (known && d.unchanged) return { unchanged: true, asOf: d.asOf, openBy: d.openBy };
     // Each shop's pay on delivery and Net 30 rules, where admin.js's menu (orderActionList_) reads them.
     if (d && d.rules && typeof d.rules === "object") for (const [orgId, r] of Object.entries(d.rules)) {
       if (r && r.payOnDelivery) (window._ordersPod = window._ordersPod || {})[orgId] = r.payOnDelivery;
@@ -307,6 +307,9 @@
       const a = await ask(null, known);
       if (my !== S.seq || !stillOn()) return;
       if (!a.unchanged) { S.orders = a.rows; S.more = a.more; }
+      else if (a.openBy) {
+        for (const o of S.orders) o.openBy = a.openBy[o.orderId] || [];
+      }
       S.snapshot = a.unchanged ? known : a.snapshot;
       S.asOf = a.asOf; S.loadErr = ""; S.lastLoad = Date.now();
       if (a.money === false) S.money = false;

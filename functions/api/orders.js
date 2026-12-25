@@ -2333,7 +2333,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const got = await getBoardOrders(env.DB, { ids, orgIds: body.orgIds && body.orgIds.length ? body.orgIds : null,
       completedDays: closed.completed, cancelledDays: closed.cancelled, money, presence,
       poll: body.poll === true, known: body.known, viewId: view && view.id });
-    if (got.unchanged) return jsonResponse({ status: "ok", unchanged: true, asOf: got.asOf });
+    if (got.unchanged) return jsonResponse({ status: "ok", unchanged: true, asOf: got.asOf, openBy: got.openBy });
     if (got.error) return jsonResponse({ status: "error", message: got.error, notReady: true }, 409);
     const orgs = await getAllOrgs(env.DB);
     const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name || o.orgId]));

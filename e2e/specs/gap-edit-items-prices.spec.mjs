@@ -92,8 +92,67 @@ test("Saving before the price is in: it is waited for, and a refund that moved i
 test("The price can't be asked for: the window's own figures stay, and the edit saves", async ({ page, api, as }) => {
   const { shop, id } = await paidOrder(api, as, {});
   await page.route("**/api/orders", (r) => /"priceOrderEdit"/.test(r.request().postData() || "") ? r.abort() : r.continue());
-  await setQty((await open(page, shop, id)).nth(1), "3");
-  await savesAsShown(page, api, shop, id, 60, 20);
+  const rows = await open(page, shop, id);
+  await setQty(rows.nth(1), "3");
+  await rows.nth(0).getByRole("button", { name: "Remove" }).click();
+  await page.locator("#editOrderSave").click();
+  await expect(page.locator("#editOrderErr")).toContainText("couldn't be checked");
+  expect((await getOrder(api, shop, id)).items.filter(i => i.cancelDate)).toEqual([]);
+  await page.locator("#editOrderSave").click();   // said once: the same amounts go ahead
+  await expect(toast(page)).toContainText("Order updated.");
+  expect(Number((await getOrder(api, shop, id)).balanceDue)).toBe(0);
+});
+
+for (const how of ["Escape", "✕"]) test(`Save waits for a price and ${how} is pressed: nothing is saved`, async ({ page, api, as }) => {
+  const { shop, id } = await paidOrder(api, as, {});
+  const rows = await open(page, shop, id);
+  let go; const held = new Promise(r => { go = r; });
+  await page.route("**/api/orders", async (r) => { if (/"priceOrderEdit"/.test(r.request().postData() || "")) await held; await r.continue(); });
+  await setQty(rows.nth(1), "3");
+  await page.locator("#editOrderSave").click();
+  await expect(page.locator("#editOrderSave")).toBeDisabled();
+  if (how === "Escape") await page.keyboard.press("Escape");
+  else await page.locator(".admin-pass-overlay", { has: page.locator("#editOrderRows") }).getByRole("button", { name: "Close" }).click();
+  const answered = page.waitForResponse(r => /"priceOrderEdit"/.test(r.request().postData() || "")); go(); await answered;
+  await expect(page.locator("#editOrderSave")).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect((await getOrder(api, shop, id)).items.find(i => i.name === "Sample Tee").qty).toBe(2);
+  await page.getByRole("button", { name: /^Discard/ }).click();
+  await expect(page.locator("#editOrderRows")).toHaveCount(0);
+  expect((await getOrder(api, shop, id)).items.find(i => i.name === "Sample Tee").qty).toBe(2);
+});
+
+test("A line changed while Save waits: that save is dropped, and the window says so", async ({ page, api, as }) => {
+  const { shop, id } = await paidOrder(api, as, {});
+  const rows = await open(page, shop, id);
+  let go; const held = new Promise(r => { go = r; });
+  await page.route("**/api/orders", async (r) => { if (/"priceOrderEdit"/.test(r.request().postData() || "")) await held; await r.continue(); });
+  await setQty(rows.nth(1), "3");
+  await page.locator("#editOrderSave").click();
+  await expect(page.locator("#editOrderSave")).toBeDisabled();
+  await setQty(rows.nth(1), "4"); go();
+  await expect(page.locator("#editOrderErr")).toHaveText("Nothing was saved yet. Press the button again when you're ready.");
+  await expect(rows.nth(1).locator(".eo-price")).toHaveText("$80.00");
+  await page.locator("#editOrderSave").click();
+  await expect(toast(page)).toContainText("Order updated.");
+  expect((await getOrder(api, shop, id)).items.find(i => i.name === "Sample Tee").qty).toBe(4);
+});
+
+test("A refund being typed isn't replaced when the price arrives", async ({ page, api, as }) => {
+  const { shop, id } = await paidOrder(api, as, {});
+  const rows = await open(page, shop, id);
+  await rows.nth(0).getByRole("button", { name: "Remove" }).click();
+  let go; const held = new Promise(r => { go = r; });
+  await page.route("**/api/orders", async (r) => { if (/"priceOrderEdit"/.test(r.request().postData() || "")) await held; await r.continue(); });
+  await setQty(rows.nth(1), "3");
+  const box = rows.nth(0).locator("[data-field=_refundAmount]");
+  await box.click(); await box.press("ControlOrMeta+a"); await box.pressSequentially("12");
+  const answered = page.waitForResponse(r => /"priceOrderEdit"/.test(r.request().postData() || "")); go(); await answered;
+  await page.waitForTimeout(300);
+  await expect(box).toHaveValue("12");
+  await page.locator("#editOrderSave").click();
+  await expect(toast(page)).toContainText("Order updated.");
+  expect((await getOrder(api, shop, id)).payments.filter(p => p.kind === "refund").map(p => Number(p.amount))).toEqual([-12]);
 });
 
 test("A rush fee is no change, and ticking the customer's own garments keeps the focus", async ({ page }) => {

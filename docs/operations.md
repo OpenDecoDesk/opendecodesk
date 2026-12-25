@@ -208,10 +208,38 @@ can leave files and database records out of sync.
 
 **Storage costs.** The first copy needs roughly the size of the source files again.
 Later runs list the buckets and copy only new or changed file versions. Inventories and
-old file versions stay until you remove them, including uploads deleted from the site.
+old file versions stay indefinitely by default, including uploads deleted from the site.
 Watch R2 usage and account for this when deleting customer data. Never apply the daily
 SQL expiry rule to `files/objects/`. Multiple inventories can share a file. These copies
 are in the same Cloudflare account and do not protect against losing access to the account.
+
+### Automatic file retention
+
+With file backups enabled, set the Actions variable `R2_FILE_RETENTION` in the repository
+running the nightly job. If you copied an older workflow, update it from
+[the current template](../scripts/nightly-backup.yml) so it passes this variable to the script.
+
+| Value | After a successful file backup |
+|---|---|
+| Unset or `off` | Keep everything. |
+| `preview` | Report inventories kept and expired, unused file versions and their total bytes. Delete nothing. |
+| `apply` | Automatically remove expired inventories and unused versions each run. |
+
+Start with `preview`. Review the counts in the job log and test a recovery before choosing
+`apply`. Both modes read the inventories and list the archived files, adding R2 requests.
+The normal backup still runs in preview mode.
+
+Keep all inventories from the past 35 days and the first successful file inventory of each
+UTC month indefinitely. Monthly files can therefore include uploads deleted long ago.
+A version is eligible for deletion only when it is older than 35 days and no kept inventory
+uses it. This includes unused copies left by interrupted runs. Cleanup is confined to
+`<database>/files/`. The SQL lifecycle rule, update backups and live uploads are separate.
+
+Use only one backup job per database and bucket. The workflow serializes runs in its own
+repository. Do not run a second job or manual backup against the same location while it
+runs. If a file needed by a kept inventory is missing or the inventory list changes during
+checks, cleanup stops. Investigate the job log before retrying. A partially completed cleanup
+can resume on the next successful backup.
 
 ### Recover uploaded files
 

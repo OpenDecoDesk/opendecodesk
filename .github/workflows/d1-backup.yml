@@ -49,5 +49,6 @@ jobs:
           # Optional repository variables: another database or bucket name.
           BACKUP_BUCKET: ${{ vars.D1_BACKUP_BUCKET || 'opendecodesk-db-backups' }}
           DATABASE: ${{ vars.D1_BACKUP_DATABASE || 'opendecodesk-db' }}
+          R2_FILE_RETENTION: ${{ vars.R2_FILE_RETENTION }}
           R2_BACKUP_BUCKETS: ${{ vars.R2_BACKUP_BUCKETS }}
         run: bash scripts/d1-backup.sh "$DATABASE"

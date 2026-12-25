@@ -47,6 +47,28 @@ const assert = require("node:assert/strict");
     assert.deepEqual(f.removed, []);
   }
   f = fixture();
+  // A large incident must still produce a short, actionable diagnostic.
+  for (const n of [1, 3, 4]) f.rows.delete(blob(n));
+  f.inventories.get(key(stamp)).entries.push(ref(7));
+  await assert.rejects(retention(f.opts), e => {
+    assert.match(e.message, /Missing 4/);
+    for (const [n, date] of [[1, old], [3, edge], [4, stamp]]) {
+      assert.ok(e.message.includes(blob(n)) && e.message.includes(key(date)));
+    }
+    assert.ok(!e.message.includes(blob(7)));
+    return true;
+  });
+  assert.deepEqual(f.removed, []);
+  f = fixture();
+  f.rows.get(blob(3)).size = 9;
+  await assert.rejects(retention(f.opts), e => e.message.includes(blob(3)) &&
+    e.message.includes(key(edge)) && e.message.includes("Expected 7 bytes, found 9"));
+  assert.deepEqual(f.removed, []);
+  f = fixture();
+  f.opts.read = () => { throw new Error("Unreadable gzip"); };
+  await assert.rejects(retention(f.opts), e => e.message.includes(key(old)) && e.message.includes("Unreadable gzip"));
+  assert.deepEqual(f.removed, []);
+  f = fixture();
   const remove = f.opts.remove;
   f.opts.remove = k => { if (k === blob(2)) throw new Error("interrupted"); remove(k); };
   await assert.rejects(retention(f.opts), /interrupted/);

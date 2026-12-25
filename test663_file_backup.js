@@ -122,20 +122,54 @@ const { createHash } = require("node:crypto");
   const preview = await client.backup("shop", "2027-02-01T030000Z");
   assert.deepEqual(preview.retention, { mode: "preview", kept: 2, expired: 2, files: 1, bytes: 3 });
   assert.equal(deleted.length, 0);
+  for (const [i, value] of ["Preview", "true", "apply "].entries()) {
+    env.R2_FILE_RETENTION = value;
+    const skipped = await client.backup("shop", "2027-02-01T04000" + i + "Z");
+    assert.ok(saved.has(skipped.inventory));
+    assert.equal(skipped.retention.status, "skipped");
+    assert.ok(skipped.retention.warning.includes(JSON.stringify(value)));
+    assert.equal(deleted.length, 0);
+  }
   env.R2_FILE_RETENTION = "apply";
-  let attempts = 0;
+  let attempts = 0, status;
   const blocked = storage(env, async (url, init) => {
     if (init.method !== "DELETE") return send(url, init);
     attempts++;
-    return new Response("", { status: 503 });
+    if (status === "timeout") throw new DOMException("Timed out", "TimeoutError");
+    return new Response("", { status });
   }, async () => {});
-  await assert.rejects(blocked.backup("shop", "2027-02-02T030000Z"), /503/);
-  assert.equal(attempts, 1); // a failed deletion must trigger a fresh plan on the next run
+  for (const [i, failure] of [503, 429, "timeout"].entries()) {
+    status = failure;
+    const interrupted = await blocked.backup("shop", "2027-02-02T03000" + i + "Z");
+    assert.ok(saved.has(interrupted.inventory));
+    assert.equal(interrupted.retention.status, "unfinished");
+    assert.match(interrupted.retention.warning, /Cleanup unfinished/);
+    assert.equal(attempts, i + 1); // each new run plans again, no blind retry
+  }
+  status = 403;
+  await assert.rejects(blocked.backup("shop", "2027-02-02T040000Z"), /File backup saved.*Retention failed.*403/);
+  assert.equal(attempts, 4);
   assert.equal(deleted.length, 0);
-  const applied = await client.backup("shop", "2027-02-03T030000Z");
-  assert.deepEqual(applied.retention, { mode: "apply", kept: 4, expired: 2, files: 1, bytes: 3 });
-  assert.equal(deleted.length, 3);
-  assert.ok(deleted[0].includes("/snapshots/") && deleted[1] === next.inventory && deleted[2].includes("/objects/"));
+  // Let both expired inventories go, then lose the response to the object deletion.
+  const partialCleanup = storage(env, async (url, init) => {
+    if (init.method === "DELETE" && url.includes("/files/objects/")) return new Response("", { status: 429 });
+    return send(url, init);
+  });
+  const stopped = await partialCleanup.backup("shop", "2027-02-03T030000Z");
+  assert.match(stopped.retention.warning, /unfinished.*files\/objects.*429/);
+  assert.equal(deleted.length, 2);
+  assert.ok(saved.has(stopped.inventory));
+  // That version reappears. It must be protected even though it was eligible last night.
+  live.images.set("a/b #1.jpg", Buffer.from("new"));
+  const applied = await client.backup("shop", "2027-02-04T030000Z");
+  assert.deepEqual(applied.retention, { mode: "apply", kept: 11, expired: 0, files: 0, bytes: 0 });
+  assert.equal(applied.copied, 0);
+  assert.equal(deleted.length, 2);
+  live.images.delete("a/b #1.jpg");
+  const later = await client.backup("shop", "2027-04-01T030000Z");
+  assert.equal(later.retention.files, 1);
+  assert.equal(deleted.filter(k => k.includes("/objects/")).length, 1);
+  assert.ok(deleted[0].includes("/snapshots/") && deleted[1] === next.inventory && deleted.at(-1).includes("/objects/"));
   assert.ok(saved.has(first.inventory) && saved.has(preview.inventory));
   delete env.R2_FILE_RETENTION; // shell fixture exercises the default, without cleanup
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "odd-restore-"));
@@ -218,14 +252,28 @@ const { createHash } = require("node:crypto");
       const mock = path.join(tmp, "mock.cjs");
       fs.writeFileSync(mock, `
         const fs = require("node:fs");
+        const inventories = new Map();
         global.fetch = async (url, init) => {
-          const { pathname } = new URL(url);
+          const { pathname, searchParams } = new URL(url);
           fs.appendFileSync(process.env.EVENTS, pathname + "\\n");
           if (process.env.DOWN) return new Response("", {status:503, headers:{"retry-after":"180"}});
           if (pathname.endsWith("/domains/managed")) return Response.json({success:true,result:{enabled:!!process.env.PUBLIC_TEST}});
           if (pathname.endsWith("/domains/custom")) return Response.json({success:true,result:{domains:[]}});
-          if (pathname.endsWith("/objects")) return Response.json({success:true,result:[],result_info:{is_truncated:false}});
-          if (init.method === "PUT") return Response.json({success:true});
+          const key = pathname.split("/objects/")[1];
+          if (init.method === "PUT") {
+            inventories.set(key, init.body);
+            return Response.json({success:true});
+          }
+          if (init.method === "DELETE") return new Response("", { status: 503 });
+          if (inventories.has(key)) return new Response(inventories.get(key));
+          if (pathname.endsWith("/objects")) {
+            const result = [];
+            if (searchParams.get("prefix") === "shop/files/snapshots/")
+              for (const key of inventories.keys()) result.push({key, etag:"tag"});
+            if (searchParams.get("prefix") === "shop/files/objects/" && inventories.size)
+              result.push({key:"shop/files/objects/" + "a".repeat(64) + "/" + "b".repeat(64), size:1, last_modified:"2000-01-01T00:00:00Z"});
+            return Response.json({success:true,result,result_info:{is_truncated:false}});
+          }
           throw Error("Unexpected request");
         };
       `);
@@ -252,6 +300,13 @@ fi
       assert.match(fs.readFileSync(events, "utf8"), /d1 export/);
       assert.doesNotMatch(fs.readFileSync(events, "utf8"), /r2 object put/);
       assert.ok(fs.existsSync(/SQL export kept at (.*) on this machine/.exec(outage.stderr)[1]));
+      fs.writeFileSync(events, "");
+      const invalid = invoke("", { R2_FILE_RETENTION: "apply ", GITHUB_ACTIONS: "true" });
+      assert.equal(invalid.status, 0, invalid.stderr);
+      assert.match(invalid.stderr, /::warning::File backup saved.*R2_FILE_RETENTION.*"apply ".*Cleanup skipped/);
+      const interrupted = invoke("", { R2_FILE_RETENTION: "apply", GITHUB_ACTIONS: "true" });
+      assert.equal(interrupted.status, 0, interrupted.stderr);
+      assert.match(interrupted.stderr, /::warning::File backup saved.*Cleanup unfinished.*503/);
       fs.writeFileSync(events, "");
       const result = invoke("");
       assert.equal(result.status, 0, result.stderr);

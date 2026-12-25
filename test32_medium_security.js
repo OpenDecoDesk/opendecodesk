@@ -182,7 +182,8 @@ const SAME = { Origin: ADMIN, "CF-Connecting-IP": "203.0.113.7" };
         total: 60, subtotal: 60, shippingCost: 0, discountAmount: 0, discountNote: "", paymentMethod: "Venmo",
         placedAt: "2026-09-01T00:00:00Z", paid: false, paidAt: "", netReceived: 0, voidedAt: "",
         items: [{ id: 1, name: "Polo", lineTotal: 60 }], payments: [] }),
-      voidOrder: async () => { deleted.order++; },
+      // The void and its audit entry are one batch in db.js: the entry failing leaves the order as it was.
+      voidOrder: async (db, id, reason, { audit } = {}) => { if (auditFails) throw new Error("D1 down"); audits.push(audit); deleted.order++; return { discountCode: "" }; },
       expireCheckoutSession: async () => "closed",   // no card page open for the order (migrations/0093)
       setOrderDiscount: async () => {}, updateOrderPlacedAt: async () => {},
       getSettingRaw: async () => null, // these envs carry a stub DB; no 2FA secret stored

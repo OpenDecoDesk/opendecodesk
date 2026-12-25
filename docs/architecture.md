@@ -345,6 +345,10 @@ Rules the data keeps (see [CONTRIBUTING.md](../CONTRIBUTING.md) for how the code
   are negative rows.
 - **Nothing financial is deleted.** An order, a payment or a stock movement entered by mistake is
   **voided** — kept, marked, and left out of every total.
+- **A voided order is closed.** The server refuses anything that goes on with it (a payment entered by hand, a
+  discount, a step, a date, an item, shipping: `voidedNo_` in `functions/api/orders.js`), several orders at once leave
+  the voided ones out, and the admin doesn't offer it. What sets its money right (a refund, voiding an entry) still
+  works, and money that arrives from Stripe is still recorded. test660 fails for a new order action that hasn't chosen.
 - **A closed month is locked.** Once a month is closed, the admin can't make a change that would
   alter that month's numbers. `periodGuard` in `functions/api/orders.js` works out the months an action
   touches; an action that touches none is named in `NO_MONTH_ACTIONS`, and test242 fails for one in

@@ -1,3 +1,4 @@
+require("./testlib/steady-clock.js");   // sign-in limits count per clock minute and per 15 minutes
 const fs = require("fs");
 
 // ---- shared lib ----

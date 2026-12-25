@@ -162,6 +162,17 @@ Every file's contents end up in **one scope**. That has consequences for the cod
 (`prepare().bind().first()/all()/run()`, `batch()`), and it is strict about the things D1 is strict
 about — binding `undefined` throws. `testlib/mail-mock.js` captures email.
 
+### A test mustn't depend on when it runs
+
+- **Limits and two-step codes.** The sign-in limits count per clock minute, 5 or 15 minutes, and a two-step code lasts
+  30 seconds, so a test that uses a limit up fails now and then: whenever one of those ends half-way through it. Put
+  `require("./testlib/steady-clock.js");` first. It starts the test's clock just after a quarter of an hour.
+- **"The answer doesn't hold this price."** An answer holds time stamps, and `10:20:44.250Z` holds 4.25. Use an amount
+  no time can look like: two digits of 60 or more before the point, such as 84.25.
+- **Fixed dates next to "now".** A test that looks at "all of 2026" and also records something today stops finding it when
+  the year is over. Give the record its own date, or start the test's clock on one:
+  `require("./testlib/steady-clock.js").startAt("2026-12-15T15:00:01Z");`.
+
 ### What to test
 
 Test behaviour through the real handler wherever you can: post the request an admin's browser

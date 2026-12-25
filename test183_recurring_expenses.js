@@ -250,7 +250,9 @@ const addMonths = (ymd, n) => { const [y, m] = ymd.split("-").map(Number); const
   console.log("the Recurring section lists it: Every 2 weeks, 2 recorded, next date:", !!row && /Every 2 weeks/.test(row.textContent) && /2 · \$90\.00/.test(row.textContent));
   console.log("the form went back to a single expense:", !!(doc.getElementById("expRepeat").value === "" && shown("expReceiptWrap")));
   await wait(() => doc.querySelector('#expList [title*="Recorded automatically"]'));
-  console.log("recorded expenses carry the 🔁 RECURRING tag in the list:", [...doc.querySelectorAll("#expList tr[data-expense-row]")].filter(tr => /RECURRING/.test(tr.textContent) && /Cleaning service/.test(tr.textContent)).length === 2);
+  // (The list shows this year's: until January 14 the first of the two was last year.)
+  const thisYear = [addDays(today, -14), today].filter(d => d.slice(0, 4) === today.slice(0, 4)).length;
+  console.log("recorded expenses carry the 🔁 RECURRING tag in the list:", [...doc.querySelectorAll("#expList tr[data-expense-row]")].filter(tr => /RECURRING/.test(tr.textContent) && /Cleaning service/.test(tr.textContent)).length === thisYear);
   const exRow = [...doc.querySelectorAll("#expList tr[data-expense-row]")].find(tr => /Cleaning service/.test(tr.textContent));
   exRow.querySelector('button[data-admin-action="expEdit_"]').click();
   console.log("editing one recorded expense hides Repeats (it changes only that expense):", !shown("expRepeatRow"));

@@ -181,6 +181,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   const oPlain = await sale("club", "2026-12-10", { paymentMethod: "Cash", net30: undefined });
   const oOwn = (await must({ action: "createLocalSale", org: "club", requestId: "seed410-own-abcdef", customerId: 1, customerName: "Pat Example", paymentMethod: "Cash",
     items: [{ productId: "mug", size: "", qty: 3, customerOwned: true }] })).orderId;
+  d1._raw.exec(`UPDATE orders SET placedAt = '${noon("2026-12-13")}' WHERE orderId = '${oOwn}'`);   // it was recorded today, whatever day that is; the lists here are 2026's
   const ORG = { orgId: "club", name: "Example Club" };
   const reload = async (org = "club") => { w._ordersCache = w._ordersCache || {}; const r = await must({ action: "getOrders", org, dateFrom: "2026-01-01", dateTo: "2026-12-31" });
     w._ordersCache[org] = r.orders; (w._ordersNet30 = w._ordersNet30 || {})[org] = r.net30; return r; };

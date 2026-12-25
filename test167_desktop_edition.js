@@ -1,3 +1,4 @@
+require("./testlib/steady-clock.js").startAt("2026-12-15T15:00:01Z");   // a parcel is followed for a limited time after it ships
 const fs = require("fs");
 const { storefrontPage } = require("./testlib/storefront-page");
 const { JSDOM, ResourceLoader } = require("jsdom");

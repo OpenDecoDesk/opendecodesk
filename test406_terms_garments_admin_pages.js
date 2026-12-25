@@ -654,6 +654,7 @@ const noon = (ymd) => ymd + "T12:00:00.000Z";
   // ==============================================================================================================
   const oOwn = (await must({ action: "createLocalSale", org: "club", requestId: "seed406-own-abcdef", customerId: 1, customerName: "Pat Example", paymentMethod: "Cash",
     items: [{ productId: "mug", size: "", qty: 3, customerOwned: true }] })).orderId;
+  d1._raw.exec(`UPDATE orders SET placedAt = '${noon("2026-12-13")}' WHERE orderId = '${oOwn}'`);   // it was recorded today, whatever day that is; the lists here are 2026's
   await reload();
   const ownO = () => get(oOwn), ownIt = () => get(oOwn).items[0];
   const ownLine = (o, it) => { const h = d.createElement("div"); h.innerHTML = w.ownGarmentLineHtml_(o, it, "club"); return h; };

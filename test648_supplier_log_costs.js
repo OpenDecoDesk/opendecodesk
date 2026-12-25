@@ -12,8 +12,9 @@ const { ADMIN_ORIGIN } = require("./testlib/hosts.js");
 const env = (b) => `<?xml version="1.0" encoding="UTF-8"?><S:Envelope xmlns:S="http://schemas.xmlsoap.org/soap/envelope/"><S:Body>${b}</S:Body></S:Envelope>`;
 const PRODUCT = env(`<GetProductResponse><Product><productId>AB100</productId><productName>Sample Tee</productName><ProductPartArray><ProductPart><partId>1</partId><ColorArray><Color><colorName>Navy</colorName></Color></ColorArray><ApparelSize><labelSize>M</labelSize></ApparelSize></ProductPart></ProductPartArray></Product></GetProductResponse>`);
 const FOB = env(`<GetFobPointsResponse><FobPointArray><FobPoint><fobId>1</fobId></FobPoint></FobPointArray></GetFobPointsResponse>`);
-const PRICES = env(`<GetConfigurationAndPricingResponse><Configuration><PartArray><Part><partId>1</partId><PartPriceArray><PartPrice><minQuantity>1</minQuantity><price>4.25</price></PartPrice></PartPriceArray></Part></PartArray></Configuration></GetConfigurationAndPricingResponse>`);
-const FAULT = "Line 1: unit price 4.25 does not match $1,234.50 on PO 1002 (service 2.0.0)";
+// Prices that no time of day can look like (seconds stop at 59): the answers searched for them hold time stamps.
+const PRICES = env(`<GetConfigurationAndPricingResponse><Configuration><PartArray><Part><partId>1</partId><PartPriceArray><PartPrice><minQuantity>1</minQuantity><price>84.25</price></PartPrice></PartPriceArray></Part></PartArray></Configuration></GetConfigurationAndPricingResponse>`);
+const FAULT = "Line 1: unit price 84.25 does not match $1,234.50 on PO 1002 (service 2.0.0)";
 
 (async () => {
   const S = await budgetShop({ products: 1 }), { d1 } = S;
@@ -45,13 +46,13 @@ const FAULT = "Line 1: unit price 4.25 does not match $1,234.50 on PO 1002 (serv
   console.log("=== Test connection ===");
   r = await people.costs({ action: "testVendorConnection", id, style: "AB100" });
   if (r.status !== 200) console.log("   " + r.status + " " + JSON.stringify(r.body));
-  ok("with costs: what it found, with the prices", r.status === 200 && r.body.product.prices.Navy.M === 4.25);
+  ok("with costs: what it found, with the prices", r.status === 200 && r.body.product.prices.Navy.M === 84.25);
   r = await people.tester({ action: "testVendorConnection", id, style: "AB100" });
-  ok("without costs: what it found, no prices", r.status === 200 && r.body.product.name === "Sample Tee" && r.body.product.sizes.join() === "M" && !/4\.25/.test(JSON.stringify(r.body)) && !("prices" in r.body.product));
+  ok("without costs: what it found, no prices", r.status === 200 && r.body.product.name === "Sample Tee" && r.body.product.sizes.join() === "M" && !/84\.25/.test(JSON.stringify(r.body)) && !("prices" in r.body.product));
 
   console.log("\n=== The log ===");
   d1._raw.run("INSERT INTO vendor_api_log (connectionId, at, context, action, url, subject, httpStatus, ok, error, durationMs, requestBytes, responseBytes, payloadKey, payload, actor) VALUES (?, ?, 'placeSupplierOrder', 'sendPO', 'https://ws.vendor.example/PO', 'PO 1002', 500, 0, ?, 5, 10, 20, '', ?, 'x')",
-    [id, new Date(Date.now() + 1000).toISOString(), FAULT, JSON.stringify({ request: "<unitPrice>4.25</unitPrice>", response: "<faultstring>" + FAULT + "</faultstring>" })]);
+    [id, new Date(Date.now() + 1000).toISOString(), FAULT, JSON.stringify({ request: "<unitPrice>84.25</unitPrice>", response: "<faultstring>" + FAULT + "</faultstring>" })]);
   const rows = d1.q("SELECT id, action FROM vendor_api_log WHERE connectionId = ? ORDER BY id", id);
   ok("the calls are logged", rows.length === 7);
   const price = rows.find(x => x.action === "getConfigurationAndPricing").id, po = rows.find(x => x.action === "sendPO").id;
@@ -63,10 +64,10 @@ const FAULT = "Line 1: unit price 4.25 does not match $1,234.50 on PO 1002 (serv
   for (const who of ["looks", "tester"]) {
     const list = (await people[who]({ action: "listVendorApiLog", connectionId: id })).body, text = JSON.stringify(list);
     ok(`${who}: the list of calls, with when, what and how it went`, list.entries.length === 7 && list.entries.some(e => e.action === "getProduct" && e.ok && e.subject === "product AB100"));
-    ok(`…an error without its amounts, the rest of it kept (${list.entries[0].error})`, !/4\.25|1,234/.test(text) && /^Line 1: unit price • does not match • on PO 1002 \(service 2\.0\.0\)$/.test(list.entries[0].error));
+    ok(`…an error without its amounts, the rest of it kept (${list.entries[0].error})`, !/84\.25|1,234/.test(text) && /^Line 1: unit price • does not match • on PO 1002 \(service 2\.0\.0\)$/.test(list.entries[0].error));
     for (const x of rows) {
       const { entry } = (await people[who]({ action: "getVendorApiLogEntry", id: x.id })).body;
-      ok(`…${x.action}: how it went, not what was sent or answered`, entry.action === x.action && entry.costsHidden === true && entry.request === "" && entry.response === "" && !/4\.25|1,234/.test(JSON.stringify(entry)));
+      ok(`…${x.action}: how it went, not what was sent or answered`, entry.action === x.action && entry.costsHidden === true && entry.request === "" && entry.response === "" && !/84\.25|1,234/.test(JSON.stringify(entry)));
     }
   }
   ok("someone with neither can't open the log at all", (await people.none({ action: "getVendorApiLogEntry", id: price })).status === 403 && (await people.none({ action: "listVendorApiLog", connectionId: id })).status === 403);
@@ -80,7 +81,7 @@ const FAULT = "Line 1: unit price 4.25 does not match $1,234.50 on PO 1002 (serv
   for (const [what, body] of Object.entries(asked)) {
     const less = JSON.stringify((await people.tester(body)).body), all = JSON.stringify((await people.costs(body)).body);
     if (process.env.SHOW) console.log("   " + less.slice(0, 400) + "\n   " + all.slice(0, 400));
-    ok(`${what}: whole with costs, without its amounts otherwise`, all.includes(FAULT) && /unit price • does not match • on PO 1002/.test(less) && !/4\.25|1,234/.test(less));
+    ok(`${what}: whole with costs, without its amounts otherwise`, all.includes(FAULT) && /unit price • does not match • on PO 1002/.test(less) && !/84\.25|1,234/.test(less));
   }
   globalThis.fetch = answered;
   // The amounts themselves, as suppliers write them.
@@ -109,13 +110,13 @@ const FAULT = "Line 1: unit price 4.25 does not match $1,234.50 on PO 1002 (serv
     d.querySelector(`.vl-row[data-id="${price}"]`).click(); await until(() => d.querySelector("#vlDetail pre, #vlDetail .vl-hidden"));
     const t = d.querySelector("#vlDetail").textContent;
     ok(sees ? "with costs: a call opens to its request and answer" : "without costs: a call opens to a line that says why the rest isn't shown, not to an empty answer",
-      sees ? /4\.25/.test(t) && d.querySelectorAll("#vlDetail pre").length === 2 : /costs/i.test(t) && !d.querySelector("#vlDetail pre") && !/empty/.test(t));
+      sees ? /84\.25/.test(t) && d.querySelectorAll("#vlDetail pre").length === 2 : /costs/i.test(t) && !d.querySelector("#vlDetail pre") && !/empty/.test(t));
   }
   w._blanksAll = [];
   for (const [who, sees] of [["tester", false], ["costs", true]]) {
     w.who = who; w.test({ id, name: "Vendor" });
     d.querySelector("#vtStyle").value = "AB100"; d.querySelector("#vtGo").click(); await until(() => /answered|Navy|Cannot/.test(d.body.textContent));
-    ok(sees ? "Test connection's window shows a price to who sees costs" : "…and works, without one, for who doesn't", /answered/.test(d.body.textContent) && /\$4\.25/.test(d.body.textContent) === sees && (sees || !/no prices/.test(d.body.textContent)));
+    ok(sees ? "Test connection's window shows a price to who sees costs" : "…and works, without one, for who doesn't", /answered/.test(d.body.textContent) && /\$84\.25/.test(d.body.textContent) === sees && (sees || !/no prices/.test(d.body.textContent)));
   }
   process.exit();
 })().catch(e => { console.error(e); process.exit(1); });

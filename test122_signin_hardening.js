@@ -10,6 +10,7 @@
 //     minute, and a code already used can't be used again (to switch two-step off, say);
 //   * the spreadsheet export turns tabs, line breaks and control characters into a space.
 // The real adminAuth.js, admin-session.js, admin-2fa.js and rateLimit.js on real SQL (sql.js).
+require("./testlib/steady-clock.js");   // sign-in limits count per clock minute and per 15 minutes
 const { makeAuth, totpNow, request, answer, read } = require("./testlib/auth-harness");
 
 let pass = 0, fail = 0;

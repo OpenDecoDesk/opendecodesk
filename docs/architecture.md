@@ -295,8 +295,10 @@ About fifty tables (`schema.sql`). The main groups:
   deletes the token, and the next board read creates another. A bulk edit therefore invalidates
   the board once. Add invalidation triggers when a new table supplies card data. Remember that D1
   includes trigger writes in `meta.changes`. Use `RETURNING` if an exact count is needed.
-  The check also covers the shop and blank list versions, business day, active viewers, view,
-  time windows and money visibility. Access is checked on every request. Cards are reloaded when
+  The check also covers the shop and blank list versions, business day, caller, view,
+  time windows and money visibility. Access is checked on every request. Each unchanged
+  response includes current viewers by order so presence changes alone never reload cards.
+  Cards are reloaded when
   a closed order ages out, at least hourly while polling, and on manual refresh. Reading selected
   orders before a move always fetches the current data. Before migration 0140 every read is full.
 - **Email campaigns** (migrations/0117) — `marketing_optouts` (one row per address that asked for no

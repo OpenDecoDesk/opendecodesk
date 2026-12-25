@@ -17,9 +17,12 @@ const { getBoardOrders, touchOrderPresence, setTrackingNumbers, approvePendingDe
   };
   const unchanged = async () => {
     db.resetCounts();
-    assert.equal((await load()).unchanged, true);
+    const result = await load();
+    assert.equal(result.unchanged, true);
+    assert.equal(result.orders, undefined);
     assert.ok(db.counts.trips <= 3);
     assert.ok(!db.counts.log.some(s => /FROM orders\b|FROM order_items\b|INSERT|UPDATE|DELETE/i.test(s)));
+    return result.openBy;
   };
   assert.deepEqual((await load()).orders, []);
   await unchanged();
@@ -70,12 +73,19 @@ const { getBoardOrders, touchOrderPresence, setTrackingNumbers, approvePendingDe
   await unchanged();
   const person = { orderId: "A", userId: 2, userName: "Kim", mode: "editing" };
   await touchOrderPresence(db, person);
-  assert.deepEqual((await load()).orders[0].openBy, [{ name: "Kim", mode: "editing" }]);
-  sql("UPDATE order_presence SET at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-45 seconds')");
-  await touchOrderPresence(db, person);
-  await unchanged();
+  await touchOrderPresence(db, { ...person, userId: 1, userName: "Me" });
+  const kim = { name: "Kim", mode: "editing" }, pat = { name: "Pat", mode: "editing" };
+  assert.deepEqual(await unchanged(), { A: [kim] });
+  const other = { ...person, userId: 3, userName: "Pat" };
+  for (const latest of [other, person, other]) {
+    sql("UPDATE order_presence SET at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-45 seconds')");
+    await touchOrderPresence(db, latest);
+    assert.deepEqual(await unchanged(), { A: latest === person ? [kim, pat] : [pat, kim] });
+  }
+  await touchOrderPresence(db, { ...other, mode: "none" });
+  assert.deepEqual(await unchanged(), { A: [kim] });
   sql("UPDATE order_presence SET at='2025-01-01'");
-  assert.deepEqual((await load()).orders[0].openBy, []);
+  assert.deepEqual(await unchanged(), {});
   assert.equal((await setTrackingNumbers(db, ["A","missing"], "tracking")).updated, 1);
   assert.ok((await load()).orders);
   sql("INSERT INTO design_verifications(token,orgId,orderId,customerEmail,status,sentAt) VALUES('t','s','A','p@example.com','pending','t')");

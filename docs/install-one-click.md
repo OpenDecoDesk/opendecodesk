@@ -152,6 +152,22 @@ Without the key from step 5, the pages show the manual way instead: in Cloudflar
 then **Settings → Variables and Secrets → Add**, type **Secret**, using the names in
 [configuration.md](configuration.md). Global settings → Setup status shows which ones the site sees.
 
+## Nightly backups
+
+The Deploy button can leave out GitHub workflows. Check your private copy for
+`.github/workflows/d1-backup.yml`. If it is missing, open
+[the backup template](../scripts/nightly-backup.yml), copy the raw text, then select
+**Add file → Create new file** in your copy. Name it `.github/workflows/d1-backup.yml`,
+paste the text and commit it to the default branch. This can trigger a Cloudflare rebuild.
+The template and both backup scripts must come from the same release. If the template
+is missing too, update your copy first. **Update now** leaves existing workflows alone.
+
+The schedule is off until you enable it. Follow [the backup instructions](operations.md#backups)
+to create a private R2 bucket, set the two GitHub secrets and enable `D1_BACKUP_ENABLED`.
+Check the database name against this site's Worker binding first. For pictures, receipts
+and designs, also [include uploaded files](operations.md#include-uploaded-files).
+Run **Nightly D1 backup** manually in Actions and check that the expected files appear.
+
 ## Updates
 
 The button's copy has no link back to this repository, so a newer version doesn't reach it by

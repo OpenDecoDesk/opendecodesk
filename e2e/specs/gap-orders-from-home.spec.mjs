@@ -44,6 +44,7 @@ const recordActions = (page) => {
 
 // ---- Home → an old order ---------------------------------------------------------------------------------
 test("Home's New list: Open order on a 45-day-old order opens its shop's Orders with the range widened to that day", async ({ page, api }) => {
+  await makeShop(api, { prefix: "other" });   // the Shop picker shows from two shops on, and this test can be the first to make one
   const shop = await makeShop(api, { prefix: "homeold", products: [{ name: "Sample Tee", price: 20 }], publish: false });
   const placed = dayInDays(-45);
   const orderId = await localSale(api, shop, { placedAt: placed });   // unpaid: waiting on the New step

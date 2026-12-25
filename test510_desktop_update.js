@@ -166,7 +166,8 @@ function macCopy(name) {
   ok("not allowed (logins on and no Admin signed in): nothing happens", (await t.p.install()).ok === false && t.boxes.length === 0 && t.events.length === 0);
   t = program({ prepare: async () => { throw new Error("The download didn't match"); } });
   ok("a bad download: said, and the program carries on", (await t.p.install()).ok === false && t.events.length === 0 && /didn't match/.test(t.boxes[1].detail));
-  ok("…with what may be blocking it", t.boxes[1].detail.endsWith(BLOCKED_HINT) && /antivirus/.test(BLOCKED_HINT) && /turn it back on/.test(BLOCKED_HINT));
+  ok("…keeps protection on and offers a manual download", t.boxes[1].detail.endsWith(BLOCKED_HINT) &&
+    /Keep antivirus protection on/.test(BLOCKED_HINT) && /Releases page/.test(BLOCKED_HINT) && !/pause|disable|turn off/i.test(BLOCKED_HINT));
   t = program({ idle: false });
   ok("busy (a backup running): not now", (await t.p.install()).ok === false && !t.events.includes("quit") && /busy/.test(t.boxes[1].detail));
   t = program({ finish: () => { throw new Error("denied"); } });

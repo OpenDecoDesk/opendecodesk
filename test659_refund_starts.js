@@ -9,7 +9,7 @@ const lift = (start) => { const i = src.indexOf(start); if (i < 0) throw new Err
 const box = { escapeHtml: String, adminMoney_: String, adminDate_: String }; vm.createContext(box);
 vm.runInContext([lift("function orderRefundRoom_("), lift("const lineCostCents_ ="), lift("function refundCell(")].join("\n") + "\nthis.f = { orderRefundRoom_, refundCell };", box);
 const { orderRefundRoom_, refundCell } = box.f;
-const room = (o, cost) => { const r = orderRefundRoom_(o, cost); return r && [r.over, r.card]; }, is = (what, got, want) => ok(what, JSON.stringify(got) === JSON.stringify(want), got);
+const room = (o, cost) => { const r = orderRefundRoom_(o, cost); return r && [r.over, r.over + r.loose]; }, is = (what, got, want) => ok(what, JSON.stringify(got) === JSON.stringify(want), got);
 const refund = (amount, more = {}) => ({ kind: "refund", amount: -amount, method: "cash", ...more });
 
 console.log("=== What there is to give back ===");
@@ -25,6 +25,9 @@ is("one noted that Stripe hasn't sent yet is spoken for", room({ netReceived: 86
 is("a line's own refund in Payments is counted once", room({ netReceived: 43, effectiveTotal: 0, payments: [refund(43, { refundOfLine: 1 })], items: [{ sheetRow: 1, cancelDate: "x", refundDate: "x", refundAmount: 43 }] }), [4300, 4300]);
 is("a lost dispute isn't a refund to note", room({ netReceived: 0, effectiveTotal: 43, payments: [{ kind: "dispute", amount: -43 }] }), [0, 0]);
 is("a role without the amounts: not worked out", room({ effectiveTotal: 43 }), null);
+
+is("three lines, one refund by card arrived, two come off: one is in Payments, the other is still to give", (() => { const r = orderRefundRoom_({ netReceived: 86, effectiveTotal: 129, payments: [refund(43, { method: "card" })] }, 43); return [r.over, r.loose]; })(), [4300, 4300]);
+is("the order costs more than it holds: a refund that arrived makes up for that first", (() => { const r = orderRefundRoom_({ netReceived: 20, effectiveTotal: 43, payments: [refund(10)] }); return [r.over, r.loose]; })(), [0, 0]);
 
 console.log("\n=== The button of a cancelled line ===");
 const starts = (o, it) => { const m = refundCell({ sheetRow: 1, cancelDate: "x", lineTotal: 43, ...it }, { paid: true, ...o }, "club").match(/data-amount="([^"]*)" data-card="([^"]*)"/); return m && [m[1], m[2]]; };

@@ -61,6 +61,44 @@ test("Paid in part: the refund is what was paid too much, and follows the rest o
   expect([refundsOf(o), o.netReceived, Number(o.balanceDue), o.paid]).toEqual([[-5], 20, 0, true]);
 });
 
+test("A payment recorded or voided in the Payments window counts at once", async ({ page, api, as }) => {
+  const { shop, id } = await setUp(api, as);
+  await openAdmin(page, "orders/" + shop.orgId);
+  const payments = async () => { await orderAction(page, cell(page, id), "💰 Payments…", "💰 Payments"); await expect(page.locator("#pmContent")).toContainText("Amount due"); };
+  const starts = async () => {
+    await orderAction(page, cell(page, id), "Edit items");
+    const row = page.locator("#editOrderRows tr").nth(1); await takeOff(row); const v = await amount(row).inputValue(), said = await page.locator("#editOrderDiff").textContent();
+    await page.locator("#editOrderCancel").click(); return [v, said];
+  };
+  await payments();
+  await page.locator("#pmAmount").fill("35"); await page.locator("#pmMethod").selectOption("check"); await page.locator("#pmSavePayment").click();
+  await expect(toast(page)).toContainText("Payment recorded."); await page.locator("#pmCloseBottom").click();
+  expect(await starts()).toEqual(["15.00", "$15.00 less: credit due"]);
+  await payments();
+  await page.locator("#pmContent").getByRole("button", { name: "Void" }).first().click();
+  await page.locator(".confirm-modal #cmOk").click();
+  await expect(page.locator("#pmContent")).toContainText(/Amount due\s*\$35\.00/); await page.locator("#pmCloseBottom").click();
+  expect(await starts()).toEqual(["0.00", "$15.00 less"]);
+});
+
+test("A quantity break the order falls out of is counted, as the server prices the edit", async ({ page, api, as }) => {
+  const shop = await makeShop(api, { prefix: "rsb", products: [{ name: "Sample Tee", price: 20, extra: { qtyBreaks: [{ minQty: 12, off: 5 }] } }, { name: "Sample Cap", price: 40, type: "cap", idPrefix: "cap" }] });
+  const { orderId: id } = await placeOrder(await as(null), shop, { customer: uniq("Rae Refund"), items: [{ name: "Sample Tee", qty: 12 }, { name: "Sample Cap", qty: 1 }] });
+  expect(Number((await getOrder(api, shop, id)).effectiveTotal)).toBe(220);
+  await pay(api, shop, id, 220);
+  const rows = await editItems(page, shop, id);
+  await takeOff(rows.nth(1));
+  await expect(amount(rows.nth(1))).toHaveValue("40.00");
+  const qty = rows.nth(0).locator("[data-field=qty]");
+  await qty.fill("11"); await qty.dispatchEvent("change");
+  await expect(rows.nth(0).locator(".eo-price")).toHaveText("$220.00");
+  await expect(amount(rows.nth(1))).toHaveValue("0.00");
+  await page.locator("#editOrderSave").click();
+  await expect(toast(page)).toContainText("Order updated.");
+  const o = await getOrder(api, shop, id);
+  expect([Number(o.effectiveTotal), refundsOf(o), o.paid, Number(o.balanceDue)]).toEqual([220, [], true, 0]);
+});
+
 test("A cancelled line's Record refund starts at what the order holds too much, and by card at what Stripe gave back", async ({ page, api, as }) => {
   const { shop, id } = await setUp(api, as);
   await pay(api, shop, id, 28);
@@ -85,14 +123,15 @@ test("A cancelled line's Record refund starts at what the order holds too much, 
 
 test("Discounts, shipping, sales tax on top and gifts of money back are all counted", async ({ page }) => {
   await openAdmin(page, "home");
-  const starts = (o, off = [0]) => page.evaluate(({ o, off }) => {
+  const starts = (o, off = [0], by = {}) => page.evaluate(({ o, off, by }) => {
     const items = o.lines.map(([lineTotal, tax = 0, more = {}], i) => ({ sheetRow: i + 1, name: "Line " + i, productId: "p" + i, size: "L", qty: 1, unitPrice: lineTotal, personalizationFee: 0, lineTotal, tax, ...more }));
     showEditOrderModal({ orderId: "T-1", customerName: "Pat Example", paymentMethod: "cash", shippingCost: 0, taxMode: "inclusive", payments: [], refundedAmount: 0, ...o, items }, [], {});
     const w = document.querySelector("#editOrderRows").closest(".admin-pass-overlay");
     for (const i of off) w.querySelectorAll("#editOrderRows tr")[i].querySelector('[data-edit-action="remove"]').click();
+    for (const [i, m] of Object.entries(by)) { const e = w.querySelector(`[data-field="_refundMethod"][data-rowidx="${i}"]`); e.value = m; e.dispatchEvent(new Event("change", { bubbles: true })); }
     const out = off.map(i => w.querySelector(`[data-field="_refundAmount"][data-rowidx="${i}"]`).value);
     w.remove(); return out;
-  }, { o, off });
+  }, { o, off, by });
   // $43 less a $5 code, $38 paid: never more than was kept (it was refused).
   expect(await starts({ lines: [[43]], total: 43, effectiveTotal: 38, netReceived: 38 })).toEqual(["38.00"]);
   // Paid in full, with $10 shipping: the line's price; the shipping stays with the order.
@@ -103,6 +142,14 @@ test("Discounts, shipping, sales tax on top and gifts of money back are all coun
   // $10 was given back as a favor: what is left over, not the whole price.
   const favor = [{ kind: "refund", amount: -10, method: "cash", id: 1 }];
   expect(await starts({ lines: [[43], [43]], total: 86, effectiveTotal: 86, netReceived: 76, refundedAmount: 10, payments: favor })).toEqual(["33.00"]);
+  // Three lines by card, one refund made in Stripe already: that one is noted, the other line's money is still to go back.
+  const three = { lines: [[43], [43], [43]], total: 129, effectiveTotal: 129, netReceived: 86, refundedAmount: 43, paymentMethod: "card", payments: [{ kind: "refund", amount: -43, method: "card", id: 1 }] };
+  expect(await starts(three, [0, 1], { 1: "cash" })).toEqual(["43.00", "43.00"]);
+  expect(await starts(three, [0, 1], { 0: "cash" })).toEqual(["43.00", "43.00"]);
+  // Only a free line is left: the order costs nothing, delivery included.
+  expect(await starts({ lines: [[40], [0]], total: 45, shippingCost: 5, effectiveTotal: 45, netReceived: 20 })).toEqual(["20.00"]);
+  // A large order discount may go with the line: never more than is over without it ($625 less $75, $500 of it taken off).
+  expect(await starts({ lines: [[500], [125]], total: 625, effectiveTotal: 550, netReceived: 550, largeOrderDiscount: 75 })).toEqual(["425.00"]);
   // A refund by card noted on another line that Stripe hasn't sent yet is spoken for.
   const noted = [43, 0, { cancelDate: "2026-01-01", refundDate: "2026-01-01", refundAmount: 43 }];
   expect(await starts({ lines: [[43], [43], noted], total: 86, effectiveTotal: 86, netReceived: 86, paymentMethod: "card" })).toEqual(["0.00"]);

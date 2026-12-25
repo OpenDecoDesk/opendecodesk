@@ -4075,7 +4075,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!inserted && requestKey) {
       const same = await getOrderById(env.DB, orderId);
       return jsonResponse({ status: "ok", orderId, duplicate: true,
-        amountReceived: same.amountReceived, balanceDue: same.balanceDue,
+        amountReceived: same.amountReceived, refundedAmount: same.refundedAmount, netReceived: same.netReceived, balanceDue: same.balanceDue,
         discountAmount: same.discountAmount, discountNote: same.discountNote,
         effectiveTotal: same.effectiveTotal, salesTax: same.salesTax, payments: paymentsFor_(same.payments), ...paidState_(same) });
     }
@@ -4105,7 +4105,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const receipt = body.emailReceipt === true && inserted ? await emailReceipt_(updated, inserted, when && when.receivedAt) : null;
     if (updated && updated.paid) await deliverDigital_(orderId);
     return jsonResponse({ status: "ok", orderId, ...(receipt ? { receipt } : {}),
-      amountReceived: updated.amountReceived, balanceDue: updated.balanceDue,
+      amountReceived: updated.amountReceived, refundedAmount: updated.refundedAmount, netReceived: updated.netReceived, balanceDue: updated.balanceDue,
       discountAmount: updated.discountAmount, discountNote: updated.discountNote,
       effectiveTotal: updated.effectiveTotal, salesTax: updated.salesTax, payments: paymentsFor_(updated.payments), ...paidState_(updated) });
   }
@@ -4340,6 +4340,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const updated = orderId ? await getOrderById(env.DB, orderId) : null;
     return jsonResponse({ status: "ok",
       amountReceived: updated ? updated.amountReceived : null,
+      ...(updated ? { refundedAmount: updated.refundedAmount, netReceived: updated.netReceived } : {}),
       balanceDue: updated ? updated.balanceDue : null,
       payments: updated ? paymentsFor_(updated.payments) : [], ...paidState_(updated) });
   }
@@ -5981,7 +5982,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!before || (body.org && before.orgId !== body.org)) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
     if (before.voidedAt) return jsonResponse({ status: "error", message: "This order is voided." }, 409);
     const requestKey = requestKeyOf(body, "giftcard");
-    const answer_ = (o, extra = {}) => jsonResponse({ status: "ok", orderId, amountReceived: o.amountReceived, balanceDue: o.balanceDue,
+    const answer_ = (o, extra = {}) => jsonResponse({ status: "ok", orderId, amountReceived: o.amountReceived, refundedAmount: o.refundedAmount, netReceived: o.netReceived, balanceDue: o.balanceDue,
       discountAmount: o.discountAmount, discountNote: o.discountNote, effectiveTotal: o.effectiveTotal, salesTax: o.salesTax, payments: paymentsFor_(o.payments), ...paidState_(o), ...extra });
     if (await alreadyRecorded(requestKey)) return answer_(await getOrderById(env.DB, orderId), { duplicate: true });
     const chk = await checkGiftCard(env.DB, body.code);

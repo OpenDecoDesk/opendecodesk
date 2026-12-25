@@ -6035,9 +6035,9 @@ function lineRefundMethodFor_(paymentMethod){
   return pm in LINE_REFUND_METHODS_ ? pm : "other";
 }
 // What there is to give back on an order, in cents: what it holds beyond what it costs (`cost` in dollars: what it will
-// cost once an edit is saved; left out, what it costs now). { over } for money returned by hand; { card } for a refund made
-// in Stripe, which only gets noted on its line: one that reached Payments already is still to be noted, and one noted that
-// hasn't reached Payments yet is spoken for. null: this role isn't sent the order's amounts.
+// cost once an edit is saved; left out, what it costs now). { over, loose }: a refund made by hand comes out of `over`. One made
+// in Stripe only gets noted on its line, so what reached Payments already and is on no line yet (`loose`) comes first; one
+// noted that hasn't reached Payments yet is spoken for. null: this role isn't sent the order's amounts.
 function orderRefundRoom_(o, cost){
   if(!o || o.netReceived == null || o.effectiveTotal == null) return null;
   const c = (v) => Math.round((Number(v) || 0) * 100);
@@ -6045,7 +6045,7 @@ function orderRefundRoom_(o, cost){
   const live = (o.payments || []).filter(p => !p.voidedAt && p.kind === "refund"), byLine = new Set(live.map(p => Number(p.refundOfLine)).filter(Boolean));
   const arrived = live.filter(p => !p.refundOfLine).reduce((t, p) => t - c(p.amount), 0);
   const noted = (o.items || []).filter(i => i.cancelDate && i.refundDate && !byLine.has(Number(i.sheetRow))).reduce((t, i) => t + c(i.refundAmount), 0);
-  return { over: Math.max(0, held + Math.min(0, arrived - noted)), card: Math.max(0, held + arrived - noted) };
+  return { over: Math.max(0, held + Math.min(0, arrived - noted)), loose: Math.max(0, arrived - noted + Math.min(0, held)) };
 }
 // What a line cost the customer, in cents: its price, and its sales tax when that is added on top.
 const lineCostCents_ = (o, it) => Math.round((Number(it.lineTotal) || 0) * 100) + (o.taxMode === "exclusive" ? Math.round((Number(it.tax) || 0) * 100) : 0);
@@ -7529,7 +7529,7 @@ function refundCell(it, o, orgId){
   }
   // It starts at what the order holds beyond what it costs now, up to what the line cost.
   const cost = lineCostCents_(o, it), room = orderRefundRoom_(o), upTo = (v) => ((room ? Math.min(cost, v) : cost) / 100).toFixed(2);
-  return `<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(orgId)}" data-row="${it.sheetRow}" data-amount="${upTo(room && room.over)}" data-card="${upTo(room && room.card)}" data-pay="${escapeHtml(o.paymentMethod||"")}" data-need="orders.payments:full" data-admin-action="setLineItemRefund">Record refund</button>`;
+  return `<button class="admin-btn admin-btn-sm" data-org="${escapeHtml(orgId)}" data-row="${it.sheetRow}" data-amount="${upTo(room && room.over)}" data-card="${upTo(room && room.over + room.loose)}" data-pay="${escapeHtml(o.paymentMethod||"")}" data-need="orders.payments:full" data-admin-action="setLineItemRefund">Record refund</button>`;
 }
 
 // ---- Finding things in a long list (2026-11) ----------------------------------------------------------------
@@ -9074,7 +9074,7 @@ async function showPaymentsModal(orgId, orderId, section) {
           if (!r.ok || d.status === "error") { showToast("Couldn't void it: " + ((d&&d.message)||"Unknown"), true); return; }
           const updated = Object.assign({}, order, paidOf_(d), {
             payments: d.payments || order.payments,
-            amountReceived: d.amountReceived, balanceDue: d.balanceDue,
+            amountReceived: d.amountReceived, refundedAmount: d.refundedAmount, netReceived: d.netReceived, balanceDue: d.balanceDue,
           });
           updateOrderCache(orgId, orderId, updated);
           updateOrderTableRow(orgId, orderId, updated);
@@ -9213,7 +9213,7 @@ async function showPaymentsModal(orgId, orderId, section) {
             const d = await r.json();
             if (!r.ok || d.status === "error") { ov.querySelector("#pmError").textContent = (d&&d.message)||"Couldn't save."; return; }
             const updated = Object.assign({}, order, paidOf_(d), {
-              payments: d.payments, amountReceived: d.amountReceived, balanceDue: d.balanceDue,
+              payments: d.payments, amountReceived: d.amountReceived, refundedAmount: d.refundedAmount, netReceived: d.netReceived, balanceDue: d.balanceDue,
               // The server's figures (db.js orderAmounts) — order.total is the price when placed, and
               // goes stale once a line is cancelled or shipping is added.
               discountAmount: d.discountAmount, discountNote: d.discountNote != null ? d.discountNote : order.discountNote,
@@ -35288,23 +35288,31 @@ function showEditOrderModal(order, products, ctx){
       return { unitPrice: surcharged_(p, unitPrice), personalizationFee };
     }
 
-    // A line with choices that is as it was ordered: it isn't priced again on save, so it keeps the price it was sold at
+    // A line that is as it was ordered: it isn't priced again on save, so it keeps the price it was sold at
     // (one sold before the surcharge was turned on doesn't gain it).
-    function cfgAsOrdered_(row){
+    function asOrdered_(row){
       const it = row.itemId == null ? null : order.items.find(x => x.sheetRow === row.itemId);
       return !!it && it.productId === row.productId && (it.size || "") === row.size && it.qty === row.qty &&
         !!it.personalized === !!row.personalized && (it.persName || "") === (row.persName || "") &&
-        !!it.customerOwned === !!row.customerOwned && JSON.stringify(row.config) === row._origConfigJson;
+        !!it.customerOwned === !!row.customerOwned && (!row.configurable || JSON.stringify(row.config) === row._origConfigJson);
     }
 
     function calcRowTotal(row){
-      if(row.configurable && cfgAsOrdered_(row)) return Number(row.originalLineTotal) || 0;
-      if(row.configurable){ const prod = getProductById(row.productId); return row.qty * (prod ? cfgUnitPrice_(row, prod) : row.unitPrice); }
+      if(asOrdered_(row)) return Number(row.originalLineTotal) || 0;
+      // A changed line or a new one is priced from the catalog, with the quantity break its product's pieces reach on the
+      // whole order (db.js priceItem): off the price itself, not the add-ons.
+      const prod = getProductById(row.productId), off = (base) => Math.min(base, breakOff_(prod));
+      if(row.configurable) return row.qty * (prod ? cfgUnitPrice_(row, prod) - off(cfgBase_(prod, row.size, row.config && row.config.garmentColor)) : row.unitPrice);
       const custom = row._plainCustomCents && row.productId === row._origProductId ? row._plainCustomCents / 100 : 0;
       // A new line made from the customer's own design adds its add-on.
-      const prod = row.itemId == null && row.customDesign ? getProductById(row.productId) : null;
-      const newCustom = prod ? Number(prod.customDesignPrice) || 0 : 0;
-      return row.qty * (row.unitPrice + row.personalizationFee + custom + newCustom);
+      const newCustom = prod && row.itemId == null && row.customDesign ? Number(prod.customDesignPrice) || 0 : 0;
+      const now = getPriceForProduct(prod, row.size, row.personalized), base = now.unitPrice || row.unitPrice;
+      return row.qty * (base - off(base) + (prod ? now.personalizationFee : row.personalizationFee) + custom + newCustom);
+    }
+    function breakOff_(prod){
+      if(!prod || !Array.isArray(prod.qtyBreaks)) return 0;
+      const pieces = state.rows.reduce((t, r) => t + (!r._removed && r.productId === prod.productId ? Number(r.qty) || 0 : 0), 0);
+      return prod.qtyBreaks.filter(b => Number(b.off) > 0 && pieces >= Number(b.minQty)).sort((a, b) => a.minQty - b.minQty).map(b => Number(b.off)).pop() || 0;
     }
 
     // Per-location picker + colour + ink for a configurable line, shown in place of the
@@ -35434,29 +35442,37 @@ function showEditOrderModal(order, products, ctx){
     }
 
     // What the order will cost once this is saved, in dollars: the lines taken off go with their own sales tax, what else
-    // changes takes the rate the order's lines have. Nothing left on it: nothing to pay (its shipping goes too).
+    // changes takes the rate the order's lines have. No goods left on it: nothing to pay (its shipping goes too). A large
+    // order discount is worked out again by the server, from what is then on the order: counted as gone here, so that a
+    // refund never starts too high (updateSummary says so).
+    const largeAgain_ = () => Number(order.largeOrderDiscount) > 0 && state.rows.some(r => r._removed ? r.itemId != null : !asOrdered_(r)) ? Number(order.largeOrderDiscount) : 0;
     function costAfter_(){
       const goods = (order.items || []).filter(it => !it.cancelDate), sumOf = (k) => goods.reduce((t, it) => t + (Number(it[k]) || 0), 0);
       const rate = taxOnTop && sumOf("lineTotal") > 0 ? 1 + sumOf("tax") / sumOf("lineTotal") : 1;
-      if(!state.rows.some(r => !r._removed)) return 0;
-      return Math.max(0, state.rows.reduce((t, r) => t + (r._removed ? -(r._costCents || 0) / 100 : (calcRowTotal(r) - (Number(r.originalLineTotal) || 0)) * rate), Number(order.effectiveTotal) || 0));
+      if(state.rows.reduce((t, r) => t + (r._removed ? 0 : calcRowTotal(r)), 0) < 0.005) return 0;
+      return Math.max(0, state.rows.reduce((t, r) => t + (r._removed ? -(r._costCents || 0) / 100 : (calcRowTotal(r) - (Number(r.originalLineTotal) || 0)) * rate), (Number(order.effectiveTotal) || 0) + largeAgain_() * rate));
     }
     // A line taken off starts at the money there is to give back for it: what the order holds beyond what it will cost, up to
     // what the line cost, shared by the lines taken off in their order. An amount that was typed stays, and counts first.
+    // → what of it is in Payments already (`loose`), in cents.
     function suggestRefunds_(){
       const room = orderRefundRoom_(order, costAfter_()), off = state.rows.filter(r => r._removed && r.itemId != null);
-      let used = off.filter(r => r._refundTyped).reduce((t, r) => t + Math.round((parseFloat(r._refundAmount) || 0) * 100), 0);
+      let over = room ? room.over : Infinity, loose = room ? room.loose : 0;
+      const take = (r, cents) => { const l = r._refundMethod === "card" ? Math.min(cents, loose) : 0, o = Math.min(cents - l, over); loose -= l; over -= o; return l + o; };
+      for(const r of off.filter(x => x._refundTyped)) take(r, Math.max(0, Math.round((parseFloat(r._refundAmount) || 0) * 100)));
       for(const r of off.filter(x => !x._refundTyped)){
-        const cents = room ? Math.max(0, Math.min(r._costCents, (r._refundMethod === "card" ? room.card : room.over) - used)) : r._costCents;
-        used += cents;
-        r._refundAmount = (cents / 100).toFixed(2);
+        r._refundAmount = (take(r, r._costCents) / 100).toFixed(2);
         const box = tbody.querySelector(`[data-field="_refundAmount"][data-rowidx="${state.rows.indexOf(r)}"]`);
         if(box) box.value = r._refundAmount;
       }
+      return room ? room.loose - loose : 0;
     }
 
     function updateSummary(overlay){
-      suggestRefunds_();
+      const inPayments = suggestRefunds_() / 100, large = largeAgain_();
+      const moneyNote = overlay.querySelector("#editOrderMoneyNote");
+      if(moneyNote) moneyNote.textContent = !showMoney_ ? "" : [large ? `The ${adminMoney_(large)} large order discount is worked out again when you save. The refund and the credit here count it as gone; if some of it stays, Payments shows what is still to give back.` : "",
+        inPayments ? `${adminMoney_(inPayments)} of the card refund is in Payments already; saving only notes it on the line.` : ""].filter(Boolean).join(" ");
       const newTotal = calcNewTotal();
       const diff = Math.round((newTotal - state.originalTotal) * 100) / 100;
       const diffEl = overlay.querySelector("#editOrderDiff");
@@ -35518,6 +35534,7 @@ function showEditOrderModal(order, products, ctx){
           <span>New total: <strong id="editOrderNewTotal">$0.00</strong></span>
           <span id="editOrderDiff" style="font-weight:600;"></span>
         </div>` : ""}
+        <div id="editOrderMoneyNote" role="status" style="font-size:12px;color:var(--ink-soft,#666);margin:-8px 0 12px;"></div>
         <div id="editOrderMinNote" class="min-qty-warn" role="status" style="display:none;font-size:12px;color:#92400e;margin:-8px 0 12px;"></div>
         <div id="editOrderEmailWrap" style="display:none;margin-bottom:12px;font-size:13px;">
           <label for="editOrderEmailBody" style="display:block;font-weight:600;margin-bottom:4px;">Message in the payment email <span style="font-weight:400;color:var(--ink-soft,#666);">(optional — leave blank for a standard note about the balance for the changes)</span></label>
@@ -35589,7 +35606,8 @@ function showEditOrderModal(order, products, ctx){
         row.customDesign = el.checked;
         renderRows(tbody);
       } else if(field === "customerOwned"){
-        row.customerOwned = el.checked;   // the price is the line's as it is (the decoration); only the blank goes
+        row.customerOwned = el.checked;   // only the blank goes; the line is priced again, as any changed line is
+        renderRows(tbody);
       } else if(field === "size"){
         row.size = el.value;
         const prod = getProductById(row.productId);
@@ -35642,7 +35660,6 @@ function showEditOrderModal(order, products, ctx){
         row._removed = true;
       } else if(action === "unremove"){
         row._removed = false;
-        row._refundTyped = false;
       } else if(action === "files"){
         showOrderItemFilesModal_(row.itemId, row.name, (count) => { row._fileCount = count; renderRows(tbody); }, row._designSlots);
         return;

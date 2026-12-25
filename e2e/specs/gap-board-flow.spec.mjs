@@ -488,6 +488,7 @@ test("Refresh reads the orders again: a change made elsewhere shows", async ({ p
   await page.getByRole("button", { name: "Refresh" }).click();
   const body = sentOf(await asked);
   expect(body.ids).toBeUndefined();                       // every order of the view, afresh
+  expect(body.known).toBeUndefined();
   expect(body.viewId).toBeTruthy();
   await expect(cell(page, "design").locator(`[data-board-card][data-order="${S.other}"]`)).toHaveCount(1);
   await expect(cell(page, "not-paid").locator("[data-board-card]")).toHaveCount(0);
@@ -495,4 +496,27 @@ test("Refresh reads the orders again: a change made elsewhere shows", async ({ p
   await expect(page.locator("#bdUpdated")).toHaveText(/^Updated \d/);
   // The shop stays the working shop for this visit.
   await expect(shopPicker(page)).toHaveValue(S.shop.orgId);
+});
+
+test("returning to the board reuses unchanged cards and picks up another session's sale", async ({ page, api }) => {
+  await openBoard(page);
+  const resume = async seconds => {
+    await page.clock.setFixedTime(new Date(NOW.getTime() + seconds * 1000));
+    const reply = page.waitForResponse(r => r.url().endsWith("/api/orders") && actionOf(r.request()) === "getBoardOrders");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const r = await reply;
+    expect(sentOf(r.request()).known.key).toBeTruthy();
+    const body = await r.json();
+    await expect(page.locator("#bdUpdated")).toHaveText(/^Updated /);
+    return body;
+  };
+  const idle = await resume(91);
+  expect(idle.unchanged).toBe(true);
+  expect(idle.orders).toBeUndefined();
+  await expect(card(page, S.unpaid)).toBeVisible();
+  const sale = await api("createLocalSale", { org: S.shop.orgId, requestId: requestId(), paymentMethod: "Check",
+    customerName: "Another session", items: [{ productId: S.shop.products[0].productId, size: "", qty: 1 }] });
+  const changed = await resume(182);
+  expect(changed.orders.some(o => o.orderId === sale.orderId)).toBe(true);
+  await expect(card(page, sale.orderId)).toBeVisible();
 });

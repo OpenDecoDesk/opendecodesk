@@ -46,6 +46,7 @@ const HISTORY_TABLES = {
   owner_notices: '"sentAt" IS NULL',   // a notice not emailed yet still needs its pictures; a sent one is history
   orphan_scans: null,
   orphan_scan_keys: null,
+  board_snapshot: null,   // only the board's random refresh token, never a file reference
 };
 
 // The keys a stored value points to: a bare key ("uploads/…", "verify/…", how uploads are named) and the path of

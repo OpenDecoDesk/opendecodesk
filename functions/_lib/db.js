@@ -17522,9 +17522,10 @@ export async function setTrackingNumbers(db, orderIds, trackingNumber) {
   const ids = [...new Set((orderIds || []).map(String))];
   if (!ids.length) return { updated: 0, skipped: 0, errors: [] };
   try {
-    const r = await db.prepare("UPDATE orders SET trackingNumber=? WHERE orderId IN (SELECT value FROM json_each(?)) AND voidedAt IS NULL")
-      .bind(trackingNumber, JSON.stringify(ids)).run();
-    const updated = Number(r && r.meta && r.meta.changes) || 0;
+    // meta.changes also includes the board invalidation trigger.
+    const r = await db.prepare("UPDATE orders SET trackingNumber=? WHERE orderId IN (SELECT value FROM json_each(?)) AND voidedAt IS NULL RETURNING orderId")
+      .bind(trackingNumber, JSON.stringify(ids)).all();
+    const updated = r.results.length;
     return { updated, skipped: Math.max(0, ids.length - updated), errors: [] };
   } catch (e) {
     return { updated: 0, skipped: 0, errors: [e.message] };
@@ -18846,9 +18847,9 @@ export async function createDesignVerifications(db, proofs) {
 // order Design approved records it on the proofs still waiting (orders.js). Returns how many.
 export async function approvePendingDesignVerifications(db, orderId, respondedAt) {
   const result = await db.prepare(
-    "UPDATE design_verifications SET status='approved', customerNote='Approved by reply (recorded in the admin)', respondedAt=? WHERE orderId=? AND status='pending'"
-  ).bind(respondedAt, orderId).run();
-  return (result.meta && result.meta.changes) || 0;
+    "UPDATE design_verifications SET status='approved', customerNote='Approved by reply (recorded in the admin)', respondedAt=? WHERE orderId=? AND status='pending' RETURNING 1"
+  ).bind(respondedAt, orderId).all();
+  return result.results.length;
 }
 
 // ---- Order invoices (migrations/0053) — a link the customer opens to choose delivery and pay ----
@@ -22642,6 +22643,24 @@ function boardStepAt_(o) {
   return at.length ? at.reduce((a, b) => (timeFloor_(b) > timeFloor_(a) ? b : a)) : "";
 }
 
+// Read the token BEFORE the cards. A concurrent edit removes it, so even a write halfway through
+// loading can't make the next poll reuse stale cards. Multiple readers can share the new token.
+async function boardSnapshot_(db) {
+  const sql = `SELECT token,
+      (SELECT version FROM list_cache_versions WHERE name='blanks') AS blanks,
+      (SELECT version FROM list_cache_versions WHERE name='orgs') AS orgs
+    FROM board_snapshot WHERE id=1`;
+  try {
+    const current = await db.prepare(sql).first();
+    if (current) return current;
+    await db.prepare("INSERT OR IGNORE INTO board_snapshot(id,token) VALUES(1,hex(randomblob(16)))").run();
+    return await db.prepare(sql).first();
+  } catch (e) {
+    if (/no such table/i.test(String(e && e.message))) return null; // rolling deployment
+    throw e;
+  }
+}
+
 // The board's cards (orders.js getBoardOrders): every open order (not a test; at most BOARD_ORDERS_MAX_, the oldest
 // placed first — `more` says some were left out, the oldest unpaid ones: keepOpenOrdersSql_), plus completed orders of the last `completedDays` days and cancelled
 // or voided ones of the last `cancelledDays` (0 = none), each read once. `ids`: just these orders, open or not (a card
@@ -22665,10 +22684,24 @@ export async function getBoardOrders(db, opts = {}) {
   const money = opts.money === true;
   const limit = Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, BOARD_ORDERS_MAX_) : BOARD_ORDERS_MAX_;
   if (ids && !ids.length) return { orders: [], more: false, asOf: new Date().toISOString() };
+  const presence = opts.presence && typeof opts.presence === "object" ? opts.presence : null;
+  const snapshot = !ids && opts.poll ? await boardSnapshot_(db) : null;
   const givenDay = isRealDay(String(opts.today || ""));   // anything else: the business's own day
-  const [stage, nb, dg, og, pod, n30, zone] = await Promise.all([stageSql_(db), noBlankLine_(db), digitalLine_(db), ownGarmentSql_(db),
-    hasPayOnDeliveryColumn_(db), hasNet30Column_(db), givenDay ? null : termsZone_(db)]);
-  const today = givenDay ? opts.today : dateInTimeZone(new Date(), zone);
+  const today = givenDay ? opts.today : dateInTimeZone(new Date(), await termsZone_(db));
+  // Read only the live two-minute presence window. A heartbeat for the same person and
+  // mode doesn't invalidate the board, but expiry, even without a write, changes the key.
+  const active = snapshot && presence ? await orderPresenceBy_(db, null, [], presence.userId) : null;
+  const stamp = {};
+  if (snapshot) {
+    const key = await sha256Hex_(JSON.stringify([snapshot, today, money, orgIds, limit, completedDays,
+      cancelledDays, opts.viewId, presence, active]));
+    const now = Date.now(), known = opts.known;
+    if (known && known.key === key && Number.isFinite(known.until) && now < known.until)
+      return { unchanged: true, asOf: new Date(now).toISOString() };
+    stamp.snapshot = { key, until: now + 3600000 }; // periodic full reconciliation
+  }
+  const [stage, nb, dg, og, pod, n30] = await Promise.all([stageSql_(db), noBlankLine_(db), digitalLine_(db), ownGarmentSql_(db),
+    hasPayOnDeliveryColumn_(db), hasNet30Column_(db)]);
   const li = (cond) => `(SELECT count(*) FROM order_items i WHERE i.orderId = o.orderId AND i.cancelDate IS NULL AND ${cond})`;
   const cols = `o.orderId, o.orgId, o.customerName, o.placedAt, o.dueDate, o.paid, o.paidAt, o.paidForWork, ${pod ? "o.payOnDelivery" : "0 AS payOnDelivery"},
       ${n30 ? "o.net30, o.poNumber, o.poAcceptedAt, o.poTypedAt" : "0 AS net30, '' AS poNumber, NULL AS poAcceptedAt, NULL AS poTypedAt"},
@@ -22693,7 +22726,8 @@ export async function getBoardOrders(db, opts = {}) {
     else {
       const [o1, done, gone] = await Promise.all([
         read(OPEN_ORDERS_SQL_, [], `ORDER BY ${await keepOpenOrdersSql_(db)} LIMIT ${limit + 1}`),
-        completedDays ? read("o.isTest = 0 AND o.voidedAt IS NULL AND o.completedAt >= ?", [since(completedDays)]) : [],
+        // Use the completion-date index instead of walking every non-test order.
+        completedDays ? read("+o.isTest = 0 AND +o.voidedAt IS NULL AND o.completedAt >= ?", [since(completedDays)]) : [],
         // Cancelled (every line cancelled, the last of them lately) or voided lately; never both counted.
         cancelledDays ? read(`o.isTest = 0 AND (o.voidedAt >= ?1 OR (o.voidedAt IS NULL AND o.completedAt IS NULL
             AND NOT EXISTS (SELECT 1 FROM order_items ai WHERE ai.orderId = o.orderId AND ai.cancelDate IS NULL)
@@ -22703,13 +22737,20 @@ export async function getBoardOrders(db, opts = {}) {
       open = (more ? o1.slice(0, limit) : o1).sort((a, b) => String(a.placedAt).localeCompare(String(b.placedAt)));
       const seen = new Set(open.map(r => r.orderId));
       rows = open.concat(done.filter(r => !seen.has(r.orderId) && seen.add(r.orderId)), gone.filter(r => !seen.has(r.orderId) && seen.add(r.orderId)));
+      // Closed cards can leave a rolling window without any write to the database.
+      if (stamp.snapshot) for (const r of [...done, ...gone]) {
+        const end = r.voidedAt || r.completedAt || r.lastCancelAt;
+        const windowDays = !r.voidedAt && r.completedAt ? completedDays : cancelledDays;
+        const until = Date.parse(end) + windowDays * 864e5;
+        stamp.snapshot.until = Math.min(stamp.snapshot.until, until || 0);
+      }
     }
   } catch (e) {
     if (/no such (column|table)/i.test(String(e && e.message))) return { error: BOARD_NOT_READY_, notReady: true };
     throw e;
   }
   const asOf = new Date().toISOString();
-  if (!rows.length) return { orders: [], more, asOf };
+  if (!rows.length) return { orders: [], more, asOf, ...stamp };
   const sub = "SELECT value FROM json_each(?)", subBind = [JSON.stringify(rows.map(r => r.orderId))];
   // Pieces and decoration types from the live lines (each line's own, else its product's: lineDecorations_).
   const lineRead = db.prepare(`SELECT i.orderId, i.qty, i.configJson, ${dg("i")} AS digital, ${PRODUCT_DECORATION_COLS_}
@@ -22717,9 +22758,8 @@ export async function getBoardOrders(db, opts = {}) {
        WHERE i.cancelDate IS NULL AND i.orderId IN (${sub})`).bind(...subBind).all()
     .then(r => r.results || []).catch(e => { if (/no such (column|table)/i.test(String(e && e.message))) return []; throw e; });
   // Who else has each order open (migrations/0127), only when asked for (`presence`: the board's caller).
-  const presence = opts.presence && typeof opts.presence === "object" ? opts.presence : null;
   const [missing, lines, quotes, openBy] = await Promise.all([orderDesignsMissingBy_(db, sub, subBind), lineRead, estimatesByOrder_(db, sub, subBind),
-    presence ? orderPresenceBy_(db, sub, subBind, presence.userId) : null]);
+    active || (presence ? orderPresenceBy_(db, sub, subBind, presence.userId) : null)]);
   const pieces = byId_(), decs = byId_();
   for (const l of lines) {
     if (Number(l.digital)) continue;
@@ -22766,7 +22806,7 @@ export async function getBoardOrders(db, opts = {}) {
     }
     return row;
   });
-  return { orders, more, asOf };
+  return { orders, more, asOf, ...stamp };
 }
 
 // ---- Who has an order open (migrations/0127): order_presence -----------------------------------------------------
@@ -22809,7 +22849,7 @@ async function orderPresenceBy_(db, sub, subBind, userId) {
   let rows = [];
   try {
     rows = (await db.prepare(`SELECT orderId, userName, mode FROM order_presence
-        WHERE at >= ? AND (? IS NULL OR userId <> ?) AND orderId IN (${sub})
+        WHERE at >= ? AND (? IS NULL OR userId <> ?) ${sub ? `AND orderId IN (${sub})` : ""}
         ORDER BY orderId, CASE mode WHEN 'editing' THEN 0 ELSE 1 END, at DESC, userId`).bind(since, uid, uid, ...subBind).all()).results || [];
   } catch (e) {
     if (/no such table/i.test(String(e && e.message))) return out;

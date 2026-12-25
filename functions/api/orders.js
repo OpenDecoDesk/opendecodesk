@@ -2329,10 +2329,13 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Who else has each order open (migrations/0127): `openBy` on each card, never the caller.
     const me = typeof adminUser === "function" ? adminUser(request) : null;
     const presence = { userId: me && me.id != null ? me.id : null };
-    const [got, orgs] = await Promise.all([
-      getBoardOrders(env.DB, { ids, orgIds: body.orgIds && body.orgIds.length ? body.orgIds : null, completedDays: closed.completed, cancelledDays: closed.cancelled, money, presence }),
-      getAllOrgs(env.DB)]);
+    // Always recheck admin, view access and money permissions before a conditional response.
+    const got = await getBoardOrders(env.DB, { ids, orgIds: body.orgIds && body.orgIds.length ? body.orgIds : null,
+      completedDays: closed.completed, cancelledDays: closed.cancelled, money, presence,
+      poll: body.poll === true, known: body.known, viewId: view && view.id });
+    if (got.unchanged) return jsonResponse({ status: "ok", unchanged: true, asOf: got.asOf });
     if (got.error) return jsonResponse({ status: "error", message: got.error, notReady: true }, 409);
+    const orgs = await getAllOrgs(env.DB);
     const names = Object.fromEntries(orgs.map(o => [o.orgId, o.name || o.orgId]));
     // Each shop's pay on delivery and Net 30 rules (as getOrders gives them), for the shops on the cards: the menu offers
     // "Set to pay on delivery" and "Net 30…" by them. One read of Global settings and the terms, however many shops.
@@ -2353,7 +2356,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!o.column && !["completed", "cancelled", "voided"].includes(o.step)) notOnViewIds.push(o.orderId);
     }
     await markBlanksInStock(env.DB, got.orders, o => o.step === "blanksToOrder");
-    return jsonResponse({ status: "ok", orders: got.orders, counts, more: got.more, max: 1500, asOf: got.asOf, money, closed, rules,
+    return jsonResponse({ status: "ok", orders: got.orders, counts, more: got.more, max: 1500, asOf: got.asOf, money, closed, rules, snapshot: got.snapshot,
       ...(view ? { view: { id: view.id, key: view.key, name: view.name }, notOnView: notOnViewIds.length, notOnViewIds: notOnViewIds.slice(0, 200) } : {}) });
   }
 

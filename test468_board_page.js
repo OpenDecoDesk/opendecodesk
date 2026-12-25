@@ -642,6 +642,14 @@ const api = new Function(
   let n0 = boards().length;
   runPolls(); await settle();
   ok("after 90 seconds the board asks again", boards().length === n0 + 1);
+  ok("the timer checks the snapshot and keeps the cards", !!lastBoard().known?.key && !!card("N1"));
+  const originalName = w.__board.order("club", "N1").customerName;
+  sql("UPDATE orders SET customerName='Changed elsewhere' WHERE orderId='N1'");
+  runPolls(); await settle();
+  ok("another session changed the order: next poll shows it", text(card("N1")).includes("Changed elsewhere"));
+  sql("UPDATE orders SET customerName=? WHERE orderId='N1'", [originalName]);
+  d.getElementById("bdRefresh").click(); await settle();
+  ok("manual refresh requests fresh cards unconditionally", !lastBoard().known && w.__board.order("club", "N1").customerName === originalName);
   // A day later (Production's view, which shows aging): the cards have waited a day longer, and a due date of today is late.
   as("production");
   await go("#orders/board/production");

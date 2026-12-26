@@ -11,8 +11,25 @@ inventory and cost of goods, and the books, with everything kept on your own com
   the key, and sign in with your usual password. Backups made before this release still open only on the
   computer they were made on, so make a new one.
 - **A backup is checked before it is restored.** A damaged one, or one from a newer version of the program,
-  is refused with your data untouched. If the program can't start on a restored backup, your data is put back.
+  is refused with your data untouched. If the program can't start on a restored backup, your data is put back,
+  also when the restore was cut off partway.
 - **The program's local server is closed to other programs** on your computer.
+- **Orders:** the Orders page and the Orders board read much less to open and to stay current. A voided order
+  is closed: nothing more can be put on it. An unpaid order holds no stock until you set some aside, and Home
+  lists orders unpaid for over 7 days so you can void them together.
+- **Quotes, local sales and Edit items** show the shipping surcharge in prices, and Edit items shows the
+  price an order will be saved with.
+- **Books and reports:** refunds, cancellations, voided orders and fees add up, monthly QuickBooks files
+  add up to each other, closed months hold, and you can reconcile across months. If you import into
+  QuickBooks, read the note at the top of the QuickBooks page first: earlier versions exported orders that
+  weren't fully paid as paid.
+- **Stock and suppliers:** changed orders buy only the difference, part deliveries leave the rest on order,
+  stock promised to one order isn't given to another, and large supplier orders and case prices work.
+- **Email:** receipts for payments recorded by hand, campaigns that miss nobody and mail nobody twice, and a
+  roll-up that tries again. Campaigns now need the **Business postal address** (Global settings → Business
+  profile).
+- **Thread charts** can be imported from ELD .tdb files.
+- **Who sees money:** amounts, costs and customer links now follow each role's permissions in more places.
 
 **New since 2026.12.06.02:**
 

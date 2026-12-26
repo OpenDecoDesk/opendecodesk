@@ -215,7 +215,17 @@ const fresh = async (upTo) => {
     receipt.querySelector("#rccTotal").textContent.includes("$101.10"));
   const fs = w.vendorMatch_(saved.name).freeShipping;
   fs.minQty = 150;
+  change("#rccSubtotal", "200");
+  ok("qualifying amount needs no piece count", ready && form.collect().extraCost === 1.1);
+  change("#rccSubtotal", "");
+  change("#rccPieces", "150");
+  ok("qualifying count needs no amount", ready && form.collect().extraCost === 1.1);
+  change("#rccPieces", "149");
+  ok("below threshold needs both totals", !ready);
   change("#rccSubtotal", "150");
+  ok("warn before charging pickup without a reference", ready && !receipt.querySelector("#rccRefHint").hidden);
+  change("#rccRef", "INV-12");
+  ok("reference hides the warning", receipt.querySelector("#rccRefHint").hidden);
   for (const [value, valid, extra] of [["100",false],["149.5",false],["149",true,11.09],["150",true,1.10]]) {
     change("#rccPieces", value);
     ok("full order piece count " + value, !!ready === valid && (!valid || form.collect().extraCost === extra));

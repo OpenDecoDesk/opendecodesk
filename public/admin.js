@@ -25571,6 +25571,7 @@ function blankOrderForm_(el, opts){
               <label hidden>Full order subtotal before shipping and tax ($) <input id="rccSubtotal" type="number" min="0" step="0.01" style="${inp}width:100px;"></label>
               <label hidden>Full order pieces <input id="rccPieces" type="number" min="1" step="1" style="${inp}width:86px;"></label>
               <div class="admin-note">Free shipping applies to the whole order. Record any pickup fee on the first delivery only. Enter only the goods received today and any other costs for this delivery.</div>
+              <div id="rccRefHint" class="admin-note" hidden>Use the same invoice or order number on each delivery to prevent duplicate pickup fees. Without a matching number, choose Later delivery yourself to avoid paying twice.</div>
               <div id="rccOrderError" role="alert" style="color:#b03a2e;"></div>
             </div>
           </div>
@@ -25598,9 +25599,12 @@ function blankOrderForm_(el, opts){
     const later = pickup.checked && part.value === "later";
     const cents = groups.reduce((sum, g) => sum + g.cents, 0) + amountCents("#rccRd") + amountCents("#rccPers");
     const qty = groups.reduce((sum, g) => sum + g.qty, 0);
-    const invalid = (byValue && (!subtotal.value || !subtotal.validity.valid || amountCents("#rccSubtotal") < cents)) ||
-      (byCount && (!pieces.value || !pieces.validity.valid || Number(pieces.value) < qty));
-    const fee = later ? 0 : pickupFeeCents_(rate, fs, byValue ? amountCents("#rccSubtotal") : cents, byCount ? Number(pieces.value) : qty);
+    const fullCents = byValue && subtotal.value ? amountCents("#rccSubtotal") : cents;
+    const fullQty = byCount && pieces.value ? Number(pieces.value) : qty;
+    const fee = later ? 0 : pickupFeeCents_(rate, fs, fullCents, fullQty);
+    // One qualifying threshold suffices. Still validate any figures actually entered.
+    const invalid = (byValue && (!subtotal.validity.valid || fullCents < cents || (fee > 0 && !subtotal.value))) ||
+      (byCount && (!pieces.validity.valid || fullQty < qty || (fee > 0 && !pieces.value)));
     return { byValue, byCount, invalid, later, fee };
   };
   const collect = () => {
@@ -25639,7 +25643,9 @@ function blankOrderForm_(el, opts){
     el.querySelector("#rccDelivery").hidden = !pickup.checked;
     subtotal.parentElement.hidden = !byValue;
     pieces.parentElement.hidden = !byCount;
-    el.querySelector("#rccOrderError").textContent = invalid ? "Enter full order totals that include at least this delivery." : "";
+    el.querySelector("#rccRefHint").hidden = !pickup.checked || !fee || !!opts.prefill?.supplierOrderId || !!el.querySelector("#rccRef").value.replace(/[#\s]/g, "");
+    el.querySelector("#rccOrderError").textContent = invalid ? "Enter full order totals that include this delivery." +
+      (byValue && byCount ? " One total is enough if it qualifies for free shipping." : "") : "";
     const extraC = amountCents("#rccShip") + (pickup.checked ? fee : 0), rdC = amountCents("#rccRd"), persC = amountCents("#rccPers");
     if (rate) {
       el.querySelector("#rccPickupText").textContent = rate.label + " · " + (invalid ? "Enter order details" : later ? "No additional pickup fee" : fee ? adminMoney_(fee / 100) + " per order" : "Free pickup");
@@ -25755,7 +25761,7 @@ function blankOrderForm_(el, opts){
   vendor.addEventListener("change", updatePickup);
   vendor.addEventListener("vendorfilled", updatePickup);
   updatePickup();
-  ["#rccShip", "#rccRd", "#rccPers"].forEach(id => el.querySelector(id).addEventListener("input", total));
+  ["#rccShip", "#rccRd", "#rccPers", "#rccRef"].forEach(id => el.querySelector(id).addEventListener("input", total));
   return { total, collect };
 
 }

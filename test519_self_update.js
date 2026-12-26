@@ -500,6 +500,10 @@ function fakeWorld() {
   ok("connected owners can find backup status and monitoring instructions",
     P.doc.querySelector('#selfUpdateBox a[href$="/actions/workflows/backup-monitor.yml"]')?.href === "https://github.com/" + COPY + "/actions/workflows/backup-monitor.yml" &&
     !!P.doc.querySelector('#selfUpdateBox a[href$="#backup-health-and-storage"]'));
+  const notice = P.doc.getElementById("selfUpdateBox").textContent;
+  ok("workflow setup comes first and the Actions link explains its prerequisite",
+    /Set up backup alerts.*Once the monitor workflow is installed.*check backup dates and storage in Actions/s.test(notice));
+  ok("an available update without a saved backup explains the R2 requirement", notice.includes("requires Cloudflare R2"));
   ok("…and the token isn't left on the page", !P.doc.getElementById("selfUpdateBox").innerHTML.includes(TOKEN));
   P = page(() => ({ body: { status: "ok", selfUpdate: Object.assign({}, base, { blocker: "no_cloudflare", cloudflare: false }) } }));
   await P.load();
@@ -514,6 +518,16 @@ function fakeWorld() {
   const phases = ["backup", "export", "plan", "conflicts"];
   const runAt = (phase, extra = {}) => Object.assign({}, base, { blocker: "", copy: { repo: COPY, branch: "main", last4: "ab12" }, tokenSet: true,
     run: Object.assign({ id: "r1", from: OLD, target: NEW, phase, next: ["backup", "export", "plan", "copy", "commit"].includes(phase), files: 7, copied: 3, conflicts: [], conflictCount: 0, dbId: "db-uuid-1", bookmark: "00000001-bookmark", backup: { bucket: "opendecodesk-db-backups", key: "k.sql", bytes: 9 } }, extra) });
+  P = page(() => { throw Error("drawing the notice should not make a request"); });
+  for (const state of [{ ...base, available: null }, { ...base, blocker: "dev" },
+    { ...runAt("closed"), blocker: "up_to_date", available: null, run: null }, runAt("closed"), runAt("done"), runAt("cancelled")]) {
+    P.draw(state);
+    ok("no R2 setup prompt for " + (state.run?.phase || state.blocker),
+      !P.doc.querySelector('#selfUpdateBox a[href$="#manual-updates-without-r2"]') &&
+      !/payment method|R2 must be switched on/.test(P.doc.getElementById("selfUpdateBox").textContent));
+  }
+  P.draw(runAt("failed", { backup: null, next: false, code: "r2_off" }));
+  ok("failed before the first export still offers manual updates", !!P.doc.querySelector('#selfUpdateBox a[href$="#manual-updates-without-r2"]'));
   let k = 0;
   P = page((b) => b.action === "startSelfUpdate" ? { body: { status: "ok", selfUpdate: runAt("backup") } }
     : b.action === "stepSelfUpdate" ? (++k === 2 ? { status: 409, body: { status: "error", code: "busy" } } : { body: { status: "ok", selfUpdate: runAt(phases[Math.min(k - 1, 3)], k >= 4 ? { conflicts: ["c.js"], conflictCount: 1 } : {}) } })

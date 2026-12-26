@@ -4,6 +4,7 @@ const path = require("node:path");
 const { gzipSync } = require("node:zlib");
 
 (async () => {
+  const { storage } = await import("./scripts/file-backup.mjs");
   const { run, monitor } = await import("./scripts/backup-monitor.mjs");
   const cli = require("node:child_process").spawnSync(process.execPath, ["scripts/backup-monitor.mjs"], { env: {}, encoding: "utf8" });
   assert.equal(cli.status, 1);
@@ -175,6 +176,34 @@ const { gzipSync } = require("node:zlib");
     await assert.rejects(runJob(), /403/);
     assert.deepEqual(removed, []);
     deny = false;
+    // Exercise the actual Cloudflare transport without network requests or real delays.
+    const verify = async (failures, expectedDelays, error) => {
+      let calls = 0;
+      const waits = [];
+      const client = storage(settings, async (url, init) => {
+        if (url.endsWith("/d1/database/" + id)) {
+          assert.equal(init.method, "GET");
+          assert.equal(init.redirect, "error");
+          assert.equal(removed.length, 0);
+          const failure = failures[calls++];
+          if (failure === "timeout") throw new DOMException("slow", "TimeoutError");
+          if (failure === "wrong") return Response.json({ success: true, result: { uuid: id, name: "elsewhere" } });
+          if (failure) return new Response("", { status: failure, headers: failure === 429 ? { "Retry-After": "5" } : {} });
+        }
+        return send(url, init);
+      }, async ms => waits.push(ms));
+      const checking = monitor(await client.archive(db), settings, now, () => {});
+      if (error) await assert.rejects(checking, error);
+      else await checking;
+      assert.deepEqual(waits, expectedDelays);
+      assert.equal(calls, expectedDelays.length + 1);
+      assert.deepEqual(removed, error ? [] : [update, monthly, daily]);
+      removed = [];
+    };
+    await verify([429, 503, "timeout"], [5000, 2000, 4000]);
+    await verify([503, 503, 503, 503], [1000, 2000, 4000], /D1 database identity check failed.*503/);
+    await verify([403], [], /403/);
+    await verify([429, "wrong"], [5000], /could not be verified/);
     await runJob();
     assert.deepEqual(removed, [update, monthly, daily]);
     await runJob({ R2_BACKUP_BUCKETS: "", D1_RETENTION: "off" });

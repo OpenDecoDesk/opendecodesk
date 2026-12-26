@@ -194,6 +194,12 @@ and workflows on the same release. Run the backup first, then run the monitor ma
 The separate 11:17 UTC check fails when daily SQL is missing or over 30 hours old, or
 when the latest daily export lacks a matching inventory for the configured source buckets.
 It checks archived object names and sizes. Only a restore verifies file contents. Rehearse a restore before relying on a copy.
+If the export is over 30 hours old, first open **Actions → Nightly D1 backup**.
+GitHub can delay the scheduled 03:00 UTC start. If today's job is queued or running,
+let it finish and rerun **Backup health and storage**. If the job failed, never started,
+or the alert persists, check the schedule, credentials and backup log. The 30-hour
+threshold catches a missed night at the next scheduled check.
+
 Enable GitHub Actions failure notifications for the responsible owner. If both workflows
 are disabled or GitHub scheduling stops, neither can alert you. For independent monitoring,
 schedule `node scripts/backup-monitor.mjs` on another machine with Node 22, the same

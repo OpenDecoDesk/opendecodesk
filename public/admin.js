@@ -25562,7 +25562,17 @@ function blankOrderForm_(el, opts){
             <label style="font-size:12px;font-weight:600;">Invoice / order #<br><input id="rccRef" maxlength="100" style="${inp}width:130px;"></label></div>
           <div id="rccPickupRow" hidden style="margin-bottom:6px;font-size:13px;">
             <label><input type="checkbox" id="rccPickup"> <span id="rccPickupText"></span></label>
-            <div class="admin-note">Use the pickup rate instead of invoice shipping. Free shipping waives the pickup fee. Enter other costs separately below.</div>
+            <div id="rccDelivery" hidden>
+              <label>Delivery <select id="rccPart" style="${inp}">
+                <option value="whole">Whole order</option>
+                <option value="first">First delivery of a split order</option>
+                <option value="later">Later delivery of a split order</option>
+              </select></label>
+              <label hidden>Full order subtotal before shipping and tax ($) <input id="rccSubtotal" type="number" min="0" step="0.01" style="${inp}width:100px;"></label>
+              <label hidden>Full order pieces <input id="rccPieces" type="number" min="1" step="1" style="${inp}width:86px;"></label>
+              <div class="admin-note">Free shipping applies to the whole order. Record any pickup fee on the first delivery only. Enter only the goods received today and any other costs for this delivery.</div>
+              <div id="rccOrderError" role="alert" style="color:#b03a2e;"></div>
+            </div>
           </div>
           <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;"><span id="rccShipLabel">Shipping &amp; other costs</span><br>$<input type="number" min="0" step="0.01" id="rccShip" placeholder="0.00" style="${inp}width:90px;"></label>
           <details id="rccMixed" style="margin:4px 0 8px;font-size:12px;"><summary style="cursor:pointer;font-weight:600;">Not all of it is for inventory? (R&amp;D / testing, personal)</summary>
@@ -25579,22 +25589,35 @@ function blankOrderForm_(el, opts){
   const vendor = el.querySelector("#rccVendor"), ship = el.querySelector("#rccShip"), pickup = el.querySelector("#rccPickup");
   let rate = null, rateVendor = "", manual = "", other = "";
   const amountCents = id => Math.max(0, Math.round((parseFloat(el.querySelector(id).value) || 0) * 100));
-  // Only merchandise counts toward free shipping. Recalculate at collection too.
-  const pickupFee = groups => pickupFeeCents_(rate, vendorMatch_(vendor.value)?.freeShipping,
-    groups.reduce((sum, g) => sum + g.cents, 0) + amountCents("#rccRd") + amountCents("#rccPers"),
-    groups.reduce((sum, g) => sum + g.qty, 0));
-  const extraCents = groups => amountCents("#rccShip") + (pickup.checked ? pickupFee(groups) : 0);
-  const collect = () => ({
-    groups: [...el.querySelectorAll(".rcc-group")].map(g => ({ blankId: Number(g.querySelector(".rcc-blank").value) || 0,
-      lines: [...g.querySelectorAll(".rcc-qty")].map(q => ({ color: q.dataset.color || "", size: q.dataset.size, qty: parseInt(q.value, 10) || 0,
-        total: g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value === "" ? null : parseFloat(g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value) || 0 })).filter(x => x.qty > 0) })).filter(g => g.lines.length),
-    rdAmount: parseFloat(el.querySelector("#rccRd").value) || 0,
-    rdCategoryId: Number(el.querySelector("#rccRdCat").value) || 0,
-    personalAmount: parseFloat(el.querySelector("#rccPers").value) || 0,
-    vendor: el.querySelector("#rccVendor").value.trim(), vendorRef: el.querySelector("#rccRef").value.trim(),
-    vendorChargedTax: el.querySelector("#rccTaxed").checked,
-    extraCost: extraCents(groupStats()) / 100,
-  });
+  const part = el.querySelector("#rccPart"), subtotal = el.querySelector("#rccSubtotal"), pieces = el.querySelector("#rccPieces");
+  // Full-order figures determine the waiver only. Never post undelivered goods.
+  const pickupQuote = groups => {
+    const fs = vendorMatch_(vendor.value)?.freeShipping;
+    const first = pickup.checked && part.value === "first" && !freeShipMet_(fs, 0, 0) && rate?.price > 0;
+    const byValue = first && fs?.overCents != null, byCount = first && fs?.minQty != null;
+    const later = pickup.checked && part.value === "later";
+    const cents = groups.reduce((sum, g) => sum + g.cents, 0) + amountCents("#rccRd") + amountCents("#rccPers");
+    const qty = groups.reduce((sum, g) => sum + g.qty, 0);
+    const invalid = (byValue && (!subtotal.value || !subtotal.validity.valid || amountCents("#rccSubtotal") < cents)) ||
+      (byCount && (!pieces.value || !pieces.validity.valid || Number(pieces.value) < qty));
+    const fee = later ? 0 : pickupFeeCents_(rate, fs, byValue ? amountCents("#rccSubtotal") : cents, byCount ? Number(pieces.value) : qty);
+    return { byValue, byCount, invalid, later, fee };
+  };
+  const collect = () => {
+    const fee = pickup.checked ? pickupQuote(groupStats()).fee : 0;
+    return {
+      groups: [...el.querySelectorAll(".rcc-group")].map(g => ({ blankId: Number(g.querySelector(".rcc-blank").value) || 0,
+        lines: [...g.querySelectorAll(".rcc-qty")].map(q => ({ color: q.dataset.color || "", size: q.dataset.size, qty: parseInt(q.value, 10) || 0,
+          total: g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value === "" ? null : parseFloat(g.querySelector(`.rcc-cost[data-i="${q.dataset.i}"]`).value) || 0 })).filter(x => x.qty > 0) })).filter(g => g.lines.length),
+      rdAmount: parseFloat(el.querySelector("#rccRd").value) || 0,
+      rdCategoryId: Number(el.querySelector("#rccRdCat").value) || 0,
+      personalAmount: parseFloat(el.querySelector("#rccPers").value) || 0,
+      vendor: el.querySelector("#rccVendor").value.trim(), vendorRef: el.querySelector("#rccRef").value.trim(),
+      vendorChargedTax: el.querySelector("#rccTaxed").checked,
+      extraCost: (amountCents("#rccShip") + fee) / 100,
+      ...(fee ? { pickupFeeCents: fee } : {}),
+    };
+  };
   const groupsEl = el.querySelector("#rccGroups");
   const $ = (x) => adminMoney_(x / 100);
   // One box per blank type on the invoice: its sizes, qty and total cost.
@@ -25612,13 +25635,17 @@ function blankOrderForm_(el, opts){
   });
   const total = () => {
     const gs = groupStats().filter(g => g.qty > 0), cents = gs.reduce((a, g) => a + g.cents, 0);
-    const extraC = extraCents(gs), rdC = amountCents("#rccRd"), persC = amountCents("#rccPers");
+    const { byValue, byCount, invalid, later, fee } = pickupQuote(gs);
+    el.querySelector("#rccDelivery").hidden = !pickup.checked;
+    subtotal.parentElement.hidden = !byValue;
+    pieces.parentElement.hidden = !byCount;
+    el.querySelector("#rccOrderError").textContent = invalid ? "Enter full order totals that include at least this delivery." : "";
+    const extraC = amountCents("#rccShip") + (pickup.checked ? fee : 0), rdC = amountCents("#rccRd"), persC = amountCents("#rccPers");
     if (rate) {
-      const fee = pickupFee(gs);
-      el.querySelector("#rccPickupText").textContent = rate.label + " · " + (fee ? adminMoney_(fee / 100) + " per order" : "Free pickup");
+      el.querySelector("#rccPickupText").textContent = rate.label + " · " + (invalid ? "Enter order details" : later ? "No additional pickup fee" : fee ? adminMoney_(fee / 100) + " per order" : "Free pickup");
     }
     const all = cents + rdC + persC + extraC, target = opts.target(), some = gs.length > 0 || rdC > 0 || persC > 0;
-    const ok = some && !unpriced.length && !odd.length && (target == null || all === target);
+    const ok = some && !invalid && !unpriced.length && !odd.length && (target == null || all === target);
     // Same split the server makes (spreadCents in db.js): by value, whole cents.
     const w = cents || rdC || persC ? [...gs.map(g => g.cents), rdC, persC] : [...gs.map(g => g.qty), 0, 0];
     const al = spreadCents_(w, extraC), n = gs.length;
@@ -25708,6 +25735,8 @@ function blankOrderForm_(el, opts){
       if (pickup.checked) ship.value = manual;
       pickup.checked = false;
       other = "";
+      part.value = "whole";
+      subtotal.value = pieces.value = "";
       rateVendor = vendor.value;
       rate = next;
     }
@@ -25721,6 +25750,8 @@ function blankOrderForm_(el, opts){
     else { other = ship.value; ship.value = manual; }
     updatePickup();
   };
+  part.onchange = total;
+  subtotal.oninput = pieces.oninput = total;
   vendor.addEventListener("change", updatePickup);
   vendor.addEventListener("vendorfilled", updatePickup);
   updatePickup();

@@ -1952,6 +1952,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const invCents = groups.reduce((a, g) => a + g.lines.reduce((b, x) => b + x.qty * Math.round(x.unitCost * 100), 0), 0);
     const rdTotal = rdCents + shares[groups.length], personalTotal = personalCents + shares[groups.length + 1];
     return { groups, rdCat, invCents, rdTotal, personalTotal, extraCost, mixed: !!(rdAmount || personalAmount),
+      hasPickupFee: body.pickupFeeCents > 0,
       totalCents: invCents + rdTotal + personalTotal,
       vendor: String(body.vendor || "").trim().slice(0, 100), vendorRef: String(body.vendorRef || "").trim().slice(0, 100),
       vendorChargedTax: body.vendorChargedTax === true,
@@ -1976,13 +1977,16 @@ async function handleOrdersPost_(context, listBefore = null) {
     const keys = [], parts = {};
     const receiptGroup = await receiptGroupFor_(requestKey), draws = !!plan.personalTotal && !paidPersonally;
     const r = await receiveBlankOrderOnce(env.DB, { vendor, vendorRef, receivedAt: dayStamp_(date), vendorChargedTax: plan.vendorChargedTax,
-      accountId: paidPersonally ? null : accountId, paidPersonally, receiptKey: plan.receiptKey, receiptName: plan.receiptName, receiptGroup, poNumber, onlyFirst: !again, lineId,
+      accountId: paidPersonally ? null : accountId, paidPersonally, receiptKey: plan.receiptKey, receiptName: plan.receiptName, receiptGroup, poNumber, onlyFirst: !again || plan.hasPickupFee, lineId,
       groups: plan.groups.map((g, n) => ({ blankId: g.blankId, lines: g.lines, requestKey: requestKey ? `${requestKey}:${n}` : null,
         note: (g.ship ? `Received (landed cost incl. $${(g.ship / 100).toFixed(2)} shipping & other costs)` : "Received") + receiptPoNote(poNumber) })),
       expense: plan.rdTotal ? { date, description: `R&D / testing — ${what}`, categoryId: cat.id, amount: plan.rdTotal / 100, vendor,
         businessUsePct: 100, receiptKey: plan.receiptKey || "", receiptName: plan.receiptName || "", placedInService: cat.deductionType === "depreciation" ? date : null,
         depMethod: cat.deductionType === "depreciation" ? "ask_cpa" : null, vendorChargedTax: true, accountId: paidPersonally ? null : accountId, paidPersonally } : null,
       draw: draws ? { date, amount: plan.personalTotal / 100, accountId, note: `Personal items — ${what}` } : null });
+    // The confirmation for another delivery must never repeat an automatic pickup charge.
+    if (r.refused && plan.hasPickupFee) return { refused: jsonResponse({ status: "error",
+      message: "A receipt already exists for this invoice or supplier order. Choose Later delivery to skip the pickup fee, or enter shipping manually if another charge applies." }, 409) };
     if (r.refused) return { refused: await alreadyReceived_("inventory_movements", { vendor, vendorRef, poNumber, receiptGroup }) };
     auditEach_(plan.groups.filter((g, i) => r.groups[i].written).map(g => ({ orgId: null, orderId: null, action: "inventory.received",
       detail: { blankId: g.blankId, lines: g.lines, extraCost: g.ship / 100, vendor, vendorRef, ...(poNumber ? { supplierOrder: poNumber } : {}), ...(again ? { receivedAgain: true } : {}), ...source } })));

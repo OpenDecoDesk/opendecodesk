@@ -180,7 +180,8 @@ const fresh = async (upTo) => {
     d.querySelector("[data-vd-body]").textContent.includes("FedEx local pickup · $9.99 per order"));
   const receipt = d.createElement("div");
   d.body.appendChild(receipt);
-  const form = w.blankOrderForm_(receipt, { target: () => null, onChange: () => {}, cats: [],
+  let ready;
+  const form = w.blankOrderForm_(receipt, { target: () => null, onChange: valid => { ready = valid; }, cats: [],
     blanks: [1,2].map(id => ({id,name:"Blank "+id,sizes:[{size:"S",vendorPrice:5}]})),
     prefill:{vendor:saved.name,extraCost:12,groups:[{blankId:1,lines:[{size:"S",qty:1,total:5}]},
       {blankId:2,lines:[{size:"S",qty:100,total:194.99}]}]} });
@@ -197,11 +198,37 @@ const fresh = async (upTo) => {
     ok("pickup recalculates across the threshold and preserves other costs at " + price,
       form.collect().extraCost === expected && receipt.querySelector("#rccPickupText").textContent.includes(expected === 1.10 ? "Free pickup" : "$9.99"));
   }
+  const change = (selector, value, event = "input") => {
+    const field = receipt.querySelector(selector);
+    field.value = value;
+    field.dispatchEvent(new w.Event(event));
+  };
+  change("#rccPart", "first", "change");
+  ok("split pickup requires full subtotal", !ready && receipt.querySelector("#rccPieces").parentElement.hidden);
+  change("#rccSubtotal", "199");
+  ok("full subtotal cannot be less than this delivery", !ready);
+  cost.value = "95";
+  change("#rccSubtotal", "199.99");
+  ok("below threshold pickup applies once", ready && form.collect().pickupFeeCents === 999 && form.collect().extraCost === 11.09);
+  change("#rccSubtotal", "200");
+  ok("whole order waives pickup without booking the second delivery", ready && form.collect().extraCost === 1.1 &&
+    receipt.querySelector("#rccTotal").textContent.includes("$101.10"));
+  const fs = w.vendorMatch_(saved.name).freeShipping;
+  fs.minQty = 150;
+  change("#rccSubtotal", "150");
+  for (const [value, valid, extra] of [["100",false],["149.5",false],["149",true,11.09],["150",true,1.10]]) {
+    change("#rccPieces", value);
+    ok("full order piece count " + value, !!ready === valid && (!valid || form.collect().extraCost === extra));
+  }
+  fs.minQty = null;
+  change("#rccPart", "later", "change");
+  ok("later delivery keeps other costs only", ready && form.collect().extraCost === 1.1 && !form.collect().pickupFeeCents);
   pick.click();
   ok("switching back restores the invoice shipping", form.collect().extraCost === 12);
   pick.click();
   w.setVendorPick_(receipt.querySelector("#rccVendor"), "SanMar");
   ok("selecting a different vendor drops the pickup fee", !pick.checked && receipt.querySelector("#rccPickupRow").hidden && form.collect().extraCost === 12);
+  ok("changing vendor clears split details", receipt.querySelector("#rccPart").value === "whole" && !receipt.querySelector("#rccSubtotal").value);
   receipt.remove();
   const savePickup = pickup => call({action:"saveVendor",vendor:{id:saved.id,name:saved.name,forBlanks:true,noFreeShipping:true,pickup}});
   for (const price of ["", -1, 1.234, "bad", 100001]) ok("invalid pickup price refused " + price, (await savePickup({price})).status === 400);

@@ -74,7 +74,11 @@ async function measure(db) {
       const edit = await ask({ ...board, known: full.body.snapshot });
       const name = r => r.body.orders.find(o => o.orderId === "o5001").customerName;
       assert.equal(name(edit), name(full) + "!");
-      console.log(JSON.stringify({ n, lines, full: full.reads, poll: poll.reads, pollWrites: poll.writes,
+      // What the page asks for (`delta`): only the changed order's card, on a version that has it.
+      await run("UPDATE orders SET customerName=customerName||'!' WHERE orderId='o5001'");
+      const part = await ask({ ...board, known: edit.body.snapshot, delta: true });
+      assert.equal(name(part), name(edit) + "!");
+      console.log(JSON.stringify({ n, lines, full: full.reads, changedOnly: part.reads, cards: part.body.orders.length, poll: poll.reads, pollWrites: poll.writes,
         afterEdit: edit.reads, fullWrites: full.writes, updateWrites: change.meta.rows_written, refreshWrites: edit.writes }));
       if (n === 360 && lines === 4 && process.argv.includes("--shift"))
         await shift(ask, board);

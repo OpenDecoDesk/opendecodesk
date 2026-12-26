@@ -348,6 +348,7 @@
       S.snapshot = a.unchanged ? known : a.snapshot;
       // More open orders than one page holds now: the next check reads the page as the server cuts it.
       if (a.delta && S.orders.filter(o => !isClosed(o)).length > S.pageSize) S.snapshot = null;
+      S.reads = (S.reads || 0) + 1;
       S.asOf = a.asOf; S.lastLoad = Date.now();
       // An automatic refresh of the visible page cannot resolve a failed page change.
       if (!checkOnly || S.retryPage === page) { S.loadErr = ""; S.retryPage = null; }
@@ -368,8 +369,12 @@
     if (!list.length) return loadAll();
     S.busy++;
     try {
-      const a = await ask(list);
+      let a, reads, tries = 0;
+      // The whole board was read while these were on their way: they may be the older of the two, and the next check
+      // wouldn't say so. Ask again; if it keeps happening, the next check reads every card.
+      do { reads = S.reads; a = await ask(list); } while (stillOn() && reads !== S.reads && ++tries < 3);
       if (!stillOn()) return a.rows;
+      if (reads !== S.reads) S.snapshot = null;
       const got = new Map(a.rows.map(r => [keyOf(r.orgId, r.orderId), r]));
       const asked = new Set(list);
       S.orders = S.orders.filter(o => !asked.has(o.orderId) || got.has(keyOf(o.orgId, o.orderId)));

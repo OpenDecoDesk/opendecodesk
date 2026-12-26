@@ -22657,20 +22657,21 @@ function boardStepAt_(o) {
 }
 
 // What an open board needs to know before it reads (migrations/0141): the token that stands for everything able to
-// change any card, the versions of the blank and shop lists, and `changed`: whether an order was noted since `since` (the
-// gen the caller's cards are from). Null before the migration, and while the code before it still runs.
+// change any card, the versions of the blank and shop lists, `changed`: whether an order was noted since `since` (the gen
+// the caller's cards are from), and `issued`: whether this database gave that gen out. Null before the migration, and while the code before it still runs.
 async function boardState_(db, since) {
   const read = () => db.prepare(`SELECT token, gen, floor, markAt,
       (SELECT version FROM list_cache_versions WHERE name='blanks') AS blanks,
       (SELECT version FROM list_cache_versions WHERE name='orgs') AS orgs,
-      EXISTS (SELECT 1 FROM board_changes WHERE gen >= ?) AS changed
+      EXISTS (SELECT 1 FROM board_changes WHERE gen >= ?1) AS changed,
+      (gen = ?1 OR EXISTS (SELECT 1 FROM board_changes WHERE gen = ?1)) AS issued
     FROM board_state WHERE id=1`).bind(since).first();
   try {
     const current = await read();
     if (current) return current;
     // A new token starts above every gen still noted, so nothing noted for an earlier one is taken for its own.
     await db.prepare(`INSERT OR IGNORE INTO board_state(id, token, gen, floor, mark, markAt)
-      SELECT 1, hex(randomblob(16)), g, g, g, ? FROM (SELECT COALESCE(MAX(gen), 0) + 1 AS g FROM board_changes)`).bind(Date.now()).run();
+      SELECT 1, hex(randomblob(16)), g, g, g, ?1 FROM (SELECT MAX(COALESCE(MAX(gen), 0) + 1, ?1) AS g FROM board_changes)`).bind(Date.now()).run();
     return await read();
   } catch (e) {
     if (/no such table/i.test(String(e && e.message))) return null; // rolling deployment
@@ -22680,9 +22681,11 @@ async function boardState_(db, since) {
 // The gen the cards about to be read are from. Taken BEFORE reading them: a change committed by now is in the cards, and
 // a later one is noted under this gen or a newer one, so the next check finds it. A new gen only when the current one has
 // changes; without one, the caller is told of those again at worst, never too few. Two boards may share a gen.
+// A gen is the time it began (or one more than the last), and every one before the current has its notes. So after the
+// database is put back to an earlier copy, a gen given out since then is known not to be this database's own.
 async function boardGen_(db, state) {
-  const { results } = await db.prepare(`UPDATE board_state SET gen = gen + 1
-    WHERE id = 1 AND token = ? AND EXISTS (SELECT 1 FROM board_changes c WHERE c.gen = board_state.gen) RETURNING gen`).bind(state.token).all();
+  const { results } = await db.prepare(`UPDATE board_state SET gen = MAX(gen + 1, ?)
+    WHERE id = 1 AND token = ? AND EXISTS (SELECT 1 FROM board_changes c WHERE c.gen = board_state.gen) RETURNING gen`).bind(Date.now(), state.token).all();
   return results && results.length ? Number(results[0].gen) : Number(state.gen);
 }
 // More changed orders than this (a bulk edit, an import) and every card is read instead.
@@ -22747,7 +22750,7 @@ export async function getBoardOrders(db, opts = {}) {
     const key = await sha256Hex_(JSON.stringify([state.token, state.orgs, today, money, orgIds, limit, openOffset, dueThrough, completedDays,
       cancelledDays, opts.viewId, presence]));
     const now = Date.now();
-    const usable = known.key === key && Number.isFinite(known.until) && now < known.until && since >= Number(state.floor) && since <= Number(state.gen);
+    const usable = known.key === key && Number.isFinite(known.until) && now < known.until && since >= Number(state.floor) && !!Number(state.issued);
     // A completed card's days on the board can run out with nothing written: `ages` is when the next one's do.
     const aged = known.ages != null && !(now < known.ages);
     if (usable && !Number(state.changed) && !aged && known.blanks === state.blanks)

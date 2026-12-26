@@ -187,10 +187,75 @@ function board(db, opts) {
   d2.resetCounts(); await getBoardOrders(d2, { poll: true });
   ok("a full read within the hour cleans nothing", !d2.counts.log.some(s => /DELETE FROM board_changes/.test(s)));
   s2("UPDATE products SET name='Tee 2'; UPDATE orders SET customerName='quiet'");
-  ok("after a change to a product nothing is noted until a board asks", !d2.q("SELECT 1 FROM board_state").length && !d2.q("SELECT 1 FROM board_changes WHERE orderId='M250' AND gen > " + stale.gen + " + 5").length);
+  ok("after a change to a product nothing is noted until a board asks", !d2.q("SELECT 1 FROM board_state").length && !d2.q("SELECT 1 FROM board_changes WHERE orderId='M250'").length);
   const before = other_.kinds.full;
   await other_.poll(); await other_.check("after a product changed");
   ok("…and the board that asks gets every card", other_.kinds.full === before + 1);
+
+  // The database put back to an earlier copy: a board that read since then has a gen this database never gave out.
+  {
+    const { db: d3, sql: s3 } = await fresh();
+    const tick = () => new Promise(r => setTimeout(r, 3));   // a gen is the time it began
+    s3("INSERT INTO orders(orderId,orgId,customerName,contact,placedAt) VALUES('A','s','orig','','2026-01-01'),('B','s','b','','2026-01-01'); INSERT INTO order_items(orderId,orgId,name,type,qty) VALUES('A','s','Tee','shirt',1),('B','s','Tee','shirt',1)");
+    const one = board(d3, {}), two = board(d3, {});
+    await one.poll(); await two.poll();
+    const copy = d3.q("SELECT * FROM board_state")[0];
+    await tick(); s3("UPDATE orders SET customerName='after the copy' WHERE orderId='A'"); await one.poll();
+    s3(`UPDATE orders SET customerName='orig' WHERE orderId='A'; DELETE FROM board_changes; UPDATE board_state SET gen=${copy.gen}, floor=${copy.floor}, mark=${copy.mark}, markAt=${copy.markAt}`);
+    for (let i = 0; i < 2; i++) { await tick(); s3(`UPDATE orders SET customerName='b${i}' WHERE orderId='B'`); await two.poll(); }
+    const fullReads = one.kinds.full;
+    await one.poll(); await one.check("after a restore");
+    ok("after a restore, a board that had read since the copy gets every card", one.kinds.full === fullReads + 1 && one.cards.get("A").customerName === "orig");
+  }
+
+  // A check that brings only changes doesn't put off the hourly full read, or forget when a closed card's days run out.
+  {
+    const c = board(d2, { completedDays: 14, cancelledDays: 5 });
+    s2(`UPDATE orders SET completedAt='${ago(10)}' WHERE orderId='M30'`);
+    await c.poll();
+    const { until, ages } = c.known;
+    s2(`UPDATE orders SET customerName='u' WHERE orderId='M31'; UPDATE orders SET voidedAt='${ago(6)}' WHERE orderId='M32'; UPDATE orders SET voidedAt='${ago(4)}' WHERE orderId='M33'`);
+    a = await c.poll();
+    ok("the hourly full read still comes when it was due", a.delta === true && c.known.until === until && until <= Date.now() + 3600000);
+    ok("…and so does the day the next closed card leaves", !!ages && c.known.ages === ages);
+    ok("an order voided before the board's days leaves; one voided within them stays", a.gone.join() === "M32" && c.cards.get("M33").step === "voided");
+    s2("UPDATE orders SET completedAt=NULL, voidedAt=NULL"); await b.poll();
+  }
+
+  // Each write that can change a card says so: the order it is for is noted, or every board's cards are dropped.
+  {
+    const { db: d4, sql: s4 } = await fresh();
+    s4(`INSERT INTO orders(orderId,orgId,customerName,contact,placedAt) VALUES('A','s','a','','2026-01-01'),('B','s','b','','2026-01-01');
+      INSERT INTO blanks(id,name,createdAt,updatedAt) VALUES(2,'Other blank','t','t'); INSERT INTO designs(id,orgId,name,createdAt,updatedAt) VALUES(1,'s','D','t','t');
+      INSERT INTO customers(id,name,createdAt,updatedAt) VALUES(1,'Al','t','t'); DELETE FROM global_settings`);
+    const LABEL = (cols) => { const need = d4.q("SELECT name, type FROM pragma_table_info('shipping_labels') WHERE \"notnull\"=1 AND dflt_value IS NULL AND pk=0 AND name<>'orderId'"); return `INSERT INTO shipping_labels(orderId${need.map(c => "," + c.name).join("")}) VALUES(${cols}${need.map(c => c.type === "INTEGER" ? ",1" : ",'s'").join("")})`; };
+    const writes = [
+      ["A", "INSERT INTO order_items(id,orderId,orgId,name,type,qty) VALUES(1,'A','s','Tee','shirt',1)"], ["A", "UPDATE order_items SET qty=2 WHERE id=1"], ["A,B", "UPDATE order_items SET orderId='B' WHERE id=1"],
+      ["B", "INSERT INTO order_item_designs(id,itemId,uploadedAt,createdAt) VALUES(1,1,'t','t')"], ["B", "UPDATE order_item_designs SET location='back'"], ["B", "DELETE FROM order_item_designs"], ["B", "DELETE FROM order_items"],
+      ["A", "INSERT INTO order_payments(id,orderId,amountCents,method,kind,receivedAt) VALUES(1,'A',5,'cash','payment','t')"], ["A", "UPDATE order_payments SET amountCents=6"], ["A", "UPDATE order_payments SET kind='refund'"],
+      ["A", "UPDATE order_payments SET voidedAt='t'"], ["", "UPDATE order_payments SET feeCents=1"], ["A,B", "UPDATE order_payments SET orderId='B'"], ["B", "DELETE FROM order_payments"],
+      ["A", "INSERT INTO design_verifications(token,orgId,orderId,customerEmail,status,sentAt) VALUES('t','s','A','p@example.com','pending','t')"], ["A", "UPDATE design_verifications SET status='approved'"], ["A", "DELETE FROM design_verifications"],
+      ["A", LABEL("'A'")], ["A", "UPDATE shipping_labels SET voidedAt='t'"], ["A", "DELETE FROM shipping_labels"],
+      ["", "INSERT INTO estimates(id,number,orgId,customerId,createdAt,updatedAt) VALUES(1,'Q1','s',1,'t','t')"], ["A", "UPDATE estimates SET orderId='A'"], ["", "UPDATE estimates SET updatedAt='u'"], ["A,B", "UPDATE estimates SET orderId='B'"], ["B", "DELETE FROM estimates"],
+      ["A", "INSERT INTO estimates(id,number,orgId,customerId,createdAt,updatedAt,orderId) VALUES(2,'Q2','s',1,'t','t','A')"],
+      ["C", "INSERT INTO orders(orderId,orgId,customerName,contact,placedAt) VALUES('C','s','c','','2026-01-01')"], ["C", "UPDATE orders SET paid=1 WHERE orderId='C'"], ["C,D", "UPDATE orders SET orderId='D' WHERE orderId='C'"], ["D", "DELETE FROM orders WHERE orderId='D'"],
+      ["all", "INSERT INTO products(orgId,productId,type,name,createdAt,updatedAt) VALUES('s','cap','shirt','Cap','t','t')"], ["all", "UPDATE products SET digital=1 WHERE productId='cap'"], ["all", "DELETE FROM products WHERE productId='cap'"],
+      ["all", "INSERT INTO product_designs(orgId,productId,designId,createdAt) VALUES('s','tee',1,'t')"], ["all", "UPDATE product_designs SET isMain=1"], ["all", "DELETE FROM product_designs"],
+      ["all", "INSERT INTO product_blank_links(orgId,productId,productColor,productSize,blankId) VALUES('s','tee','','L',1)"], ["all", "UPDATE product_blank_links SET blankId=2 WHERE productSize='L'"], ["all", "DELETE FROM product_blank_links WHERE productSize='L'"],
+      ["all", "INSERT INTO blank_stand_ins(blankId,generalBlankId) VALUES(1,2)"], ["all", "UPDATE blank_stand_ins SET generalBlankId=generalBlankId"], ["all", "DELETE FROM blank_stand_ins"],
+      ...["features", "terms", "enabledPayments", "locale"].flatMap(k => [["all", `INSERT INTO global_settings(key,value) VALUES('${k}','{}')`], ["all", `UPDATE global_settings SET value='{ }' WHERE key='${k}'`], ["all", `DELETE FROM global_settings WHERE key='${k}'`]]),
+      ["", "INSERT INTO global_settings(key,value) VALUES('unrelated','1')"],
+    ];
+    const wrong = [];
+    for (const [expect, text] of writes) {
+      s4("DELETE FROM board_state; DELETE FROM board_changes");
+      await getBoardOrders(d4, { poll: true });
+      s4(text);
+      const got = d4.q("SELECT 1 FROM board_state").length ? d4.q("SELECT orderId FROM board_changes ORDER BY orderId").map(r => r.orderId).join() : "all";
+      if (got !== expect) wrong.push(`${text}: ${got || "nothing"}, not ${expect || "nothing"}`);
+    }
+    ok(`each of ${writes.length} kinds of write tells the boards exactly what changed` + (wrong.length ? " — " + wrong.join("; ") : ""), !wrong.length);
+  }
 
   // Every table a card is read from has something that tells the boards.
   d2.resetCounts();

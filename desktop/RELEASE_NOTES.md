@@ -4,6 +4,16 @@ inventory and cost of goods, and the books, with everything kept on your own com
 
 **This is an early release.** Make backups (File → Back up…).
 
+**New since 2026.12.26.01:**
+
+- **Global products:** share a product's details, prices and pictures with all your shops, and keep or hide the
+  copies when you stop.
+- **Vendor pickup:** set a vendor's pickup fee in Manage vendors. Blanks to order shows it, receiving an order adds
+  it once, and it is waived when the order earns free shipping.
+- **Hybrid exchange (experimental):** take orders from a web shop into this program, and optionally send production
+  and tracking back. Needs the web release that came out with this one. Test with disposable installations first:
+  pairing has no undo. Read `docs/hybrid.md` in the repository before you start.
+
 **New since 2026.12.16.01:**
 
 - **Recovery key: your backups now open on another computer.** The program shows a key after your next
@@ -131,7 +141,7 @@ The downloads aren't signed yet, which is why Windows and macOS warn about them.
 
 ## Not in the desktop version
 
-The web shop, card payments (Stripe), payment links, and anything that sends a customer to a web
+The web shop itself (see Hybrid exchange above to work alongside one), card payments (Stripe), payment links, and anything that sends a customer to a web
 page. Import from PDF uses its layout reader only (Read with AI needs Cloudflare). Microsoft 365
 and Outlook.com mailboxes aren't supported yet.
 

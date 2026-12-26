@@ -97,7 +97,12 @@ const placeIt = async (cp) => {
 // The shop's Orders page and one order's cells.
 const ordersPage = async (page, shop) => {
   await openAdmin(page, "orders/" + shop.orgId);
-  await expect(page.getByRole("combobox", { name: "Shop" })).toHaveValue(shop.orgId);
+  // A fresh install with only one shop has no navigation picker.
+  const list = page.getByRole("group", { name: "Show orders as" }).getByRole("link", { name: "List" });
+  await expect(list).toHaveAttribute("aria-current", "page");
+  await expect(list).toHaveAttribute("href", "#orders/" + shop.orgId);
+  const picker = page.getByRole("combobox", { name: "Shop" });
+  if (await picker.isVisible()) await expect(picker).toHaveValue(shop.orgId);
 };
 const orderRow = (page, orderId) => page.locator(`tr[data-order="${orderId}"]`).first();
 

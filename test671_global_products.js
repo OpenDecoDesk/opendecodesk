@@ -1,9 +1,32 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { createD1 } = require("./testlib/d1-shim");
 const { budgetShop } = require("./testlib/budget-shop");
+
+// A web update can serve requests before its database migrations finish.
+async function checkShopUpgrade(db) {
+  const d1 = await createD1();
+  d1.execFile(fs.readFileSync("testlib/schema-pre-0006.sql","utf8"));
+  const add = orgId => db.createOrg(d1, {orgId, subdomain:orgId, name:orgId, showShipEstimate:true});
+  for (const file of fs.readdirSync("migrations").filter(f => /^\d{4}_.*\.sql$/.test(f) && f >= "0006").sort()) {
+    d1.execFile(fs.readFileSync("migrations/" + file,"utf8"));
+    if (!/^014[1-4]_/.test(file)) continue;
+    const id = "shop" + file.slice(0,4);
+    await add(id);
+    assert.equal(d1.q("SELECT showShipEstimate FROM orgs WHERE orgId=?",id)[0].showShipEstimate,1);
+    await assert.rejects(add(id),/UNIQUE/);
+  }
+  assert.equal(d1.q("SELECT count(*) n FROM orgs WHERE orgId LIKE 'shop014%'")[0].n,4);
+  // Unrelated failures must still roll back shop creation.
+  d1._raw.exec("DROP TABLE product_files");
+  await assert.rejects(add("broken"),/no such table: (?:main\.)?product_files/);
+  assert.equal(d1.q("SELECT 1 FROM orgs WHERE orgId='broken'").length,0);
+}
 
 (async () => {
   const shop = await budgetShop({ products: 4 });
   const { db, d1, admin } = shop;
+  await checkShopUpgrade(db);
   const add = orgId => db.createOrg(d1, { orgId, subdomain: orgId, name: orgId, ready: true });
   const get = async org => (await db.getProductsByIds(d1, org, ["p3"]))[0];
   const preview = async (org, globalProduct, visible = true) =>

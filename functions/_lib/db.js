@@ -1034,8 +1034,10 @@ export async function createOrg(db, o) {
     );
   try { await db.batch([insert, ...globalCopies_(db, o.orgId)]); }
   catch (e) {
-    if (!/no such column|has no column named/i.test(String(e.message))) throw e;
-    await insert.run(); // databases awaiting migration
+    // The batch rolled back. Before 0142 the shop ownership lookup fails
+    // before SQLite reaches the global product columns added in 0144.
+    if (!/no such column|has no column named|no such table: (?:main\.)?exchange_links\b/i.test(String(e.message))) throw e;
+    await insert.run();
   }
   if (o.showShipEstimate) await db.prepare("UPDATE orgs SET showShipEstimate=1 WHERE orgId=?").bind(o.orgId).run();   // migrations/0122
   if (o.deliveryJson) await setOrgDeliveryJson_(db, o.orgId, o.deliveryJson);

@@ -160,7 +160,7 @@ test("a fresh install: the seeded answer is cleared, Finish setting up, and the 
   // The first sign-in: straight to the setup questions, not to Global settings.
   await signInThroughPage(page, OWNER);
   await expect(page).toHaveURL(/#getstarted$/);
-  await expect(page.locator(".admin-hero h1")).toHaveText("Set up OpenDecoDesk for your shop");   // the page's title (the admin hides the hero)
+  await expect(page.locator(".admin-hero h1")).toHaveText("Setup questions");   // the page's title (the admin hides the hero)
   await expect(heading(page)).toHaveText("What do you make?");
   await expect(stepLine(page)).toHaveText("Step 1 of 4");
   await expect(page).toHaveTitle(/Setup questions/);

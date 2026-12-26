@@ -85,9 +85,11 @@ const BUTTON = ["https://deploy.workers.cloudflare.com/button", "https://deploy.
   "https://github.com/OpenDecoDesk/opendecodesk-machine-agent",   // and the project's own machine agent
   // …and this project's releases, and the list of them the update check asks GitHub for (functions/_lib/updateCheck.js)
   "https://github.com/OpenDecoDesk/opendecodesk/releases", "https://api.github.com/repos/OpenDecoDesk/opendecodesk/releases", "https://github.com/OpenDecoDesk/opendecodesk/releases.atom"];
-const madeUp = urls.filter(u => !SERVICE_PAGES.includes(u) && !BUTTON.includes(u) && !/^https:\/\/(admin|images|league)?\.?(myshop\.com|<[^>]+>)|^https:\/\/(admin|images)\.<|^https:\/\/postalpro\.usps\.com\/ZIP_Locale_Detail$|^http:\/\/(localhost|127\.0\.0\.1):\d+|^https:\/\/…|^https:\/\/$/.test(u));
+const REFERENCES = ["https://github.com/OpenDecoDesk/opendecodesk.git",
+  "https://developers.cloudflare.com/workers/platform/limits/", "https://developers.cloudflare.com/d1/platform/limits/"];
+const madeUp = urls.filter(u => !REFERENCES.includes(u) && !SERVICE_PAGES.includes(u) && !BUTTON.includes(u) && !/^https:\/\/(admin|images|league)?\.?(myshop\.com|<[^>]+>)|^https:\/\/(admin|images)\.<|^https:\/\/postalpro\.usps\.com\/ZIP_Locale_Detail$|^http:\/\/(localhost|127\.0\.0\.1):\d+|^https:\/\/…|^https:\/\/$/.test(u));
 if (madeUp.length) console.log("   URLs:", madeUp.join(" "));
-ok("no invented URLs: only example addresses on a made-up domain, localhost, the one real source the code cites, and the services' own sign-in pages", madeUp.length === 0);
+ok("no invented URLs: only example addresses on a made-up domain, localhost, approved project and documentation links, and the services' own sign-in pages", madeUp.length === 0);
 ok("…and those service pages appear only in the accounts guide", SERVICE_PAGES.every(u => text["docs/accounts-and-keys.md"].includes(u)) && DOCS.filter(f => f !== "docs/accounts-and-keys.md").every(f => !SERVICE_PAGES.some(u => text[f].includes(u))));
 ok("no real-looking email address anywhere in the docs", [...all.matchAll(/[\w.+-]+@[\w-]+\.[\w.]+/g)].map(m => m[0]).every(a => /@([\w-]+\.)?myshop\.com$|@threadneedle\.example$/.test(a)));
 

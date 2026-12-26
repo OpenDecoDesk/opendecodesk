@@ -241,6 +241,11 @@ runs. If a file needed by a kept inventory is missing or the inventory list chan
 checks, cleanup stops. Investigate the job log before retrying. A partially completed cleanup
 can resume on the next successful backup.
 
+See [troubleshooting nightly file retention](file-retention.md) for missing monthly files,
+unfinished cleanup and repeated failures. In `apply` mode a small status file records the
+first interruption. If cleanup is still interrupted seven days later, the job fails even
+though the new backup was saved.
+
 ### Recover uploaded files
 
 On a trusted computer, set the same Cloudflare credentials and `BACKUP_BUCKET` if needed.

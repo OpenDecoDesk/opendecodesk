@@ -47,6 +47,7 @@ async function renderExchange_(app) {
   function show(box,s) {
     box.replaceChildren();
     node("h2","Through position "+s.through,box);
+    if(s.artworkOnly) node("p","This file stores artwork for an upcoming order. Continue with the next position to receive the order.",box);
     node("p",s.shops+" shops · "+s.products+" products · "+s.orders+" orders · "+s.payments+" payments and adjustments · "+s.files+" files",box);
     if(s.newOrders!=null) node("p",s.newOrders+" new orders, "+s.newPayments+" new ledger entries and "+s.newPayouts+" new transfers.",box);
     node("p","Package totals in USD include previously imported records. Do not add totals across files.",box);

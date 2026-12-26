@@ -34,7 +34,8 @@ Experimental. Test with disposable installations before using real sales. Leave 
 
 ## Recovery and limits
 
-* On missing artwork restore the original web object. Manual and automatic exports split large pages between orders. A single 10 MiB upload fits. If one order has multiple attachments that together exceed 16 MiB after encoding and before encryption, preserve the originals and reduce the attachments before continuing.
+* On missing artwork restore the original web object. Manual and automatic exports send extra attachments ahead of their order. Each customer upload can be up to 10 MiB. An artwork-only receipt advances the position. Continue from that position until the order arrives. The order appears on desktop only when its attachments are present.
+* The website cannot see closed desktop months. If an online void or cancellation affects a closed period, the import stops. Have the bookkeeper review the change. If authorized, reopen the affected month on desktop, import the pending file, reconcile the revised totals and close the month again.
 * If a file is rejected, check the pairing, version, last positions and accounting periods. Never change dates or delete ledger entries just to pass validation. Review conflicts with the bookkeeper. A failed batch leaves the desktop receipt position unchanged. Interrupted file writes may leave unreferenced objects.
 * After restoring either installation, pause exchange and reconcile the last receipts and both positions before resuming. Do not run two restored copies of one device. **Revoke device** on the web permanently blocks pulls, returns and new exports for that pairing. It cannot recall downloaded files. Replacing a lost device requires a planned recovery and a fresh cutover.
 * A hosted pilot, measured Cloudflare usage, live Stripe reconciliation and recovery drills remain prerequisites for production rollout.

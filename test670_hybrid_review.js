@@ -69,6 +69,44 @@ async function site(EDITION) {
     assert.equal((await sync()).more,false);
     assert.equal(local.files.size,4);
     assert.ok([...local.files.values()].some(b=>b.length===big.length));
+    // A two-line order must be complete before staff can act on it. Exercise
+    // a missing page, replay, and resuming on the other transport.
+    async function multiple(id,sizes,automatic) {
+      web.sql(`INSERT INTO orders(orderId,orgId,customerName,contact,placedAt) VALUES('${id}','club','Alex','','2026-04-02')`);
+      for (const [i,mb] of sizes.entries()) {
+        const path="order-files/"+id+i+".png";
+        web.sql(`INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('${id}','club','Tee','shirt',1,500,500);
+          INSERT INTO order_item_files(itemId,fileKey,fileName,fileExt,uploadedBy,createdAt)
+          VALUES((SELECT MAX(id) FROM order_items),'${path}','${id}${i}.png','png','customer','t');`);
+        web.files.set(path,new Uint8Array(mb*1024*1024).fill(i+1));
+      }
+      if (id==="MULTI6") {
+        // A site already paired under 0142 has only the order in its feed.
+        web.sql("DELETE FROM exchange_feed WHERE kind='artwork'; DROP VIEW exchange_extra_files");
+        web.env.DB.execFile(fs.readFileSync("migrations/0143_exchange_artwork.sql","utf8"));
+      }
+      const after=(await local.call("status")).cursor;
+      const stage=await web.call("export",{after,size:1});
+      assert.equal(stage.summary.artworkOnly,true);
+      assert.equal(stage.summary.more,true);
+      const final=await web.call("export",{after:stage.summary.through,size:1});
+      await assert.rejects(local.call("preview",final),/position/);
+      const importFile=x=>local.call("import",{file:x.file,confirm:x.summary.packageId});
+      if(automatic) await sync(); else await importFile(stage);
+      assert.ok((await importFile(stage)).duplicate);
+      assert.equal(local.one(`SELECT COUNT(*) n FROM orders WHERE orderId='${id}'`).n,0);
+      if(automatic) await importFile(final); else await sync();
+      assert.ok((await importFile(final)).duplicate);
+      const keys=local.env.DB.q(`SELECT f.fileKey FROM order_item_files f JOIN order_items i ON i.id=f.itemId WHERE i.orderId='${id}' ORDER BY i.id`);
+      assert.deepEqual(keys.map(k=>local.files.get(k.fileKey).length),sizes.map(n=>n*1024*1024));
+      assert.deepEqual(keys.map(k=>local.files.get(k.fileKey)[0]),[1,2]);
+      assert.equal(local.one("SELECT COUNT(*) n FROM exchange_links WHERE kind='artwork'").n,0);
+    }
+    await multiple("MULTI6",[6,6],false);
+    await multiple("MULTI10",[7,10],true);
+    web.sql("INSERT INTO order_payments(orderId,amountCents,receivedAt,externalRef,method,feeCents,accountId) VALUES('MULTI6',1000,'2026-04-03','pi_later','card',30,5)");
+    assert.equal((await sync()).summary.newPayments,1);
+    assert.equal((await sync()).more,false);
   } finally {global.fetch=oldFetch;}
   const shop=await budgetShop({products:4});
   shop.d1._raw.exec("DELETE FROM ready_to_ship");

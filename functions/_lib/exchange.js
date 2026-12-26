@@ -56,6 +56,7 @@ async function setupPair(db, desktop, body) {
   if (!desktop) for (const select of [
     "SELECT 'shop',orgId FROM orgs",
     "SELECT 'product',json_array(orgId,productId) FROM products",
+    "SELECT 'artwork',CAST(fileId AS TEXT) FROM exchange_extra_files",
     "SELECT 'order',orderId FROM orders WHERE isTest=0",
     "SELECT 'payout',externalRef FROM account_transfers WHERE externalRef<>''"
   ]) statements.push(db.prepare("INSERT INTO exchange_feed(kind,ref) " + select));
@@ -110,8 +111,12 @@ async function makePackage(env, pair, body) {
   check(Number.isSafeInteger(after) && after >= 0 && Number.isInteger(size) && size >= 1 && size <= 50, "Check the desktop position and choose 1–50 records.");
   const changes = await rows(db, "SELECT * FROM exchange_feed WHERE seq>? ORDER BY seq LIMIT ?", after, size + 1);
   check(changes.length, "No newer records at this position.");
-  const more = changes.length > size;
-  if (more) changes.pop();
+  // A staged attachment is a complete, replayable page. An order page
+  // never depends on another file being written in its own transaction.
+  const stage=changes.findIndex(c=>c.kind==="artwork");
+  const take=stage===0 ? 1 : stage>0 ? stage : size;
+  const more=changes.length>take;
+  if (more) changes.length=take;
   const through = changes.at(-1).seq;
   const refs = kind => changes.filter(c => c.kind === kind).map(c => c.ref);
   let ids = JSON.stringify(refs("order"));
@@ -131,8 +136,15 @@ async function makePackage(env, pair, body) {
     (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`, JSON.stringify(products));
   data.shops = await rows(db, `SELECT ${shop} FROM orgs WHERE orgId IN (${links})`,
     JSON.stringify([...refs("shop"), ...products.map(p=>p[0]), ...data.orders.map(o=>o.orgId)]));
-  data.files = await rows(db, `SELECT id,itemId,fileKey,${files} FROM order_item_files WHERE itemId IN (SELECT id FROM order_items${byOrder})`, ids);
-  // Keep each order together. Bound normal pages to 8 MiB of artwork but
+  if (stage===0) {
+    data.files=await rows(db,`SELECT id,itemId,fileKey,${files} FROM order_item_files WHERE id=?`,changes[0].ref);
+    check(data.files.length===1,"A staged order attachment is unavailable. Restore the missing file before exporting.");
+  } else {
+    data.files=await rows(db,`SELECT id,itemId,fileKey,${files},
+      EXISTS(SELECT 1 FROM exchange_feed WHERE kind='artwork' AND ref=CAST(f.id AS TEXT)) AS staged
+      FROM order_item_files f WHERE itemId IN (SELECT id FROM order_items${byOrder})`,ids);
+  }
+  // Bound normal pages to 8 MiB of artwork but
   // allow a single order to use the full envelope (including a 10 MiB upload).
   const orderIndex=new Map();
   changes.forEach((c,i)=>{ if (c.kind==="order") orderIndex.set(c.ref,i); });
@@ -142,8 +154,9 @@ async function makePackage(env, pair, body) {
   if (estimate>MAX_BYTES-4096 && changes.length>1)
     return makePackage(env,pair,{after,size:Math.floor(changes.length/2)});
   for (const f of data.files) {
+    if (f.staged) { delete f.fileKey; continue; }
     const obj = f.fileKey.startsWith("order-files/") && await env.DESIGNS?.get(f.fileKey);
-    const cut=index.get(f.itemId);
+    const cut=stage===0 ? 0 : index.get(f.itemId);
     check(obj, "An order attachment is unavailable. Restore the missing file before exporting.");
     total+=obj.size;
     estimate+=Math.ceil(obj.size/3)*4+128;
@@ -185,7 +198,7 @@ function totals(d) {
 }
 function summary(d) {
   return { packageId:d.packageId, createdAt:d.createdAt, after:d.after, through:d.through, more:d.more,
-    requests:d.requests.length, orders:d.orders.length, payments:d.payments.length, files:d.files.length, products:d.products.length,
+    artworkOnly:d.changes[0].kind==="artwork", requests:d.requests.length, orders:d.orders.length, payments:d.payments.length, files:d.files.length, products:d.products.length,
     shops:d.shops.length, totals:d.totals };
 }
 
@@ -286,12 +299,26 @@ async function receive(env, pair, body, actor) {
     }
   }
   for (const f of d.files) {
-    const data = decode(f.content);
-    check(env.DESIGNS && await hex(data)===f.hash && /^[a-z0-9]{1,10}$/.test(f.fileExt) && d.items.some(i=>i.id===f.itemId),
+    check(env.DESIGNS && /^[a-z0-9]{1,10}$/.test(f.fileExt) &&
+      (report.artworkOnly ? d.changes[0].ref===String(f.id) : d.items.some(i=>i.id===f.itemId)),
       "Missing or damaged artwork. Check the design storage and export again.");
-    const key = "order-files/hybrid/"+(await hex(bytes(f.id+"/"+f.hash))).slice(0,32)+"."+f.fileExt;
     if (await mapped("file",f.id)) continue;
-    uploads.push({ key,data,name:f.fileName });
+    let key;
+    if (f.staged) {
+      key=await mapped("artwork",f.id);
+      const saved=key && (env.DESIGNS.head ? await env.DESIGNS.head(key) : await env.DESIGNS.get(key));
+      check(saved,"Restore the earlier artwork transfer before importing this order.");
+      add("DELETE FROM exchange_links WHERE kind='artwork' AND remote=?",String(f.id));
+    } else {
+      const data=decode(f.content);
+      check(await hex(data)===f.hash,"Damaged artwork. Export again.");
+      key="order-files/hybrid/"+(await hex(bytes(f.id+"/"+f.hash))).slice(0,32)+"."+f.fileExt;
+      uploads.push({key,data,name:f.fileName});
+      if (report.artworkOnly) {
+        link("artwork",f.id,key);
+        continue;
+      }
+    }
     add(`INSERT INTO order_item_files(itemId,fileKey,${files}) VALUES((SELECT local FROM exchange_links WHERE kind='item' AND remote=?),?,${placeholders(files)})`,
       String(f.itemId),key,...values(files,f));
     link("file",f.id,String(f.id));

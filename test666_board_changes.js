@@ -155,6 +155,22 @@ function board(db, opts) {
   await b.poll();
   ok("the next check has the one made meanwhile", b.cards.get("M1").customerName === "second");
 
+  // Completed orders whose days on the board run out leave it, with nothing written and nothing else read.
+  const Clock = Date, closing = board(d2, { completedDays: 3, today: "2026-12-01" });
+  const at = (ms) => new Clock(ms).toISOString(), T = Clock.now();
+  s2(`UPDATE orders SET completedAt='${at(T - 3 * DAY + 60000)}' WHERE orderId IN ('M20','M21'); UPDATE orders SET completedAt='${at(T - 3 * DAY + 900000)}' WHERE orderId='M22'`);
+  await closing.poll();
+  const later = async (ms) => {
+    globalThis.Date = class extends Clock { constructor(...x) { super(...(x.length ? x : [T + ms])); } static now() { return T + ms; } };
+    try { const got = await closing.poll(); await closing.check("closed cards ageing, " + ms); return got; } finally { globalThis.Date = Clock; }
+  };
+  ok("before then the board stands", (await later(30000)).unchanged === true && closing.cards.has("M20"));
+  a = await later(61000);
+  ok("two completed orders' days run out: just those leave", a.delta === true && a.gone.sort().join() === "M20,M21" && !a.orders.length && closing.cards.has("M22"));
+  ok("…then nothing until the next one's do", (await later(120000)).unchanged === true && (await later(901000)).gone.join() === "M22" && (await later(950000)).unchanged === true);
+  s2("UPDATE orders SET completedAt=NULL");
+  await b.poll();
+
   // Clean-up: with a full read, once an hour. A board whose cards are under an hour old still finds what it needs.
   const notes = () => d2.q("SELECT count(*) AS n FROM board_changes")[0].n, hour = () => s2("UPDATE board_state SET markAt = markAt - 3600000");
   const other_ = board(d2, { completedDays: 7 });

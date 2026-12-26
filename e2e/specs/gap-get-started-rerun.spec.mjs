@@ -125,7 +125,7 @@ test("re-run from Settings: answers from the live settings; Quotes off shows onl
     await expect(page).toHaveURL(/#getstarted$/);
     await settled(page);
     // The page's name (the admin pages keep their h1 for screen readers and the title; the menu shows where you are).
-    await expect(page.locator(".admin-hero h1")).toHaveText("Set up OpenDecoDesk for your shop");
+    await expect(page.locator(".admin-hero h1")).toHaveText("Setup questions");
     await expect(page).toHaveTitle(/Setup questions/);
     await expect(heading(page)).toHaveText("What do you make?");
     await expect(stepLine(page)).toHaveText("Step 1 of 4");

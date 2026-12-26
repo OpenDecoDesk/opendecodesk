@@ -83,7 +83,7 @@
   // Kept while the admin is open: the filters typed on this visit, per view, and how many cards each cell shows.
   const visit = { filters: {}, shown: {}, mobileCol: {} };
   const S = { root: null, views: [], view: null, cols: [], orders: [], asOf: "", more: false, page: 0, pageSize: 1500, loading: false, busy: 0,
-    listErr: "", loadErr: "", timer: null, pending: new Map(), seq: 0, money: false, lastLoad: 0, snapshot: null };
+    listErr: "", loadErr: "", retryPage: null, polling: false, timer: null, pending: new Map(), seq: 0, money: false, lastLoad: 0, snapshot: null };
   // The moves, the menu and the views editor fill in window.__boardHooks: afterDraw(root, api), openMenu(card, anchor, ctx),
   // keydown(event, card, api) (true: handled), pointerdown(event, card, api), cardClick(event, card, api), editViews(ctx).
   // Each is optional, and read when it is needed, so the script that sets them may load before or after this one.
@@ -302,11 +302,21 @@
     }
     return { rows: (Array.isArray(d.orders) ? d.orders : []).map(cleanRow).filter(Boolean), more: !!d.more, max: d.max, asOf: d.asOf || new Date().toISOString(), money: d.money, snapshot: d.snapshot };
   }
+  function resetPaging() {
+    S.page = 0;
+    S.more = false;
+    S.retryPage = null;
+    S.loadErr = "";
+  }
+  function emptyOpenPage() {
+    return S.page > 0 && !S.orders.some(o => !isClosed(o));
+  }
   // Only automatic checks may reuse the current cards. A failed request clears the token.
   async function loadAll(checkOnly = false, page = S.page) {
     const my = ++S.seq;
     const known = checkOnly ? S.snapshot : null;
     S.snapshot = null;
+    S.polling = checkOnly;
     S.loading = true; drawStatus();
     try {
       const a = await ask(null, known, page);
@@ -319,11 +329,16 @@
         for (const o of S.orders) o.openBy = a.openBy[o.orderId] || [];
       }
       S.snapshot = a.unchanged ? known : a.snapshot;
-      S.asOf = a.asOf; S.loadErr = ""; S.lastLoad = Date.now();
+      S.asOf = a.asOf; S.lastLoad = Date.now();
+      // An automatic refresh of the visible page cannot resolve a failed page change.
+      if (!checkOnly || S.retryPage === page) { S.loadErr = ""; S.retryPage = null; }
       if (a.money === false) S.money = false;
     } catch (e) {
       if (my !== S.seq || !stillOn()) return;
-      S.loadErr = e.message || "unknown error";
+      if (!checkOnly || S.retryPage == null) {
+        S.loadErr = e.message || "unknown error";
+        S.retryPage = page;
+      }
     } finally { if (my === S.seq) S.loading = false; }
     draw();
   }
@@ -537,11 +552,14 @@
     const bits = [];
     if (S.loadErr) bits.push(`<div class="cust-err">Couldn't load the board: ${escapeHtml(S.loadErr)}. <button type="button" class="admin-btn admin-btn-secondary bd-retry" data-bd-retry data-perm-keep>Try again</button></div>`);
     if (S.listErr) bits.push(`<div class="cust-note">The saved views couldn't be loaded, so this is the built-in "All steps" view.</div>`);
+    if (emptyOpenPage())
+      bits.push('<div class="cust-note">No open orders remain on this page. Choose Previous to go back.</div>');
     if (S.more || S.page) bits.push(`<div class="cust-note bd-more-note">Open orders · Page ${S.page + 1}
       ${S.page ? '<button type="button" class="admin-btn admin-btn-secondary" data-bd-page="-1" data-perm-keep>Previous</button>' : ""}
       ${S.more ? '<button type="button" class="admin-btn admin-btn-secondary" data-bd-page="1" data-perm-keep>Next</button>' : ""}
       Shop and Due apply across pages. Other filters and search apply to this page. <a href="#orders">Orders list</a></div>`);
     st.innerHTML = bits.join("");
+    for (const button of st.querySelectorAll("[data-bd-page]")) button.disabled = S.loading && !S.polling;
     up.textContent = S.loading ? "Loading…" : S.asOf ? "Updated " + adminDateTime_(S.asOf, { hour: "numeric", minute: "2-digit" }) : "";
   }
 
@@ -609,7 +627,7 @@
     }).join("");
     board.classList.toggle("bd-mobile", mobile);
     board.innerHTML = (mobile ? "" : `<div class="bd-heads" style="grid-template-columns:${grid};">${cols.map(head).join("")}</div>`) + laneHtml
-      + (!shown.length && !S.loading && !S.loadErr ? `<div class="cust-note bd-none">${S.orders.length ? "No orders match these filters." : "No open orders."}</div>` : "");
+      + (!shown.length && !S.loading && !S.loadErr && !emptyOpenPage() ? `<div class="cust-note bd-none">${S.orders.length ? "No orders match these filters." : "No open orders."}</div>` : "");
 
     // Phones: one column at a time, picked from chips that show each column's count.
     const chips = root.querySelector("#bdChips");
@@ -705,7 +723,7 @@
       const before = f.showCancelled;
       f[k] = t.type === "checkbox" ? t.checked : t.value;
       if (k === "due" || (k === "showCancelled" && f.showCancelled !== before)) {
-        S.page = 0; draw(); loadAll(); return;
+        resetPaging(); draw(); loadAll(); return;
       }
       draw();
     });
@@ -720,10 +738,12 @@
       const t = e.target;
       const paging = t.closest("[data-bd-page]");
       if (paging) {
-        if (!S.loading && !S.busy && !S.pending.size && !heldByMoves()) loadAll(false, S.page + Number(paging.dataset.bdPage));
+        // A page change supersedes a background poll. S.seq discards its late response.
+        if ((!S.loading || S.polling) && !S.busy && !S.pending.size && !heldByMoves()) loadAll(false, S.page + Number(paging.dataset.bdPage));
         return;
       }
-      if (t.closest("#bdRefresh") || t.closest("[data-bd-retry]")) { loadAll(); return; }
+      if (t.closest("[data-bd-retry]")) { loadAll(false, S.retryPage ?? S.page); return; }
+      if (t.closest("#bdRefresh")) { loadAll(); return; }
       if (t.closest("#bdViews")) { editViews(); return; }
       if (t.closest("#bdOffView")) { offViewModal(); return; }
       const more = t.closest("[data-board-more]");
@@ -825,7 +845,7 @@
       await loadViews();
       S.views.forEach(v => { const k = v.key || v.id || "all-steps"; if (was.has(k) && was.get(k) !== JSON.stringify(v.filters || {})) delete visit.filters[k]; });
       if (!stillOn()) return;
-      S.page = 0; S.more = false; S.view = pickView(keep);
+      resetPaging(); S.view = pickView(keep);
       drawViewSelect(); drawFilters(); draw();
       await loadAll();
     } })).catch(e => showToast((e && e.message) || "Couldn't load the board views.", true));
@@ -834,7 +854,7 @@
   async function switchView(want) {
     const v = S.views.find(x => x.key === want || x.id === want);
     if (!v || v === S.view) return;
-    S.page = 0; S.more = false; S.view = v;
+    resetPaging(); S.view = v;
     savePrefs({ viewId: v.key || v.id });
     adminSetHash(hashFor(v));
     S.orders = []; S.asOf = "";
@@ -885,7 +905,7 @@
   // ---- The page -------------------------------------------------------------------------------------------------------
   async function renderOrdersBoard(app, viewKey) {
     stopPoll(); closeMenu();
-    S.root = null; S.pending.clear(); S.page = 0; S.more = false;
+    S.root = null; S.pending.clear(); resetPaging();
     const want = viewKey ? String(viewKey) : "";
     adminSetHash(PAGE + (want ? "/" + encodeURIComponent(want) : ""));
     document.title = adminTitle_("Orders board");

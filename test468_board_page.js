@@ -141,7 +141,7 @@ const api = new Function(
         if (!u.includes("/api/orders")) return reply(200, { status: "ok" });
         sent.push(b);
         let x = await call(b);
-        if (tweak[b.action]) { const t = tweak[b.action](b, x.body); if (t && t.status) x = t; }
+        if (tweak[b.action]) { const t = await tweak[b.action](b, x.body); if (t && t.status) x = t; }
         return reply(x.status, x.body);
       };
     } });
@@ -626,13 +626,27 @@ const api = new Function(
   tweak.getBoardOrders = (b, a) => { a.more = true; };
   d.getElementById("bdRefresh").click(); await settle();
   ok("overflow links to Orders", !!d.querySelector('#bdStatus a[href="#orders"]'));
-  delete tweak.getBoardOrders;
+  let releasePoll;
+  tweak.getBoardOrders = b => b.openOffset
+    ? { status: 503, body: { status: "error", message: "Page unavailable" } }
+    : new Promise(resolve => { releasePoll = resolve; });
+  runPolls(); await waitFor(() => releasePoll);
   d.querySelector('[data-bd-page="1"]').click(); await settle();
-  ok("next requests the next open page", lastBoard().openOffset === 1500 && !card("N1"));
+  ok("Next during an automatic refresh requests page two", lastBoard().openOffset === 1500);
+  releasePoll(); await settle();
+  ok("a late refresh cannot erase the failed navigation", !!card("N1") && !!d.querySelector("[data-bd-retry]"));
+  delete tweak.getBoardOrders;
+  runPolls(); await settle();
+  d.querySelector("[data-bd-retry]").click(); await settle();
+  ok("retry requests page two even after another automatic refresh", lastBoard().openOffset === 1500 && !card("N1"));
+  ok("an empty second page explains how to return", /No open orders remain on this page.*Previous/.test(text(d.getElementById("bdStatus"))));
   d.getElementById("bdRefresh").click(); await settle();
   ok("refresh stays on the current page", lastBoard().openOffset === 1500);
+  tweak.getBoardOrders = b => !b.openOffset ? { status: 503, body: { status: "error", message: "Unavailable" } } : undefined;
   d.querySelector('[data-bd-page="-1"]').click(); await settle();
-  ok("previous restores the first page", !lastBoard().openOffset && !!card("N1"));
+  delete tweak.getBoardOrders;
+  d.querySelector("[data-bd-retry]").click(); await settle();
+  ok("retrying previous restores the first page", !lastBoard().openOffset && !!card("N1"));
   tweak.listBoardViews = () => ({ status: 500, body: { status: "error", message: "Example outage" } });
   await go("#orders/board/payments");
   await waitFor(() => card("N1")); await settle();

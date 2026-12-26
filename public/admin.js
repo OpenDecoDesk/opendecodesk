@@ -34885,7 +34885,7 @@ async function loadMachineFileList_(machine, opts){
 
 // ---- Who has an order open (migrations/0126) -------------------------------------------------------------------
 // An order window says so when it opens (mode 'editing' for Edit items, 'viewing' for Dates…), again every 60 seconds
-// while visible, immediately on return, and 'none' when it closes; the board shows it on the order's card to everyone else (db.js
+// while visible (also while hidden for editors), immediately on return, and 'none' when it closes; the board shows it on the order's card to everyone else (db.js
 // getBoardOrders openBy). Quiet: it never asks to sign in, and a failure shows nothing. Returns { stop } (safe twice).
 const ORDER_PRESENCE_MS_ = 60000;
 function orderPresence_(orderId, mode){
@@ -34897,13 +34897,14 @@ function orderPresence_(orderId, mode){
       if(p && typeof p.catch === "function") p.catch(() => {});
     }catch(e){ /* quiet */ }
   };
-  const refresh = () => { if(document.visibilityState !== "hidden") send(mode); };
+  const refresh = () => { if(mode === "editing" || document.visibilityState !== "hidden") send(mode); };
   refresh();
   let timer = setInterval(refresh, ORDER_PRESENCE_MS_);
-  document.addEventListener("visibilitychange", refresh);
+  const resume = () => { if(document.visibilityState === "visible") refresh(); };
+  document.addEventListener("visibilitychange", resume);
   return { stop(){
     if(timer === null) return;
-    document.removeEventListener("visibilitychange", refresh);
+    document.removeEventListener("visibilitychange", resume);
     clearInterval(timer);
     timer = null;
     send("none");

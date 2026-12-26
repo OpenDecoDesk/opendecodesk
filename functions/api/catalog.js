@@ -492,7 +492,10 @@ export async function onRequestGet(context){
     }
   }
 
-  const enabledPayments = computeEnabledPayments(org, catalogData.globalSettings, !!env.STRIPE_SECRET_KEY);
+  // The last good catalog also remembers its checkout policy during a D1 outage.
+  const splitShop = catalogData.hybridWeb === true;
+  const enabledPayments = computeEnabledPayments(org, catalogData.globalSettings, !!env.STRIPE_SECRET_KEY)
+    .filter(method => !splitShop || method === "Card");
   const fundraiserText = fundraiserShopText_(org.fundraiser);
 
   // The shop's stock block — finished stock, the digital products' files and the blanks' free stock — kept up to 30
@@ -521,7 +524,7 @@ export async function onRequestGet(context){
   // (globally or for this shop); sold online only when they are spendable here (the rule buyGiftCard's giftCardsAvailable_ uses),
   // the owner turned selling on AND this shop takes cards (the sale is a card order).
   const giftCardsOn = features.giftCards !== false;
-  const giftCardPay = giftCardsOn && ((catalogData.globalSettings || {}).enabledPayments || {}).giftCard !== false && ((org && org.enabledPayments) || {}).giftCard !== false;
+  const giftCardPay = !splitShop && giftCardsOn && ((catalogData.globalSettings || {}).enabledPayments || {}).giftCard !== false && ((org && org.enabledPayments) || {}).giftCard !== false;
   const giftCardSell = giftCardPay && rules.sellOnline && enabledPayments.includes("Card") && rules.amounts.length > 0;
 
   // Ready-to-ship stock (up to 30 seconds old; an order is still filled from stock only if the database has the pieces).
@@ -599,7 +602,7 @@ export async function onRequestGet(context){
       // the order still goes through, just without a payment selection.
       enabledPayments,
       // Whether the checkout should ask checkNet30 about the email typed (net30OfferedAtCheckout_ above).
-      net30Offered: net30OfferedAtCheckout_(org, catalogData.globalSettings),
+      net30Offered: !splitShop && net30OfferedAtCheckout_(org, catalogData.globalSettings),
       orderDeadline: org.orderDeadline || null,
       ...orderClosing_(org.orderDeadline, catalogData.locale, env),
       closedMessage: org.closedMessage || null,

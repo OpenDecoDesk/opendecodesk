@@ -402,6 +402,7 @@ const ALSO = {
 
 // action → [[fn, level], ...] (any one is enough), or "*" (anyone signed in).
 export const ACTION_PERM = Object.create(null);
+ACTION_PERM.hybridExchange = "admin"; // installation pairing and financial exports
 for (const [fn, byLevel] of Object.entries(BY_FN)) for (const lvl of ["read", "edit", "full"]) for (const a of byLevel[lvl] || []) ACTION_PERM[a] = [[fn, lvl]];
 for (const [a, alt] of Object.entries(ALSO)) ACTION_PERM[a] = alt === "*" ? "*" : (ACTION_PERM[a] || []).concat(alt);
 // A step change: either half of the steps is enough to reach the action; the action then checks the stage

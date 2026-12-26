@@ -40,6 +40,7 @@ const SCAN_KEEP_MS = 24 * 60 * 60 * 1000;
 // entry of a product's photo being replaced names the old photo for ever, so it was never called orphaned. A value is
 // the rows that do still count. The scan's own scratch tables are left out the same way.
 const HISTORY_TABLES = {
+  exchange_pair:null, exchange_receipts:null, exchange_feed:null, exchange_links:null, exchange_requests:null,
   audit_log: null,
   vendor_api_log: null,
   stripe_events: null,

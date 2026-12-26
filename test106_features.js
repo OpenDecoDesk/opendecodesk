@@ -441,6 +441,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   const ACTION_KEYS = Object.keys(EXPECTED);
   // Everything else the dispatcher answers: always available, whatever the switches say.
   const ALWAYS_ON = [
+    "hybridExchange", // Admin-only pairing remains available with the storefront switched off.
     "getAccountingSettings", "updateAccountingSettings",   // Global settings → Bookkeeping: Home and the reports use it with any feature set
     "getUpdateCheck", "updateUpdateCheck", "checkUpdatesNow",   // Global settings → Updates: the web version's update check and its Check now, whatever the switches say
     // Orders, payments, fulfilment stages (incl. Mark manufactured, which uses blanks)

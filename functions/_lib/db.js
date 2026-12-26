@@ -4914,15 +4914,30 @@ export const LIST_CACHE_BUILDERS = {
 const _listMem = new Map();   // "<ns>/<name>" → { version, data }
 const listCacheKey_ = (ns, name, version) => "https://list-cache.internal/" + ns + "/" + name + "/v" + version;
 
+// No mode flag in a browser or a request can transfer ownership.
+export async function exchangeSide(db) {
+  const side = db.scheduledExchangeSide?.();
+  if (side != null) return side;
+  try {
+    return (await db.prepare("SELECT side FROM exchange_pair WHERE id=1").first())?.side || "";
+  } catch (e) {
+    if (/no such table: (?:main\.)?exchange_pair/i.test(String(e.message))) return "";
+    throw e;
+  }
+}
+
 // { ns, versions: { blanks: n, … } }, or null on a database without the table (not yet migrated).
-export async function listCacheVersions_(db) {
+export async function listCacheVersions_(db, ownership = false) {
   let rows;
-  try { rows = (await db.prepare("SELECT name, version FROM list_cache_versions").all()).results || []; }
+  // A write already checks these versions. Get its ownership gate in the same
+  // statement, while keeping the cached list keys independent of pairing.
+  const side = ownership ? ", (SELECT side FROM exchange_pair WHERE id=1) AS splitSide" : "";
+  try { rows = (await db.prepare("SELECT name, version" + side + " FROM list_cache_versions").all()).results || []; }
   catch (e) { if (/no such table/i.test(String(e && e.message))) return null; throw e; }
   const versions = {};
   let ns = null;
   for (const r of rows) { if (r.name === "_ns") ns = String(r.version); else versions[r.name] = Number(r.version); }
-  return ns ? { ns, versions } : null;
+  return ns ? { ns, versions, ...(ownership ? { splitSide: rows[0].splitSide || "" } : {}) } : null;
 }
 
 // { version, data } for one list, from memory, the Cache API or D1 (and then kept in both). `state` is
@@ -18561,16 +18576,21 @@ function snapshotHeadSubdomain_(h) {
 // snapshot's json (SQLite's JSON functions, in the query), so no shop's products are read — not even a snapshot
 // from before migrations/0101 that still holds them. Shops in orgId order, so two shops with one subdomain resolve
 // as the whole-install build resolves them (the later one).
-async function publishedSubdomainMap_(db) {
+async function publishedSubdomainMap_(db, ownership) {
   const all = (sql) => db.prepare(sql).all().then(r => r.results || []);
   const [orgRows, heads] = await Promise.all([
-    all("SELECT orgId, subdomain FROM orgs ORDER BY orgId"),
+    all("SELECT orgId, subdomain, (SELECT side FROM exchange_pair WHERE id=1) AS splitSide FROM orgs ORDER BY orgId")
+      .catch(e => {
+        if (!/no such table: (?:main\.)?exchange_pair/i.test(String(e.message))) throw e;
+        return all("SELECT orgId, subdomain FROM orgs ORDER BY orgId");
+      }),
     all(`SELECT orgId, json_type(json, '$.org') AS orgType,
         CASE WHEN json_type(json, '$.org') IN ('object', 'array') THEN NULL ELSE json_extract(json, '$.org') END AS orgScalar,
         json_type(json, '$.org.subdomain') AS subdomainType, json_extract(json, '$.org.subdomain') AS subdomain,
         json_type(json, '$.products') AS productsType, json_type(json, '$.parts') AS partsType, json_extract(json, '$.parts') AS parts
       FROM catalog_snapshots WHERE json_valid(json)`).catch(() => []),   // before 0076: none
   ]);
+  if (ownership) ownership.web = orgRows[0]?.splitSide === "web";
   const headOf = new Map(heads.map(h => [h.orgId, h]));
   const map = {};
   for (const row of orgRows) map[(snapshotHeadSubdomain_(headOf.get(row.orgId)) || row).subdomain] = row.orgId;
@@ -18579,8 +18599,9 @@ async function publishedSubdomainMap_(db) {
 // The catalog's meta part (catalogCache.js): everything getPublicCatalogData answers except the shops themselves.
 // The same fields in the same order, without `orgs` — the shop addresses and the settings, and no shop's products.
 export async function getPublicCatalogMeta(db) {
-  const [subdomainMap, site] = await Promise.all([publishedSubdomainMap_(db), catalogSiteParts_(db)]);
-  return { status: "ok", subdomainMap, ...site, version: "d1" };
+  const ownership = {};
+  const [subdomainMap, site] = await Promise.all([publishedSubdomainMap_(db,ownership), catalogSiteParts_(db)]);
+  return { status: "ok", subdomainMap, ...site, ...(ownership.web ? {hybridWeb:true} : {}), version: "d1" };
 }
 // One shop as published (catalogCache.js caches each apart): the same object getPublicCatalogData gives for it,
 // built from that shop's rows alone. null = no such shop (as the whole-install build, which only has the orgs rows'
@@ -25561,15 +25582,21 @@ export function workersQueryLimit(env) {
 // again on its own, so a missing table or column fails only the read that names it.
 const RUN_SETTING_RE_ = /^SELECT value FROM global_settings WHERE key\s*=\s*(?:'([^']+)'|\?)$/;
 const RUN_SETTING_SET_RE_ = /^INSERT OR REPLACE INTO global_settings \(key, value\) VALUES \((?:'([^']+)'|\?), \?\)$/;
-export function runDatabase(db, { max = 50 } = {}) {
+export function runDatabase(db, { max = 50, scheduled = false } = {}) {
   if (!db || typeof db.prepare !== "function" || typeof db.queriesLeft === "function") return db;
-  let used = 0, settings = null;
+  let used = 0, settings = null, scheduledSide;
   const loadSettings = async () => {
     if (!settings) {
       used++;
       // A long value (a cached page of figures, say) isn't fetched here; it is read on its own when asked for.
-      settings = db.prepare("SELECT key, CASE WHEN length(value) <= 20000 THEN value END AS value FROM global_settings").all()
-        .then(r => new Map((r.results || []).map(x => [x.key, x.value])));
+      // Scheduled tracking has a fixed budget. Read ownership with its settings
+      // and keep it out of the editable settings map.
+      const side = scheduled ? ", (SELECT side FROM exchange_pair WHERE id=1) AS splitSide" : "";
+      settings = db.prepare("SELECT key, CASE WHEN length(value) <= 20000 THEN value END AS value" + side + " FROM global_settings").all()
+        .then(r => {
+          if (scheduled && r.results?.length) scheduledSide = r.results[0].splitSide || "";
+          return new Map((r.results || []).map(x => [x.key, x.value]));
+        });
     }
     try { return await settings; } catch (e) { settings = null; return null; }
   };
@@ -25619,6 +25646,7 @@ export function runDatabase(db, { max = 50 } = {}) {
       used++;
       try { return await db.batch(list.map(s => s.runInner_ || s)); } finally { for (const s of list) await wrote(String(s.runSql_ || ""), [], false); }
     },
+    scheduledExchangeSide: () => scheduledSide,
     queriesUsed: () => used,
     queriesLeft: () => max - used,
     forgetSettings: () => { settings = null; },   // before saving some: read them as they are now, not as the request found them

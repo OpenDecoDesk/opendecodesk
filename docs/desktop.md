@@ -1,5 +1,7 @@
 # The desktop version
 
+To receive online sales in a separate desktop workspace, see [Hybrid exchange](hybrid.md).
+
 The back office as a program on one computer, for a shop that doesn't sell online: no Cloudflare
 account, no domain, no web shop. Email is optional, from your own mailbox ([Email](#email)). You download it, open it, and it asks for your
 name, email and a password, then your business's details. After that you have orders entered by

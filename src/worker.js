@@ -43,7 +43,7 @@ import * as upload from "../functions/api/upload.js";
 import * as verify from "../functions/api/verify.js";
 import * as unsubscribe from "../functions/api/unsubscribe.js";
 import { runCampaignQueue } from "../functions/_lib/campaigns.js";
-import { recordSystemIssue, resolveTimeZone, getDigestRun, ensureSigningSecret, cleanUpOrderPresence, runDatabase, workersQueryLimit } from "../functions/_lib/db.js";
+import { recordSystemIssue, exchangeSide, resolveTimeZone, getDigestRun, ensureSigningSecret, cleanUpOrderPresence, runDatabase, workersQueryLimit } from "../functions/_lib/db.js";
 import { getSettingRaw, setSettingRaw, dropStoredSigningSecret } from "../functions/_lib/db.js";
 import { localHour, localDay, digestHour, housekeepingHour, scheduledJobDue, scheduledAttempt } from "../functions/_lib/schedule.js";
 import { pendingMigrations } from "../functions/_lib/migrationCheck.js";
@@ -157,6 +157,11 @@ export async function handleRequest(request, env, ctx) {
     // anything that still reaches us (an unknown /api/ path) is a 404.
     return text("Not found", 404);
   }
+  // Separate endpoints can also authorize a chargeable shipping label,
+  // commit a quote or send a job to a production machine.
+  if (["shippo-label","agent","estimate","verify","upload-verify"].includes(match[1]) &&
+      typeof exchangeSide === "function" && env.DB && await exchangeSide(env.DB) === "web")
+    return apiHeaders_(Response.json({ status: "error", message: "Managed on the paired desktop." }, { status: 403 }));
   const handler = handlerFor(mod, request.method);
   if (!handler) return text("Method not allowed", 405);
   // One view of the database for the whole request: the settings are read once and reads asked for together are one query,
@@ -272,6 +277,7 @@ const HOUR_REQUESTS = 38, HOUR_QUERIES_KEPT = 4;
 const HOUR_SHARES = { blanks: 10, deliveries: 20 };   // lookups
 const HOUR_BLANKS_LEAVE = 28;                          // queries: a label just picked up takes about 20 to mark shipped and email
 async function finishTrackingChecks_(env) {
+  if (typeof exchangeSide === "function" && env.DB && await exchangeSide(env.DB) === "web") return { more: false };
   const out = { requests: 0, more: false }, waiting = {}, keep = HOUR_QUERIES_KEPT, dueOnly = true;
   const run = async (what, check, share, keepBack = keep) => {
     const limit = Math.min(share, HOUR_REQUESTS - out.requests);
@@ -303,7 +309,7 @@ async function finishTrackingChecks_(env) {
 export async function handleScheduled(event, env) {
   env = await withSigningSecret(env);
   // The queries this run makes are counted from here (withSigningSecret may have made three).
-  if (env && env.DB && !isDesktopEdition(env)) env = { ...env, DB: runDatabase(env.DB, { max: workersQueryLimit(env) - 3 }) };
+  if (env && env.DB && !isDesktopEdition(env)) env = { ...env, DB: runDatabase(env.DB, { scheduled: true, max: workersQueryLimit(env) - 3 }) };
   const runCampaigns = async () => {
     try { return await runCampaignQueue(env); }
     catch (e) { console.error("Email campaigns run failed:", e); return { error: String(e && e.message) }; }

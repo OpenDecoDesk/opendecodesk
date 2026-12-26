@@ -16,6 +16,8 @@ import { getUpdateCheckSetting, buildUpdateCheckSetting, updateCheckStatus, upda
 import { selfUpdateStatus, connectSelfUpdate, disconnectSelfUpdate, startSelfUpdate, stepSelfUpdate, cancelSelfUpdate } from "../_lib/selfUpdate.js";
 import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
+import { exchange, transport } from "../_lib/exchange.js";
+import { desktopOwns } from "../_lib/exchangePolicy.js";
 import { requireAdmin, adminActor, adminUser, adminCan } from "../_lib/adminAuth.js";
 import { ACTION_PERM, stageFn } from "../_lib/permissions.js";
 import { copyVendorImage } from "../_lib/vendorImages.js";
@@ -51,7 +53,7 @@ import { connectCloudflare, cloudflareTokenLink, workersDevParts } from "../_lib
 // Service keys set from the app (Get started, phase 11): checked with each service, saved as Worker secrets, never in D1.
 import { serviceKeysStatus, saveServiceKeyValue, removeServiceKeyValue, SERVICE_KEY_SERVICES } from "../_lib/serviceKeys.js";
 import { checkCurrentPassword, actionConfirmed } from "../_lib/adminAuth.js";
-import { getUserById } from "../_lib/db.js";
+import { getUserById, exchangeSide } from "../_lib/db.js";
 import { rateLimited, rateLimitResponse, rateLimitReserve, rateLimitRelease } from "../_lib/rateLimit.js";
 import { setOrgAccess, shopAccessCodeHash, checkShopAccessCode, signShopAccessToken, shopAccessCookieHeader, shopAccessDenied, normalizeShopAccessCode,
   shopAccessLimits } from "../_lib/db.js";
@@ -1513,7 +1515,7 @@ export async function onRequestPost(context) {
   // TIMEZONE variable once it has been resolved — else a new worker's first report would cut them in UTC.
   if (asked && (asked.at || asked.placedAt || asked.date || asked.receivedAt || asked.occurredAt || asked.dateFrom || asked.dateTo || action === "setOrderDates") && typeof resolveTimeZone === "function") await resolveTimeZone(env).catch(() => {});
   if (!listCacheOn_()) action = null;
-  const before = action && writesLists_(action) ? await listCacheVersions_(env.DB).catch(() => null) : null;
+  const before = action && writesLists_(action) ? await listCacheVersions_(env.DB, true).catch(() => null) : null;
   const res = await handleOrdersPost_(context, before);
   if (before && res && res.ok && typeof context.waitUntil === "function") context.waitUntil(refreshCachedLists_(env.DB, before).catch((e) => console.error("list cache refresh failed:", e)));
   return res;
@@ -2059,6 +2061,40 @@ async function handleOrdersPost_(context, listBefore = null) {
     return jsonResponse({ status: "error", message: "This web address isn't a shop here." }, 404);
   }
 
+  if (body.action === "hybridExchange" && body.op === "pull") {
+    if (host.kind !== "admin") return forbidden_("Use the admin address.");
+    try { return jsonResponse({ status:"ok", ...await transport(env,body.file) }); }
+    catch (_) { return forbidden_("Exchange unavailable."); }
+  }
+  if (body.action === "hybridExchange") {
+    const denied = await requireAdmin(env, host, body.key, request, "Only an administrator can exchange records.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    if (body.op === "pair" && !isDesktopEdition(env) && (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET ||
+        catalogData.globalSettings?.enabledPayments?.card === false ||
+        Object.values(catalogData.orgs || {}).some(o => o.ready && o.enabledPayments?.card === false)))
+      return jsonResponse({ status:"error", message:"Configure Stripe checkout and webhooks and enable card payments on every open shop before pairing." }, 400);
+    try {
+      const result = await exchange(env, body, adminActor(request));
+      if (body.op === "pair") invalidateCatalogVersionCache();
+      if (body.op !== "status" && body.op !== "preview")
+        audit({ orgId: null, orderId: null, action: "hybrid." + body.op, detail: { packageId: result.summary?.packageId, through: result.summary?.through } });
+      return jsonResponse({ status: "ok", ...result });
+    } catch (error) {
+      return jsonResponse({ status: "error", message: error.exchange ? error.message :
+        "Exchange failed. Check the file, installation version and pairing, then check the latest receipt before retrying." }, 400);
+    }
+  }
+  // Read-only board polling should not pay for another query.
+  const needsOwner = typeof desktopOwns === "function" && (desktopOwns(body.action, ACTION_PERM_[body.action]) ||
+    (body.action === "saveGlobalSettingsAll" && Object.keys(body.settings || {}).some(k => desktopOwns(GLOBAL_SETTINGS_SECTIONS_[k]?.action))));
+  const splitSide = typeof exchangeSide === "function" && (needsOwner || !body.action || body.action === "listOrgs")
+    ? (listBefore?.splitSide ?? await exchangeSide(env.DB)) : "";
+  if (splitSide === "web" && needsOwner)
+    return forbidden_("Managed on the paired desktop. Open the desktop app to work with these records.");
+  if (splitSide === "web" && !body.action && (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET ||
+      catalogData.globalSettings?.enabledPayments?.card === false || body.paymentMethod !== "Card" || giftCardsOf_(body).cards?.length))
+    return forbidden_("This shop accepts card checkout only.");
+
   // Features: the switches arrive with the cached catalog (no extra read). Anything but an explicit
   // false is on, so a catalog cached before the setting existed changes nothing.
   const featureOn = (key) => (catalogData.features || {})[key] !== false;
@@ -2227,7 +2263,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     return listAnswer_("orgs", "orgs", (orgs) => orgs.map((o) => ({ orgId: o.orgId, name: o.name, subdomain: o.subdomain || "",
       // Who the shop's fundraiser supports, for the Orders page's "Raises $x for …" (no amounts: those are on each order).
-      fundraiserLabel: (o.fundraiser && o.fundraiser.label) || "" })));
+      fundraiserLabel: (o.fundraiser && o.fundraiser.label) || "" })), splitSide ? { splitSide } : {});
   }
 
   // ---- getOrders -------------------------------------------------------------
@@ -12504,7 +12540,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // The shop's published catalog is read once for the whole order (priceLookups): its row here, every line's product below.
   const lookups = priceLookups();
   const orgRow = await getPublishedOrg(env.DB, orgId, lookups);
-  if (!orgRow || !orgRow.ready) {
+  if (!orgRow || !orgRow.ready || (splitSide === "web" && orgRow.enabledPayments?.card === false)) {
     return jsonResponse({ status: "error", message: "This shop is not currently accepting orders." }, 403);
   }
   if (orgRow.orderDeadline && orgRow.allowOrdersAfterDeadline === false) {

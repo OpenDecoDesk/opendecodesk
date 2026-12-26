@@ -104,18 +104,21 @@ export function setupStatus(env, settings) {
     [carrier && carrier.carrierProblem === "refused" ? "Shippo refused the saved key, so customers aren't offered Shipping." : carrier && carrier.carrierProblem === "zip" ? "The ship-from address has no ZIP, so customers aren't offered Shipping." : "",
       carrier && (carrier.shippingOnlyShops || []).length ? "Shipping is the only delivery option of " + carrier.shippingOnlyShops.join(", ") + ", so customers can't order there. Add local pickup or a custom option to it." : ""].filter(Boolean).join(" "));
 
-  const tsSecret = set(env.TURNSTILE_SECRET_KEY), tsSite = set(env.TURNSTILE_SITE_KEY);
-  add("turnstile", "Bot check on orders (Turnstile)", "optional", tsSecret && tsSite,
+  // Checkout checks the raw secret for truthiness (turnstileEnabled), including stray spaces.
+  const tsSecret = !!env.TURNSTILE_SECRET_KEY, tsSite = set(env.TURNSTILE_SITE_KEY);
+  const blocked = tsSecret && (!tsSite || !set(env.TURNSTILE_SECRET_KEY));
+  add("turnstile", "Bot check on orders (Turnstile)", blocked ? "required" : "optional", tsSecret && !blocked,
     "Refuses orders placed by scripts. Without it, order submission is only rate-limited.",
+    tsSecret && !set(env.TURNSTILE_SECRET_KEY) ? "TURNSTILE_SECRET_KEY contains only spaces. Replace it or remove it before taking orders." :
     tsSecret && tsSite ? "" : tsSecret ? "TURNSTILE_SECRET_KEY is set without TURNSTILE_SITE_KEY: the check can't be shown, so EVERY order is refused. Set the site key or remove the secret."
       : tsSite ? "TURNSTILE_SITE_KEY is set without TURNSTILE_SECRET_KEY, so the check is off." : "");
 
   // A product that takes the customer's own design lets anyone on its shop page upload a file (customer-design.js).
   // Without the bot check only the per-address and per-shop limits stand in front of storage: worth a nudge.
   if (customDesign) {
-    add("turnstileUploads", "Bot check on customer design uploads", "recommended", tsSecret && tsSite,
+    add("turnstileUploads", "Bot check on customer design uploads", "recommended", tsSecret && !blocked,
       "Refuses design uploads from scripts on products that take the customer's own design.",
-      tsSecret && tsSite ? "" : "A product takes the customer's own design, but the bot check (Turnstile) is off: uploads are only limited per address and per shop. Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY.");
+      tsSecret && !blocked ? "" : "A product takes the customer's own design, but the bot check (Turnstile) is off: uploads are only limited per address and per shop. Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY.");
   }
 
   const team = set(env.ACCESS_TEAM_DOMAIN), aud = set(env.ACCESS_AUD);

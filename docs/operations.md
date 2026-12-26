@@ -176,6 +176,48 @@ Check the first run's log, and check that a file really appeared in the bucket.
 GitHub pauses scheduled workflows in a repository that has had no activity for a while; if you
 rely on this, look at the bucket now and then.
 
+### Backup health and storage
+
+In **Actions → Backup health and storage**, open a run’s **Summary** to see the latest
+daily export, latest file inventory and last matching set in UTC. The report counts objects
+and bytes in daily, monthly, pre-update, file and other storage. Set `D1_BACKUP_DATABASE_ID`
+to the UUID of the Worker’s D1 binding to separate this installation’s pre-update copies.
+The report covers the configured bucket and database prefix. It excludes live uploads.
+If your updater writes to a different bucket, check that bucket separately.
+
+The monitor uses the same private repository, credentials, bucket, database, source list,
+enable switch and concurrency group as the backup job. If missing, copy
+[the monitor template](../scripts/backup-monitor.yml) into
+`.github/workflows/backup-monitor.yml` alongside the backup workflow. Keep both scripts
+and workflows on the same release. Run the backup first, then run the monitor manually.
+
+The separate 11:17 UTC check fails when daily SQL is missing or over 30 hours old, or
+when the latest daily export lacks a matching inventory for the configured source buckets.
+It checks archived object names and sizes. Only a restore verifies file contents. Rehearse a restore before relying on a copy.
+Enable GitHub Actions failure notifications for the responsible owner. If both workflows
+are disabled or GitHub scheduling stops, neither can alert you. For independent monitoring,
+schedule `node scripts/backup-monitor.mjs` on another machine with Node 22, the same
+credentials, `DATABASE`, `BACKUP_BUCKET` and `R2_BACKUP_BUCKETS`, and alert on nonzero exit.
+Leave retention off on that machine.
+
+**SQL retention is off by default.** Choose the following repository Actions variables
+only after checking your records policy and testing a restore.
+
+| Variable | Effect |
+|---|---|
+| `D1_RETENTION` | `off` reports storage only. `preview` lists eligible keys and bytes. Only `apply` removes SQL copies. |
+| `D1_KEEP_DAILY_DAYS` | Daily SQL window. A bucket lifecycle rule still expires objects independently, even during preview. |
+| `D1_KEEP_MONTHLY_DAYS` | Monthly SQL window. Leave unset to keep monthly records indefinitely. |
+| `D1_KEEP_UPDATES_DAYS` | Pre-update SQL window. Requires `D1_BACKUP_DATABASE_ID` and a matching D1 database name and ID. |
+
+Each window is independent. Use whole days from 35 to 99999. An unset window never
+authorizes deletion. Run `preview` first and review the keys before selecting `apply`.
+The monitor preserves the newest copy per class, objects modified within the window,
+unrecognized names and all file backups. It rechecks the listing and processes at most
+50 eligible SQL copies per check, oldest first. A failed deletion stops the batch.
+After a failure, review the log and preview the remaining copies before resuming.
+[File retention](#automatic-file-retention) has its own settings.
+
 ### Include uploaded files
 
 The nightly job and `npm run db:backup:now` save only D1 by default. To include uploads, set

@@ -1,0 +1,39 @@
+name: Backup health and storage
+on:
+  schedule:
+    - cron: "17 11 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# Share the writer's lock, but use a separate schedule so a missed run is detected.
+concurrency:
+  group: d1-backup
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: ${{ vars.D1_BACKUP_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+      - name: Check backup age, report storage and enforce selected retention
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DATABASE: ${{ vars.D1_BACKUP_DATABASE || 'opendecodesk-db' }}
+          BACKUP_BUCKET: ${{ vars.D1_BACKUP_BUCKET || 'opendecodesk-db-backups' }}
+          R2_BACKUP_BUCKETS: ${{ vars.R2_BACKUP_BUCKETS }}
+          D1_BACKUP_DATABASE_ID: ${{ vars.D1_BACKUP_DATABASE_ID }}
+          D1_RETENTION: ${{ vars.D1_RETENTION }}
+          D1_KEEP_DAILY_DAYS: ${{ vars.D1_KEEP_DAILY_DAYS }}
+          D1_KEEP_MONTHLY_DAYS: ${{ vars.D1_KEEP_MONTHLY_DAYS }}
+          D1_KEEP_UPDATES_DAYS: ${{ vars.D1_KEEP_UPDATES_DAYS }}
+        run: node scripts/backup-monitor.mjs

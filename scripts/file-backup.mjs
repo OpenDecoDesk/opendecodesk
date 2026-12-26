@@ -242,7 +242,34 @@ export function storage(env, send = fetch, sleep = pause) {
     await unlink(marker);
     return { verified: saved.entries.length };
   }
-  return { destination, preflight, backup, restore };
+  // Scope monitoring to the same private destination as the nightly backup.
+  async function archive(db) {
+    check(/^[a-zA-Z0-9_-]+$/.test(db), "Invalid database name");
+    let sources = [];
+    if (env.R2_BACKUP_BUCKETS) sources = await preflight();
+    else await destination();
+    return {
+      db, sources,
+      list: prefix => list(dest, prefix),
+      async verifyDatabase(id) {
+        const uri = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account) +
+          "/d1/database/" + encodeURIComponent(id);
+        const res = await send(uri, { headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(30000) });
+        const data = res.ok && await res.json();
+        check(data.success && data.result?.uuid === id && data.result.name === db, "D1 database ID and name could not be verified.");
+      },
+      async inventory(stamp) {
+        const key = db + "/files/snapshots/" + stamp + ".json.gz";
+        const { data } = await request(dest, objectPath(key), undefined, true);
+        return JSON.parse(gunzipSync(data));
+      },
+      async remove(key) {
+        const r = await request(dest, objectPath(key), undefined, false, "DELETE");
+        check(r.success === true, "R2 refused SQL cleanup of " + key);
+      },
+    };
+  }
+  return { destination, preflight, backup, restore, archive };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -99,6 +99,14 @@ const { createHash } = require("node:crypto");
   const first = await missingFlag.backup("shop", "2026-12-11T030000Z");
   assert.equal(first.copied, 2);
   assert.equal(first.total, 3);
+  // Use the real inventory writer and monitor together, including the next missed night.
+  const { monitor } = await import("./scripts/backup-monitor.mjs");
+  const archive = await client.archive("shop"), summary = [];
+  saved.set("shop/daily/2026-12-11T030000Z.sql.gz", require("node:zlib").gzipSync("CREATE TABLE shop(id);"));
+  await monitor(archive, {}, Date.parse("2026-12-11T11:17:00Z"), text => summary.push(text));
+  assert.ok(summary.includes("Verified inventory references — 3"));
+  await assert.rejects(monitor(archive, {}, Date.parse("2026-12-12T11:17:00Z"), () => {}), /30 hours/);
+  assert.deepEqual(deleted, []);
   assert.equal((await run(12)).copied, 0);
   live.images.delete("other");
   live.images.set("a/b #1.jpg", Buffer.from("new"));

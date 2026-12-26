@@ -2848,8 +2848,8 @@ const ADMIN_NAV_GROUPS = [
     ["salesby", "Sales by…"], ["profit", "Profit per job"], ["giftliability", "Gift card liability"], ["cogs", "Inventory & COGS"], ["runreport", "Run times"], ["books", "Periods & export"],
     ["quickbooks", "QuickBooks export"], ["taxpacket", "Tax packet"] ]},
   { label: "Settings", items: [
-    ["settings", "Global settings"], ["getstarted", "Setup questions"], ["exchange", "Hybrid exchange"], ["vendors", "Vendor integrations"], ["comms", "Communications"], ["orphans", "Orphaned images"],
-    ["users", "Users"], ["timesheets", "Timesheets"], ["security", "Two-step sign-in"], ["password", "Change password"],
+    ["settings", "Global settings"], ["getstarted", "Setup questions"], ["vendors", "Vendor integrations"], ["comms", "Communications"], ["orphans", "Orphaned images"],
+    ["users", "Users"], ["timesheets", "Timesheets"], ["security", "Two-step sign-in"], ["password", "Change password"], ["exchange", "Hybrid exchange"],
     { action: "navSignOut_", label: "Sign out" }, { action: "navSignOutEverywhere_", label: "Sign out everywhere" },
   ]},
 ];

@@ -492,9 +492,12 @@ export async function onRequestGet(context){
     }
   }
 
-  const splitShop = typeof exchangeSide === "function" && env.DB && await exchangeSide(env.DB) === "web";
+  // Last-good catalogs remain browsable during a D1 outage. With unknown
+  // ownership, offer no payment methods. Order submission checks D1 separately.
+  const side = typeof exchangeSide === "function" && env.DB ? await exchangeSide(env.DB).catch(() => null) : "";
+  const splitShop = side === "web" || side === null;
   const enabledPayments = computeEnabledPayments(org, catalogData.globalSettings, !!env.STRIPE_SECRET_KEY)
-    .filter(method => !splitShop || method === "Card");
+    .filter(method => !splitShop || (side === "web" && method === "Card"));
   const fundraiserText = fundraiserShopText_(org.fundraiser);
 
   // The shop's stock block — finished stock, the digital products' files and the blanks' free stock — kept up to 30

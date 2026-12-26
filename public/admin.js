@@ -4286,7 +4286,8 @@ async function shopBarDiscard_(orgId){
   const name = ((adminOrgs || []).find(o => o.orgId === orgId) || {}).name || orgId;
   let plan;
   try { plan = (await hoopApi_({ action: "previewDiscardShopChanges", org: orgId })).plan; } catch (e) { showToast("Couldn't check what discarding would change: " + e.message, true); return; }
-  if (!plan.anything) { showToast("Nothing to discard — the shop is as it was published."); return; }
+  const shared = plan.publishOnly?.length ? "Publish this shop to show shared product changes. Discard only restores shop-specific settings for global products." : "";
+  if (!plan.anything) { showToast(shared || "Nothing to discard — the shop is as it was published."); return; }
   const when = plan.publishedAt ? adminDateTime_(plan.publishedAt) : "";
   // The shared question window (confirmModal_): one line per thing that changes, as plain text.
   const fields = (f) => f.length ? ` (${f.slice(0, 6).join(", ")}${f.length > 6 ? ` +${f.length - 6}` : ""})` : "";
@@ -4294,10 +4295,10 @@ async function shopBarDiscard_(orgId){
   if (plan.shopChanged) parts.push(`Shop settings go back${fields(plan.shopFields)}`);
   plan.restore.forEach(r => parts.push(`${r.name} goes back as published${fields(r.fields)}`));
   plan.missing.forEach(r => parts.push(`${r.name} is put back`));
-  plan.added.forEach(a => parts.push(a.history ? `${a.name} was added since — it's already on an order, so it's hidden, not deleted`
+  plan.added.forEach(a => parts.push(a.sharedCopy ? a.name + " will be hidden in this shop" : a.history ? `${a.name} was added since — it's already on an order, so it's hidden, not deleted`
     : `${a.name} was added since and is deleted (with its blank links, designs and mockups)`));
   const title = `Discard unpublished changes — ${name}`;
-  const text = `Puts the shop back the way it was last published${when ? ` (${when})` : ""} — what shoppers see now. This can't be undone.\n\n`
+  const text = shared ? shared + "\n\n" + parts.map(x => "• " + x).join("\n") : `Puts the shop back the way it was last published${when ? ` (${when})` : ""} — what shoppers see now. This can't be undone.\n\n`
     + parts.map(x => "• " + x).join("\n")
     + "\n\nGraphics, transfers, decoration locations, blank links, designs and option prices aren't part of a publish (they're always live), so they're left as they are.";
   let r = null;
@@ -4305,7 +4306,7 @@ async function shopBarDiscard_(orgId){
     submit: async () => { try { r = await hoopApi_({ action: "discardShopChanges", org: orgId }); return ""; } catch (e) { return e.message || "Something went wrong."; } } });
   if (!a.ok || !r) return;
   takePublishState_(r.publishState);
-  showToast(`${name} is back to its published version` + (r.deleted.length ? ` — ${r.deleted.length} new product${r.deleted.length === 1 ? "" : "s"} deleted` : "") + (r.hidden.length ? `, ${r.hidden.length} hidden` : "") + ".");
+  showToast(shared || `${name} is back to its published version` + (r.deleted.length ? ` — ${r.deleted.length} new product${r.deleted.length === 1 ? "" : "s"} deleted` : "") + (r.hidden.length ? `, ${r.hidden.length} hidden` : "") + ".");
   window._prodFormDirty = false;
   const gone = r.deleted.find(d => location.hash.includes("/products/" + encodeURIComponent(d.productId)));
   if (gone) location.hash = "#catalog/orgs/" + encodeURIComponent(orgId) + "/products"; else adminRoute();
@@ -18345,7 +18346,7 @@ function renderProductForm(app, orgId, product){
           <input type="checkbox" id="prodFormGlobal" ${product.globalProduct ? "checked" : ""}>
           Global product
         </label>
-        <div class="admin-note">Share details, prices and images across current and future shops. Each shop controls visibility, sort order, artwork and fulfillment. New copies start with this shop’s visibility, blank links and download files.</div>` : ""}
+        <div class="admin-note">Share details, prices and images across current and future shops. Each shop controls visibility, sort order, artwork and fulfillment. New copies include blank links and download files. Copies needing artwork start hidden. Stop sharing before switching between physical and digital.</div>` : ""}
         <label>Sort order (lower shows first)
           <input type="number" step="1" id="prodFormSortOrder" value="${escapeHtml(product && product.sortOrder != null ? product.sortOrder : 0)}">
         </label>
@@ -19232,7 +19233,9 @@ async function confirmGlobalProduct_(body, from, errEl){
   if (!box || (!box.checked && !from?.globalProduct)) return true;
   body.globalProduct = box.checked;
   const { impact } = await adminApi_({ action: "listProducts", org: body.org, globalPreview: body.productId,
-    globalProduct: box.checked, visible: body.visible });
+    globalProduct: box.checked, visible: body.visible, pendingArt: !!(body.configurable || body.locations?.length ||
+      body.fixedTransfers?.length || body.mockupGraphics?.length || Object.keys(body.personalizationOptionDesigns || {}).length ||
+      (window._productDesignCtx?.product?.productId === body.productId && window._productDesignCtx.rows?.length)) });
   if (!impact || impact.error || impact.active !== !!from?.globalProduct) {
     errEl.textContent = impact?.error || "The product changed. Reload it before saving.";
     return false;
@@ -19246,6 +19249,7 @@ async function confirmGlobalProduct_(body, from, errEl){
       (sharing ? (impact.relink ? "This will replace independent copies’ shared details with this shop’s details." :
         "Shared details and prices will update everywhere. New shops will also get this product.") :
         "This shop will keep the product and your edits. Other shops will stop receiving updates.") +
+      (sharing && impact.needsArt ? " New copies start hidden until you set up artwork and make them visible." : "") +
       (sharing ? " Check each shop’s artwork and fulfillment settings before taking orders. New copies include this product’s download files." : "") +
       "\n\nVisible on storefronts now:" + list(impact.live) +
       (sharing ? "\n\nMarked visible after saving:" + list(impact.draft) : "") +

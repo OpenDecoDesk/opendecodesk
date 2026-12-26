@@ -2,7 +2,8 @@ const assert = require("node:assert/strict");
 const { budgetShop } = require("./testlib/budget-shop");
 
 (async () => {
-  const { db, d1, admin } = await budgetShop({ products: 4 });
+  const shop = await budgetShop({ products: 4 });
+  const { db, d1, admin } = shop;
   const add = orgId => db.createOrg(d1, { orgId, subdomain: orgId, name: orgId, ready: true });
   const get = async org => (await db.getProductsByIds(d1, org, ["p3"]))[0];
   const preview = async (org, globalProduct, visible = true) =>
@@ -51,7 +52,23 @@ const { budgetShop } = require("./testlib/budget-shop");
   await db.setProductVisible(d1, "future", "p3", false);
   assert.equal((await save("second", "Late", "share", old.confirmation)).status, 409);
   await ok("second", "Edited", "share");
+  await db.setProductGraphicColorBlocked(d1, "second", "p3", 1, "Black", true);
+  const plan = await db.planDiscardShopChanges(d1, "second");
+  assert.deepEqual(plan.restore[0].fields, ["blockedGraphicColorsJson"]);
+  assert.deepEqual(plan.publishOnly, ["Edited"]);
   await db.discardShopChanges(d1, "second");
+  assert.deepEqual((await get("second")).blockedGraphicColors, []);
+  assert.equal((await db.planDiscardShopChanges(d1, "second")).anything, false);
+  await db.publishShop(d1, "second");
+  await db.setProductGraphicColorBlocked(d1, "second", "p3", 1, "Black", true);
+  await db.discardShopChanges(d1, "second");
+  assert.equal((await db.getPublishState(d1, ["second"])).second.state, "current");
+  const digital = await admin({action:"updateProduct",org:"second",productId:"p3",name:"Download",type:"shirt",
+    digital:true,globalProduct:true,pricingMode:"flat",flatPrice:15,visible:true,
+    globalConfirmation:(await preview("second",true)).confirmation});
+  assert.equal(digital.status,409);
+  assert.match(digital.body.message,/stop sharing/i);
+  assert.equal((await get("club")).digital,false);
   assert.equal((await get("second")).name, "Edited");
   assert.equal((await get("second")).globalProduct, true);
   assert.equal((await get("club")).name, "Edited");
@@ -88,5 +105,24 @@ const { budgetShop } = require("./testlib/budget-shop");
   assert.match((await preview("club", true)).error, /different product/);
   assert.equal((await save("club", "Conflict", "share", "fake")).status, 409);
   assert.equal((await get("independent")).name, "Unrelated");
+  // One configurable item and one fixed transfer. Neither is safe to sell
+  // without setting up artwork in a shop that has never published a snapshot.
+  await db.setOrgDeliveryOptions(d1,"third",[{type:"pickup",label:"Pickup"}]);
+  shop.shopUrl = shop.shopUrl.replace("club.", "third.");
+  for (const id of ["p0","p1"]) {
+    const [product] = await db.getProductsByIds(d1,"club",[id]);
+    const impact = await db.globalProductPreview(d1,"club",id,true,true);
+    assert.equal(impact.needsArt,true);
+    assert.deepEqual(impact.draft,["Example Club (club)"]);
+    await db.updateProduct(d1,"club",product,"share");
+    assert.equal((await db.getProductsByIds(d1,"third",[id]))[0].visible,false);
+    const order = shop.order(1,{orgId:"third",items:[{productId:id,size:id==="p0"?"M":"OSFA",qty:1}]});
+    const rejected = await shop.shop(order);
+    assert.equal(rejected.status,400,JSON.stringify(rejected.body));
+    assert.match(rejected.body.message,/available|hidden/i);
+    assert.equal(shop.lines(order.orderId).length,0);
+  }
+  await add("newshop");
+  assert.deepEqual((await db.getProductsByOrg(d1,"newshop",true)).map(p=>p.productId),[]);
   console.log("Global products – all checks passed");
 })().catch(e => { console.error(e); process.exitCode = 1; });

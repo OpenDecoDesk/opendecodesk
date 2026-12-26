@@ -7486,9 +7486,12 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok" });
     }
 
+    // Design links are saved after the main form. Account for additions before creating copies.
+    const pendingArtwork = b => !!(b.configurable || b.locations?.length || b.fixedTransfers?.length ||
+      b.mockupGraphics?.length || b.toDesigns?.length || Object.keys(b.personalizationOptionDesigns || {}).length);
     if (body.action === "listProducts") {
       if (body.globalPreview) {
-        const impact = await globalProductPreview(env.DB, body.org, body.globalPreview, !!body.globalProduct, !!body.visible);
+        const impact = await globalProductPreview(env.DB, body.org, body.globalPreview, !!body.globalProduct, !!body.visible, !!body.pendingArt);
         return jsonResponse({ status: "ok", impact });
       }
       // shipSurcharge (migrations/0132): dollars per piece the server adds to these prices, so the Local sale window shows what it charges.
@@ -7907,16 +7910,19 @@ async function handleOrdersPost_(context, listBefore = null) {
         // Moved in the list meanwhile (setProductOrder), while its place wasn't touched on the form: it stays where it was moved to.
         if (Number(body.sortOrder) === Number(body.seen.sortOrder)) body.sortOrder = beforeProduct.sortOrder;
       }
-      let mode;
+      let mode, pendingArt;
       if (body.globalProduct || beforeProduct?.globalProduct) {
         mode = body.globalProduct === true ? "share" : body.globalMode;
-        const impact = await globalProductPreview(env.DB, body.org, body.productId, !!body.globalProduct, !!body.visible);
+        if (mode === "share" && body.digital !== undefined && !!body.digital !== !!beforeProduct?.digital)
+          return jsonResponse({ status: "error", message: "Save the product as digital or physical before sharing. For a global product, stop sharing first." }, 409);
+        const impact = await globalProductPreview(env.DB, body.org, body.productId, !!body.globalProduct, !!body.visible, pendingArtwork(body));
+        pendingArt = impact.needsArt;
         if (impact.error || !impact.confirmation || impact.confirmation !== body.globalConfirmation ||
             (body.globalProduct !== true && (body.globalProduct !== false || !impact.active || !["keep","hide"].includes(mode)))) {
           return jsonResponse({ status: "error", message: impact.error || "Review the current shops and confirm this change again." }, 409);
         }
       }
-      await updateProduct(env.DB, body.org, body, mode);
+      await updateProduct(env.DB, body.org, body, mode, pendingArt);
       if (mode) {
         try { await bumpCatalogVersion(env.DB); invalidateCatalogVersionCache(); }
         catch (e) { console.error("Global product cache refresh failed:", e); }

@@ -41,6 +41,9 @@ async function site(EDITION) {
     INSERT INTO account_transfers(transferDate,fromAccountId,toAccountId,amountCents,externalRef,createdAt,updatedAt)
       VALUES('2026-03-12',5,1,961,'po_sample','t','t');`);
   await assert.rejects(call(local,"pair"),/confirm/);
+  sql(local,`INSERT INTO products(orgId,productId,type,name,createdAt,updatedAt,globalSource,globalFamily)
+    VALUES('shop','patch','shirt','Local patch','t','t','shop','desktop-family')`);
+  sql(web,"UPDATE products SET globalSource='shop',globalFamily='web-family' WHERE productId='tee'");
   const desktop = await call(local,"pair",{confirm:true});
   const options = {request:desktop.request,code:desktop.code,confirm:true};
   await assert.rejects(call(web,"pair",{...options,code:"different"}),/compare/);
@@ -80,6 +83,11 @@ async function site(EDITION) {
   assert.equal((await call(local,"status")).receipts.length,1);
   assert.equal(local.objects.size,1);
   assert.equal(one(local,"SELECT COUNT(*) n FROM orgs").n,2);
+  const mappedShop = one(local,"SELECT local FROM exchange_links WHERE kind='shop' AND remote='shop'").local;
+  assert.notEqual(mappedShop,"shop");
+  assert.equal(one(local,"SELECT globalSource FROM products WHERE productId='tee'").globalSource,mappedShop);
+  assert.equal(one(local,"SELECT globalFamily FROM products WHERE productId='tee'").globalFamily,"web-family");
+  assert.equal(one(local,"SELECT COUNT(*) n FROM products WHERE productId='patch' AND globalFamily='desktop-family'").n,2);
   assert.equal(one(local,"SELECT COUNT(*) n FROM order_payments").n,1);
   assert.equal(one(local,"SELECT amountCents FROM account_transfers").amountCents,961);
   for(const s of ["UPDATE orders SET totalCents=2 WHERE orderId='A'","DELETE FROM order_items","UPDATE order_payments SET amountCents=1",
@@ -99,7 +107,7 @@ async function site(EDITION) {
   assert.equal(adjust.summary.newPayments,1);
   assert.equal(adjust.summary.warnings.length,2);
   await apply(gap);
-  assert.equal(one(local,"SELECT name FROM products").name,"Updated");
+  assert.equal(one(local,"SELECT name FROM products WHERE productId='tee'").name,"Updated");
   assert.equal(one(local,"SELECT manufacturedAt FROM orders WHERE orderId='A'").manufacturedAt,"2026-03-14");
   assert.equal(one(local,"SELECT customerName FROM orders WHERE orderId='LOCAL'").customerName,"Changed");
   assert.equal(one(local,"SELECT SUM(amountCents-feeCents) n FROM order_payments").n,758);

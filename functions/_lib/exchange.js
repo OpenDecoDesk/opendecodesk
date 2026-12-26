@@ -1,7 +1,7 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { isDesktopEdition } from "./hostConfig.js";
-import { orderAmounts, getMoneyDefaults, monthOf, termsZone_ } from "./db.js";
+import { seedImportedShop, orderAmounts, getMoneyDefaults, monthOf, termsZone_ } from "./db.js";
 
 const VERSION = 1;
 const encoder = new TextEncoder();
@@ -111,7 +111,7 @@ async function open(pair, file, code) {
 
 // Explicit schema projections exclude local keys, access codes, vendor secrets and bank account IDs.
 const shop = "orgId,name,createdAt,updatedAt";
-const product = "orgId,productId,type,name,sub,weightOz,personalizationPriceCents,personalizationOptions,pricingMode,flatPriceCents,sizePricingCents,taxable,noDesignNeeded,noBlankNeeded,colorGroupsJson,createdAt,updatedAt";
+const product = "orgId,productId,type,name,sub,weightOz,personalizationPriceCents,personalizationOptions,pricingMode,flatPriceCents,sizePricingCents,taxable,noDesignNeeded,noBlankNeeded,colorGroupsJson,createdAt,updatedAt,globalSource,globalFamily";
 // A line cancellation can recalculate discounts, tax and the order total.
 const recalculated = "subtotalCents,totalCents,discountCents,discountTaxCents,shippingDiscountCents";
 const facts = "voidedAt,voidReason,paid,paidAt,paidForWork,refundedAt,disputeStatus";
@@ -158,7 +158,7 @@ async function makePackage(env, pair, body) {
   data.products = await rows(db, `SELECT ${product} FROM products WHERE (orgId,productId) IN
     (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`, JSON.stringify(products));
   data.shops = await rows(db, `SELECT ${shop} FROM orgs WHERE orgId IN (${links})`,
-    JSON.stringify([...refs("shop"), ...products.map(p=>p[0]), ...data.orders.map(o=>o.orgId)]));
+    JSON.stringify([...refs("shop"), ...products.map(p=>p[0]), ...data.products.map(p=>p.globalSource).filter(Boolean), ...data.orders.map(o=>o.orgId)]));
   if (artworkOnly) {
     data.files=await rows(db,`SELECT id,itemId,fileKey,${files},
       (SELECT orderId FROM order_items WHERE id=f.itemId) AS orderId
@@ -278,12 +278,21 @@ async function receive(env, pair, body, actor) {
     if (!prior) {
       insert("orgs",shop+",subdomain",{...s,orgId:id,subdomain:id});
       link("shop",s.orgId,id);
+      statements.push(...seedImportedShop(db,id));
     } else add("UPDATE orgs SET name=?,updatedAt=? WHERE orgId=?",s.name,s.updatedAt,id);
   }
+  // Imported shops get desktop globals too. Never let an incoming web ID
+  // replace a desktop global and silently inherit its files or blank links.
+  const localGlobals = new Set((await rows(db,`SELECT productId FROM products p
+    WHERE globalSource IS NOT NULL AND globalSource=orgId
+      AND NOT EXISTS(SELECT 1 FROM exchange_links WHERE kind='shop' AND local=p.orgId)`)).map(p=>p.productId));
   const mutable = fields(product).slice(2).join(",");
   for (const p of d.products) {
+    check(!localGlobals.has(p.productId),"A desktop global product already uses the web product ID " + p.productId + ".");
+    const globalSource = p.globalSource ? shops.get(p.globalSource) : null;
+    check(!p.globalSource || (globalSource && p.globalFamily), "Missing source shop for global product " + p.productId);
     add(`INSERT INTO products(${product}) VALUES(${placeholders(product)}) ON CONFLICT(orgId,productId) DO UPDATE SET ${fields(mutable).map(k=>k+"=excluded."+k).join(",")}`,
-      ...values(product,{...p,orgId:shops.get(p.orgId)}));
+      ...values(product,{...p,orgId:shops.get(p.orgId),globalSource,globalFamily:p.globalFamily ?? null}));
   }
   const existing = new Map();
   report.newOrders = 0;

@@ -774,8 +774,8 @@ const LIVE_ORG_COLS_ = ["fundraiserJson", "accessCodeHash", "accessCodeSetAt", "
 const withoutLiveOrgCols_ = (row) => { const out = { ...row }; for (const k of LIVE_ORG_COLS_) delete out[k]; return out; };
 // Membership is managed by the global save prompt, outside storefront publishing.
 // A pre-0144 snapshot has neither field and must still compare equal after upgrade.
-function catalogRowKey_(r) {
-  return JSON.stringify(Object.keys(r).filter(k => k !== "globalSource" && k !== "globalFamily").sort().map(k => [k, r[k]]));
+function catalogRowKey_(r, shared = false) {
+  return JSON.stringify(Object.keys(r).filter(k => k !== "globalSource" && k !== "globalFamily" && (!shared || k !== "updatedAt")).sort().map(k => [k, r[k]]));
 }
 export async function planDiscardShopChanges(db, orgId) {
   const snap = await getCatalogSnapshot(db, orgId);
@@ -785,18 +785,25 @@ export async function planDiscardShopChanges(db, orgId) {
   const skip = new Set(["updatedAt", "globalSource", "globalFamily", ...LIVE_ORG_COLS_]);
   const diff = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => !skip.has(k) && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null));
   const pubBy = new Map(snap.products.map(p => [p.productId, p]));
-  const restore = [], added = [], missing = [];
+  const restore = [], added = [], missing = [], publishOnly = [];
   for (const p of live.products) {
     const was = pubBy.get(p.productId);
     if (!was) {
-      let history = !!p.globalSource;
+      if (p.globalFamily) {
+        publishOnly.push(p.name);
+        if (!p.visible) continue;
+      }
+      let history = !!p.globalFamily;
       for (const t of PRODUCT_HISTORY_TABLES_) {
         const r = await db.prepare(`SELECT 1 FROM ${t} WHERE orgId=? AND productId=? LIMIT 1`).bind(orgId, p.productId).first().catch(() => null);
         if (r) { history = true; break; }
       }
-      added.push({ productId: p.productId, name: p.name || p.productId, history });
+      added.push({ productId: p.productId, name: p.name || p.productId, history, ...(p.globalFamily ? { sharedCopy: true } : {}) });
     } else if (catalogRowKey_(p) !== catalogRowKey_(was)) {
-      restore.push({ productId: p.productId, name: was.name || p.productId, fields: diff(was, p) });
+      const changed = diff(was, p);
+      const fields = p.globalSource ? changed.filter(k => k !== "digital" && !SHARED_PRODUCT_FIELDS_.includes(k) && Object.hasOwn(was, k)) : changed;
+      if (p.globalSource && fields.length !== changed.length) publishOnly.push(p.name);
+      if (!p.globalSource || fields.length) restore.push({ productId: p.productId, name: was.name || p.productId, fields });
     }
   }
   const liveIds = new Set(live.products.map(p => p.productId));
@@ -804,7 +811,7 @@ export async function planDiscardShopChanges(db, orgId) {
   const shopFields = diff(snap.org, live.org);
   const pubOrg = withoutLiveOrgCols_(snap.org), liveOrg = withoutLiveOrgCols_(live.org);
   const shopChanged = JSON.stringify(Object.keys(pubOrg).sort().map(k => [k, pubOrg[k]])) !== JSON.stringify(Object.keys(liveOrg).sort().map(k => [k, liveOrg[k]]));
-  return { orgId, publishedAt: snap.publishedAt, publishedBy: snap.publishedBy, shopChanged, shopFields, restore, added, missing,
+  return { orgId, publishedAt: snap.publishedAt, publishedBy: snap.publishedBy, shopChanged, shopFields, restore, added, missing, publishOnly,
     anything: shopChanged || restore.length > 0 || added.length > 0 || missing.length > 0, snap, live };
 }
 export async function discardShopChanges(db, orgId) {
@@ -822,7 +829,7 @@ export async function discardShopChanges(db, orgId) {
   for (const r of plan.restore) {
     const current = liveById.get(r.productId);
     const was = pubBy.get(r.productId), ks = Object.keys(was).filter(k =>
-      !["globalSource", "globalFamily"].includes(k) && (!current.globalSource || ["visible","sortOrder"].includes(k)) && k !== "orgId" && k !== "productId" && productCols.has(k));
+      !["globalSource", "globalFamily"].includes(k) && (!current.globalSource || r.fields.includes(k)) && k !== "orgId" && k !== "productId" && productCols.has(k));
     stmts.push(db.prepare(`UPDATE products SET ${ks.map(k => `"${k}"=?`).join(", ")} WHERE orgId=? AND productId=?`).bind(...ks.map(k => was[k]), orgId, r.productId));
   }
   for (const m of plan.missing) {
@@ -995,8 +1002,11 @@ export async function getPublishState(db, orgIds = null) {
     const orgId = org.orgId, head = headBy.get(orgId);
     const rows = head ? await snapshotRows_(db, orgId, head.json, partsBy.get(orgId) || []) : null;
     if (!rows) { out[orgId] = { state: "never" }; continue; }
-    const pubBy = new Map(rows.products.map(p => [p.productId, key(p)]));
-    const nowBy = new Map((liveBy.get(orgId) || []).map(p => [p.productId, key(p)]));
+    const current = liveBy.get(orgId) || [];
+    const shared = new Set(current.filter(p => p.globalSource).map(p => p.productId));
+    const entry = p => [p.productId, key(p, shared.has(p.productId))];
+    const pubBy = new Map(rows.products.map(entry));
+    const nowBy = new Map(current.map(entry));
     const changed = [];
     for (const [id, k] of nowBy) if (pubBy.get(id) !== k) changed.push(id);
     for (const id of pubBy.keys()) if (!nowBy.has(id)) changed.push(id);
@@ -2314,10 +2324,23 @@ const SHARED_PRODUCT_FIELDS_ = [
   "customDesign", "customDesignPriceCents", "noBlankNeeded", "pricesReviewedAt", "colorGroupsJson",
   "runMinutes", "transferCostCents", "suppliesCostCents", "qtyBreaksJson", "decorationType", "minQty"
 ];
-function globalCopies_(db, orgId, productId) {
+// The source shop's artwork references cannot be used in a different shop.
+// Use the same rule in the preview, the save transaction and future shop setup.
+const LOCAL_ART_SQL_ = `(p.designId IS NOT NULL OR p.configurable=1 OR p.locationsJson<>'[]'
+  OR p.fixedTransfersJson<>'[]' OR p.mockupGraphicsJson<>'[]' OR p.personalizationOptionDesigns<>'{}'
+  OR EXISTS (SELECT 1 FROM product_designs d WHERE d.orgId=p.orgId AND d.productId=p.productId)
+  OR EXISTS (SELECT 1 FROM product_graphic_images i WHERE i.orgId=p.orgId AND i.productId=p.productId))`;
+// The exchange imports web-owned products on their own feed pages. Only
+// desktop-owned globals should be seeded while creating an imported shop.
+export function seedImportedShop(db, orgId) {
+  return globalCopies_(db, orgId, undefined, false, true);
+}
+function globalCopies_(db, orgId, productId, pendingArt = false, imported = false) {
   const fields = [...SHARED_PRODUCT_FIELDS_, "digital", "digitalDeliveryJson", "configurable", "globalSource", "globalFamily", "createdAt", "visible", "sortOrder"];
+  const source = fields.map(k => k === "visible" ? (pendingArt ? "0" : `CASE WHEN ${LOCAL_ART_SQL_} THEN 0 ELSE p.visible END`) : "p." + k);
   const seed = productId === undefined;
-  const where = seed ? "o.orgId=? AND p.globalSource IS NOT NULL AND p.globalSource=p.orgId"
+  const where = seed ? "o.orgId=? AND p.globalSource IS NOT NULL AND p.globalSource=p.orgId" +
+    (imported ? " AND NOT EXISTS(SELECT 1 FROM exchange_links WHERE kind='shop' AND local=p.orgId)" : "")
     : "p.orgId=? AND p.productId=? AND o.orgId<>p.orgId";
   const conflict = seed ? "" : " ON CONFLICT(orgId,productId) DO UPDATE SET " +
     [...SHARED_PRODUCT_FIELDS_, "globalSource"].map(k => k + "=excluded." + k).join(",") +
@@ -2334,39 +2357,44 @@ function globalCopies_(db, orgId, productId) {
     seedLinks("product_blank_links", ["productColor","productSize","blankId","blankColor","blankSize"]),
     seedLinks("product_files", ["fileKey","fileName","fileExt","bytes","sortOrder","createdAt"]),
     db.prepare(`INSERT INTO products(orgId,productId,${fields})
-      SELECT o.orgId,p.productId,${fields.map(k => "p." + k)} FROM products p CROSS JOIN orgs o
+      SELECT o.orgId,p.productId,${source} FROM products p CROSS JOIN orgs o
       WHERE ${where}${conflict}`).bind(...args)
   ];
 }
 
 // Read the current storefront separately from the draft. Only return names and flags,
 // even when the published catalog is split across multiple snapshot parts.
-export async function globalProductPreview(db, org, id, enabled, visible) {
-  const { results } = await db.prepare(`SELECT o.orgId,o.name,p.globalSource,p.globalFamily,p.visible,p.updatedAt,
+export async function globalProductPreview(db, org, id, enabled, visible, pendingArt = false) {
+  const { results } = await db.prepare(`SELECT o.orgId,o.name,p.globalSource,p.globalFamily,p.visible,p.updatedAt,p.digital,
+    CASE WHEN o.orgId=?2 THEN ${LOCAL_ART_SQL_} ELSE 0 END AS localArt,
     CASE WHEN COALESCE(json_extract(s.json,'$.org.ready'),o.ready)=0 THEN 0 WHEN s.orgId IS NULL THEN p.visible ELSE
       EXISTS (SELECT 1 FROM json_each(s.json,'$.products') j WHERE j.value->>'productId'=?1 AND j.value->>'visible'=1)
       OR EXISTS (SELECT 1 FROM catalog_snapshot_parts a, json_each(a.json) j
         WHERE a.orgId=o.orgId AND j.value->>'productId'=?1 AND j.value->>'visible'=1) END AS live
     FROM orgs o LEFT JOIN products p ON p.orgId=o.orgId AND p.productId=?1
-    LEFT JOIN catalog_snapshots s ON s.orgId=o.orgId ORDER BY o.name COLLATE NOCASE,o.orgId`).bind(id).all();
+    LEFT JOIN catalog_snapshots s ON s.orgId=o.orgId ORDER BY o.name COLLATE NOCASE,o.orgId`).bind(id,org).all();
   const here = results.find(r => r.orgId === org);
   if (!here || here.visible == null) return { error: "Reload the product before saving." };
   const others = results.filter(r => r.orgId !== org && r.visible != null);
   const conflict = others.find(r => !here.globalFamily || here.globalFamily !== r.globalFamily || here.globalSource !== r.globalSource);
   if (conflict) return { error: "A different product already uses this ID in " + conflict.name + ". It won’t be overwritten." };
+  if (enabled && others.some(r => r.digital !== here.digital))
+    return { error: "The copies have different product types. Make them all digital or all physical before sharing." };
+  const needsArt = !!(pendingArt || here.localArt);
   const names = rows => rows.map(r => r.name + " (" + r.orgId + ")");
   return {
     active: !!here.globalSource, relink: !here.globalSource && others.length > 0,
     live: names(results.filter(r => r.live)),
-    draft: names(results.filter(r => r.orgId === org || r.visible == null ? visible : r.visible)),
-    confirmation: JSON.stringify([org, id, enabled, visible, results])
+    needsArt,
+    draft: names(results.filter(r => r.orgId === org ? visible : r.visible == null ? visible && !needsArt : r.visible)),
+    confirmation: JSON.stringify([org, id, enabled, visible, needsArt, results])
   };
 }
 
-async function changeGlobalProduct_(db, org, id, mode) {
+async function changeGlobalProduct_(db, org, id, mode, pendingArt) {
   if (mode === "share") {
     await db.prepare("UPDATE products SET globalSource=COALESCE(globalSource,orgId), globalFamily=COALESCE(globalFamily,lower(hex(randomblob(16)))) WHERE orgId=? AND productId=?").bind(org, id).run();
-    await db.batch(globalCopies_(db, org, id));
+    await db.batch(globalCopies_(db, org, id, pendingArt));
     return;
   }
   if (mode !== "keep" && mode !== "hide") throw new Error("Invalid global product choice.");
@@ -2375,10 +2403,10 @@ async function changeGlobalProduct_(db, org, id, mode) {
 }
 
 
-export async function updateProduct(db, orgId, p, mode) {
+export async function updateProduct(db, orgId, p, mode, pendingArt) {
   await writeTogether_(db, async d => {
     await writeProduct_(d, orgId, p);
-    if (mode) await changeGlobalProduct_(d, orgId, p.productId, mode);
+    if (mode) await changeGlobalProduct_(d, orgId, p.productId, mode, pendingArt);
   }, !!mode);
 }
 async function writeProduct_(db, orgId, p) {

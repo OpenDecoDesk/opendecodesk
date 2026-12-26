@@ -4914,6 +4914,18 @@ export const LIST_CACHE_BUILDERS = {
 const _listMem = new Map();   // "<ns>/<name>" → { version, data }
 const listCacheKey_ = (ns, name, version) => "https://list-cache.internal/" + ns + "/" + name + "/v" + version;
 
+// No mode flag in a browser or a request can transfer ownership.
+export async function exchangeSide(db) {
+  const side = db.scheduledExchangeSide?.();
+  if (side != null) return side;
+  try {
+    return (await db.prepare("SELECT side FROM exchange_pair WHERE id=1").first())?.side || "";
+  } catch (e) {
+    if (/no such table: (?:main\.)?exchange_pair/i.test(String(e.message))) return "";
+    throw e;
+  }
+}
+
 // { ns, versions: { blanks: n, … } }, or null on a database without the table (not yet migrated).
 export async function listCacheVersions_(db, ownership = false) {
   let rows;
@@ -25564,15 +25576,21 @@ export function workersQueryLimit(env) {
 // again on its own, so a missing table or column fails only the read that names it.
 const RUN_SETTING_RE_ = /^SELECT value FROM global_settings WHERE key\s*=\s*(?:'([^']+)'|\?)$/;
 const RUN_SETTING_SET_RE_ = /^INSERT OR REPLACE INTO global_settings \(key, value\) VALUES \((?:'([^']+)'|\?), \?\)$/;
-export function runDatabase(db, { max = 50 } = {}) {
+export function runDatabase(db, { max = 50, scheduled = false } = {}) {
   if (!db || typeof db.prepare !== "function" || typeof db.queriesLeft === "function") return db;
-  let used = 0, settings = null;
+  let used = 0, settings = null, scheduledSide;
   const loadSettings = async () => {
     if (!settings) {
       used++;
       // A long value (a cached page of figures, say) isn't fetched here; it is read on its own when asked for.
-      settings = db.prepare("SELECT key, CASE WHEN length(value) <= 20000 THEN value END AS value FROM global_settings").all()
-        .then(r => new Map((r.results || []).map(x => [x.key, x.value])));
+      // Scheduled tracking has a fixed budget. Read ownership with its settings
+      // and keep it out of the editable settings map.
+      const side = scheduled ? ", (SELECT side FROM exchange_pair WHERE id=1) AS splitSide" : "";
+      settings = db.prepare("SELECT key, CASE WHEN length(value) <= 20000 THEN value END AS value" + side + " FROM global_settings").all()
+        .then(r => {
+          if (scheduled && r.results?.length) scheduledSide = r.results[0].splitSide || "";
+          return new Map((r.results || []).map(x => [x.key, x.value]));
+        });
     }
     try { return await settings; } catch (e) { settings = null; return null; }
   };
@@ -25622,6 +25640,7 @@ export function runDatabase(db, { max = 50 } = {}) {
       used++;
       try { return await db.batch(list.map(s => s.runInner_ || s)); } finally { for (const s of list) await wrote(String(s.runSql_ || ""), [], false); }
     },
+    scheduledExchangeSide: () => scheduledSide,
     queriesUsed: () => used,
     queriesLeft: () => max - used,
     forgetSettings: () => { settings = null; },   // before saving some: read them as they are now, not as the request found them

@@ -2848,7 +2848,7 @@ const ADMIN_NAV_GROUPS = [
     ["salesby", "Sales by…"], ["profit", "Profit per job"], ["giftliability", "Gift card liability"], ["cogs", "Inventory & COGS"], ["runreport", "Run times"], ["books", "Periods & export"],
     ["quickbooks", "QuickBooks export"], ["taxpacket", "Tax packet"] ]},
   { label: "Settings", items: [
-    ["settings", "Global settings"], ["getstarted", "Setup questions"], ["vendors", "Vendor integrations"], ["comms", "Communications"], ["orphans", "Orphaned images"],
+    ["settings", "Global settings"], ["exchange", "Hybrid exchange"], ["getstarted", "Setup questions"], ["vendors", "Vendor integrations"], ["comms", "Communications"], ["orphans", "Orphaned images"],
     ["users", "Users"], ["timesheets", "Timesheets"], ["security", "Two-step sign-in"], ["password", "Change password"],
     { action: "navSignOut_", label: "Sign out" }, { action: "navSignOutEverywhere_", label: "Sign out everywhere" },
   ]},
@@ -3677,6 +3677,7 @@ function adminCanOpenPage_(hash){
   // Customers is one function, asked for by name: a server whose list of menus doesn't have the page yet (a deploy
   // half way) must not make it look open to a role that was never given it.
   const page = String(hash || "").replace(/^#\/?/, "").split("/")[0];
+  if (page === "exchange") return typeof adminMe !== "undefined" && adminMe?.role === "admin";
   if (page === "customers") return adminCanCustomers_();
   if (page === "quotes") return adminCanQuotes_();   // the same, for Quotes (migrations/0109)
   if (page === "fundraising") return adminCanFundraising_();   // and for Fundraising (migrations/0110)
@@ -3726,7 +3727,6 @@ function timeClockOn_(){ return typeof siteFeatures !== "undefined" && !!siteFea
 function adminNavGroups_(){
   const groups = ADMIN_NAV_GROUPS.map(g => ({ label: g.label, items: g.items.filter(it => !Array.isArray(it) || (adminPageOn_(it[0]) && adminCanOpenPage_(it[0]))) }))
     .filter(g => g.items.length);
-  if (typeof adminMe !== "undefined" && adminMe?.role === "admin") groups.find(g=>g.label==="Settings")?.items.unshift(["exchange","Hybrid exchange"]);
   return groups;
 }
 // Can the signed-in user open that page (their role, and the page's feature switched on)? Links and

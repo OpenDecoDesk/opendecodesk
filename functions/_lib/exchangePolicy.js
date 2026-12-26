@@ -1,13 +1,3 @@
-// No mode flag in a browser or a request can transfer ownership.
-export async function exchangeSide(db) {
-  try {
-    return (await db.prepare("SELECT side FROM exchange_pair WHERE id=1").first())?.side || "";
-  } catch (e) {
-    if (/no such table: (?:main\.)?exchange_pair/i.test(String(e.message))) return "";
-    throw e;
-  }
-}
-
 const allowed = new Set(["resendEmail","resendDownloads","resetDownloads","revokeDownloads","getOrderForReorder",
   "getReceiptEmailState","backfillStripeFees","saveBoardView","deleteBoardView","setBoardViewRoles","resetBoardView"]);
 const blocked = new Set(["saveSetupWizard","updateGiftCardSettings","updateTermsSettings","buyGiftCard","checkGiftCard","confirmNet30Order","checkNet30","updateAccountingSettings","updateMachineSettings",

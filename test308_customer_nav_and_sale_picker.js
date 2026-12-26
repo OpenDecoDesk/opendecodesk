@@ -171,7 +171,9 @@ const wait = async (cond, n = 500) => { for (let i = 0; i < n && !cond(); i++) a
   signInWith(noCustomers); w.renderAdminNav();
   ok("a role that can't open Customers gets no button — top row, Sales or phone sheet", rowButtons().length > 0 && !d.querySelector('#adminNav [data-h="customers"]') && hashes(rowButtons()).includes("orders") &&
     !salesHashes().includes("customers") && !/Customers/.test(d.querySelector("#adminNav .admin-nav-sheet").textContent));
-  ok("…and the rest of its buttons are in the order they always were", JSON.stringify(hashes(rowButtons())) === JSON.stringify(adminRow.filter(h => h !== "customers")));
+  ok("only the administrator gets Hybrid exchange", adminRow.includes("exchange") &&
+    !hashes(rowButtons()).includes("exchange") && !hashes(sheetButtons()).includes("exchange"));
+  ok("…and the rest of its buttons are in the order they always were", JSON.stringify(hashes(rowButtons())) === JSON.stringify(adminRow.filter(h => h !== "customers" && h !== "exchange")));
   // Where someone lands when the address points at a page that isn't theirs (adminFirstPage_).
   const nothing = Object.fromEntries(Object.keys(levelsOf("admin")).map(f => [f, "none"]));
   signInWith(Object.assign({}, nothing, { "customers.records": "read", "run.queue": "read" }));

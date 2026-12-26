@@ -33,7 +33,6 @@ import * as download from "../functions/api/download.js";
 import * as estimate from "../functions/api/estimate.js";
 import * as imageProxy from "../functions/api/image-proxy.js";
 import * as invoice from "../functions/api/invoice.js";
-import { exchangeSide } from "../functions/_lib/exchangePolicy.js";
 import * as orders from "../functions/api/orders.js";
 import * as receipt from "../functions/api/receipt.js";
 import * as shipping from "../functions/api/shipping.js";
@@ -44,7 +43,7 @@ import * as upload from "../functions/api/upload.js";
 import * as verify from "../functions/api/verify.js";
 import * as unsubscribe from "../functions/api/unsubscribe.js";
 import { runCampaignQueue } from "../functions/_lib/campaigns.js";
-import { recordSystemIssue, resolveTimeZone, getDigestRun, ensureSigningSecret, cleanUpOrderPresence, runDatabase, workersQueryLimit } from "../functions/_lib/db.js";
+import { recordSystemIssue, exchangeSide, resolveTimeZone, getDigestRun, ensureSigningSecret, cleanUpOrderPresence, runDatabase, workersQueryLimit } from "../functions/_lib/db.js";
 import { getSettingRaw, setSettingRaw, dropStoredSigningSecret } from "../functions/_lib/db.js";
 import { localHour, localDay, digestHour, housekeepingHour, scheduledJobDue, scheduledAttempt } from "../functions/_lib/schedule.js";
 import { pendingMigrations } from "../functions/_lib/migrationCheck.js";
@@ -310,7 +309,7 @@ async function finishTrackingChecks_(env) {
 export async function handleScheduled(event, env) {
   env = await withSigningSecret(env);
   // The queries this run makes are counted from here (withSigningSecret may have made three).
-  if (env && env.DB && !isDesktopEdition(env)) env = { ...env, DB: runDatabase(env.DB, { max: workersQueryLimit(env) - 3 }) };
+  if (env && env.DB && !isDesktopEdition(env)) env = { ...env, DB: runDatabase(env.DB, { scheduled: true, max: workersQueryLimit(env) - 3 }) };
   const runCampaigns = async () => {
     try { return await runCampaignQueue(env); }
     catch (e) { console.error("Email campaigns run failed:", e); return { error: String(e && e.message) }; }

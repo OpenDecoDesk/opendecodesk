@@ -29,11 +29,10 @@
  * click "Publish." See docs/shops-and-domains.md.
  */
 
-import { exchangeSide } from "../_lib/exchangePolicy.js";
 import { classifyHost } from "../_lib/hostConfig.js";
 import { getCatalogData, getCatalogShop } from "../_lib/catalogCache.js";
 import { jsonResponse } from "../_lib/http.js";
-import { getReadyToShipByOrg, getBlankReadyByOrg, getDraftCatalogShop, verifyPreviewToken, pickTimeZone, localDayEndInstant, timeZoneShortName, readShopAccess, shopUnlocked_, carrierShippingProblem } from "../_lib/db.js";
+import { getReadyToShipByOrg, exchangeSide, getBlankReadyByOrg, getDraftCatalogShop, verifyPreviewToken, pickTimeZone, localDayEndInstant, timeZoneShortName, readShopAccess, shopUnlocked_, carrierShippingProblem } from "../_lib/db.js";
 
 // ---- The shop page's stock, kept 30 seconds ----
 // Every view of a shop page needs the shop's finished stock (getReadyToShipByOrg), which of its digital products have

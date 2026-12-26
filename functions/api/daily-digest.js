@@ -9,14 +9,13 @@
 // sends nothing, and counts as done for the day (progress isn't saved, so the first roll-up after email
 // is set up reports everything since).
 
-import { exchangeSide } from "../_lib/exchangePolicy.js";
 import { jsonResponse } from "../_lib/http.js";
 import { timingSafeEqual } from "../_lib/adminAuth.js";
 import { rateLimited, rateLimitResponse } from "../_lib/rateLimit.js";
 import { getDigestState, setDigestState, setDigestRun, getOrdersForDigest, getAllOrgs, getUnsentOwnerNotices, markOwnerNoticesSent,
   getFailedAdminLogins, clearFailedAdminLogins, getSystemIssues, clearSystemIssues, getOrdersAwaitingBlanks, localToday,
   getBlankPriceReminder, setBlankPriceReminderSent, getNewPricingAlerts, listMaintenanceTasks, getFeatures, getRushFeesToSet,
-  recordDueRecurringExpenses, getRecurringExpensesForDigest, getOwnerEmailSettings, ownerNoticeKey, recordSystemIssue, insertAuditLog, getUnconfirmedShipments, getUnpaidPoReport } from "../_lib/db.js";
+  recordDueRecurringExpenses, exchangeSide, getRecurringExpensesForDigest, getOwnerEmailSettings, ownerNoticeKey, recordSystemIssue, insertAuditLog, getUnconfirmedShipments, getUnpaidPoReport } from "../_lib/db.js";
 import { sendDailyDigestEmail, sendDigestHeartbeatEmail, emailCanSend } from "../_lib/email.js";
 import { checkShippedDeliveries, checkBlankShipments } from "../_lib/deliveryCheck.js";
 import { checkSupplierShipments } from "../_lib/supplierOrders.js";

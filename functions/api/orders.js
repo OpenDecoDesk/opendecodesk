@@ -17,7 +17,7 @@ import { selfUpdateStatus, connectSelfUpdate, disconnectSelfUpdate, startSelfUpd
 import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
 import { exchange, transport } from "../_lib/exchange.js";
-import { desktopOwns, exchangeSide } from "../_lib/exchangePolicy.js";
+import { desktopOwns } from "../_lib/exchangePolicy.js";
 import { requireAdmin, adminActor, adminUser, adminCan } from "../_lib/adminAuth.js";
 import { ACTION_PERM, stageFn } from "../_lib/permissions.js";
 import { copyVendorImage } from "../_lib/vendorImages.js";
@@ -53,7 +53,7 @@ import { connectCloudflare, cloudflareTokenLink, workersDevParts } from "../_lib
 // Service keys set from the app (Get started, phase 11): checked with each service, saved as Worker secrets, never in D1.
 import { serviceKeysStatus, saveServiceKeyValue, removeServiceKeyValue, SERVICE_KEY_SERVICES } from "../_lib/serviceKeys.js";
 import { checkCurrentPassword, actionConfirmed } from "../_lib/adminAuth.js";
-import { getUserById } from "../_lib/db.js";
+import { getUserById, exchangeSide } from "../_lib/db.js";
 import { rateLimited, rateLimitResponse, rateLimitReserve, rateLimitRelease } from "../_lib/rateLimit.js";
 import { setOrgAccess, shopAccessCodeHash, checkShopAccessCode, signShopAccessToken, shopAccessCookieHeader, shopAccessDenied, normalizeShopAccessCode,
   shopAccessLimits } from "../_lib/db.js";

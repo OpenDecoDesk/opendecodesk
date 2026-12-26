@@ -23,7 +23,7 @@ const check = (yes, message) => { if (!yes) throw Object.assign(new Error(messag
 const rows = async (db, sql, ...args) => (await db.prepare(sql).bind(...args).all()).results;
 const now = () => new Date().toISOString();
 const MAX_BYTES = 12 * 1024 * 1024;
-const pairOf = db => db.prepare("SELECT * FROM exchange_pair WHERE id=1").first();
+const pairOf = db => db.prepare("SELECT *,privateMaterial AS privateKey,publicMaterial AS publicKey FROM exchange_pair WHERE id=1").first();
 
 async function setupPair(db, desktop, body) {
   check(body.confirm === true, "Back up both installations and confirm the ownership change.");
@@ -41,7 +41,7 @@ async function setupPair(db, desktop, body) {
   const keys = await crypto.subtle.generateKey(desktop ? wrap : sign, true, desktop ? ["encrypt","decrypt"] : ["sign","verify"]);
   const publicKey = encode(await crypto.subtle.exportKey("spki", keys.publicKey));
   const secret = encode(await crypto.subtle.exportKey("pkcs8", keys.privateKey));
-  const statements = [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateKey,publicKey,peer,channel) VALUES(1,?,?,?,?,?,?)")
+  const statements = [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,?,?,?,?,?,?)")
     .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, desktop ? null : encode(crypto.getRandomValues(new Uint8Array(32))))];
   // Seeding and activating the change triggers are a single transaction.
   if (!desktop) for (const select of [

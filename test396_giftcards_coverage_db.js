@@ -87,6 +87,9 @@ const BOOM = "D1_ERROR: the network connection was lost";
     const old = await freshDb();
     old._raw.exec(`INSERT INTO orders (orderId, orgId, customerName, contact, placedAt, subtotalCents, totalCents) VALUES ('L1','club','Pat Example','pat@example.com','${T(1)}',2000,2000);
       INSERT INTO order_items (orderId, orgId, productId, name, type, qty, unitPriceCents, lineTotalCents, taxable) VALUES ('L1','club','__custom__','Club Tee','other',1,2000,2000,0);`);
+    // Reconstruct the pre-tax schema without the later hybrid ownership trigger
+    // that depends on these columns. Keep all current-schema fixtures intact.
+    old._raw.exec("DROP TRIGGER IF EXISTS exchange_lock_orders_update");
     for (const c of ["taxMode", "rushFeeCents", "rushFeeTaxCents", "rushFeePending", "paidForWork", "shippingDiscountCents"]) old._raw.exec("ALTER TABLE orders DROP COLUMN " + c);
     const st = await lib.getOrderCheckoutState(old, "L1");
     ok("the order still reads as owing its $20 (every order inclusive, no rush fee, no shipping discount)", !!st && st.total === 20 && st.paid === false);

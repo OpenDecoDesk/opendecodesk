@@ -23524,7 +23524,7 @@ function fillToFreeShipping_(base, candidates, fs){
 // suggested again). Works for any vendor name on a blank, connected or not.
 async function showFreeShipping_(vendor, baseRows, ctx = {}){
   // Quantities changed, lines unticked or added ask before ✕ / Escape throw them away; the item search doesn't.
-  const { ov, close, markDirty } = inventoryModal_(`${ctx.pickup ? "Plan local pickup" : "Get me to free shipping"} — ${escapeHtml(vendor)}`, `<div id="fsBody"><div class="admin-summary">Loading&hellip;</div></div>`, 1000, { guard: true });
+  const { ov, close, markDirty } = inventoryModal_(`${escapeHtml(ctx.pickup ? "Plan local pickup" : "Get me to free shipping")} — ${escapeHtml(vendor)}`, `<div id="fsBody"><div class="admin-summary">Loading&hellip;</div></div>`, 1000, { guard: true });
   const $ = (id) => ov.querySelector("#" + id);
   let data;
   try { data = await hoopApi_({ action: "freeShippingSuggestions", vendor }); }

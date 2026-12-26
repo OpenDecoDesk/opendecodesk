@@ -1,27 +1,37 @@
-# OpenDecoDesk web 2026.12.26.02
+# OpenDecoDesk web 2026.12.26.03
 
-What's new since 2026.12.26.01.
+What's new since 2026.12.26.02.
 
 ## Before you update
 
 Back up your database and files. Follow the [upgrade guide](https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version)
 or the [Deploy button instructions](https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/install-one-click.md#updates).
-Deployment applies migration 0141 (and 0136 through 0140 if you are coming from a release before 2026.12.26.01).
+Deployment applies migrations 0142 through 0145, and any earlier ones your install hasn't had.
 
 **If you are updating from before 2026.12.26.01**, also read
-[that release's notes](https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v2026.12.26.01). Three things may need
-doing by hand:
+[that release's notes](https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v2026.12.26.01): you may need to do
+some things by hand.
 
-- **You take cards with Stripe:** open your webhook in Stripe and add the events `refund.failed` and `payout.failed`
-  ([the full list](https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/accounts-and-keys.md)). Without them,
-  your books won't show a refund or payout that fails.
-- **You send email campaigns:** fill in the **Business postal address** (Global settings → Business profile).
-  Campaigns wait until there is one.
-- **You import files into QuickBooks:** read the note at the top of the QuickBooks page before your next import.
-  Earlier versions exported orders that weren't fully paid as paid.
+## Global products
 
-## Orders board
+Tick **Global product** to share a product's details, prices and pictures with every shop, including shops you add
+later. Each shop still has its own publishing, artwork, stock and order of products. Saving shows where the product is
+visible now and where it will be. When you stop sharing, choose to keep independent copies or to hide them. Your
+existing products stay as they are until you share them.
 
-An open board now reads only the orders that changed, instead of every card after any change. This uses much less
-of Cloudflare's daily database allowance, which matters most on the Free plan. Every card is still read at least
-once an hour, on a new day, when you press Refresh, and after changes such as editing a product.
+## Vendor pickup
+
+In **Manage vendors**, give a vendor a pickup name and a fee per order. **Blanks to order** then shows the total with
+pickup, and receiving an order or reconciling it adds the fee once. The fee is waived when the order meets the vendor's
+free shipping amount or piece count. Choose the pickup location with the vendor as you order. Pickup is off until you
+set it up.
+
+## Hybrid exchange (experimental)
+
+Sell on your web shop and keep production and the books in the desktop program, moving orders between them in
+encrypted files, by hand or on a schedule. It is off unless you pair the two, and you need the desktop release that
+came out with this one.
+
+**Try it only with test installations first.** Pairing covers all your shops and their whole history, has no undo, and
+only fits some shops. It hasn't yet been proven against live Stripe reconciliation or a recovery drill. Read the
+[Hybrid exchange guide](https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/hybrid.md) before you start.

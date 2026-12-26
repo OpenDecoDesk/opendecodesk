@@ -321,6 +321,30 @@ let adminKey = null; // "cookie" when signed in via the HttpOnly session cookie,
 let adminPending = null;
 // Who is signed in: { name, email, role, roleName }, or null.
 let adminMe = null;
+let splitEdition_ = "";
+let hybridTimer_, hybridRunning_=false;
+function scheduleHybrid_(delay=1000) {
+  clearTimeout(hybridTimer_);
+  hybridTimer_=setTimeout(async()=>{
+    if (hybridRunning_ || !adminKey || adminMe?.role!=="admin" || splitEdition_!=="desktop") return;
+    hybridRunning_=true;
+    let next=0;
+    try {
+      const call=op=>adminApi_({action:"hybridExchange",op});
+      const state=await call("status");
+      if (!state.minutes) return;
+      const result=await call("sync");
+      if(result.summary?.warnings?.length) showToast("Check the latest Hybrid exchange receipt for items to review.",true);
+      next=result.more ? 3000 : state.minutes*60000;
+    } catch (_) {
+      showToast("Hybrid exchange paused. Retrying in five minutes. Open Settings → Hybrid exchange for manual transfer.",true);
+      next=300000;
+    } finally {
+      hybridRunning_=false;
+      if(next) scheduleHybrid_(next);
+    }
+  },delay);
+}
 // What their role may do (Users → Roles and permissions; functions/_lib/permissions.js), from
 // /api/admin-users "me": { fn: "none" | "read" | "edit" | "full" }, and the menus → items → functions
 // it is about. The menu, the router and the buttons hide what a role can't use; the server is what
@@ -352,7 +376,11 @@ function adminWheelLeavesNumber_(e){
 if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("wheel", adminWheelLeavesNumber_, { capture: true, passive: true });
 const ADMIN_ROLE_LABELS = { staff: "Back office", manager: "Manager", admin: "Admin", production: "Production" };
 const ADMIN_LEVEL_RANK_ = { none: 0, read: 1, edit: 2, full: 3 };
-function adminLevel_(fn){ if (!adminPerms) return "full"; const l = Object.prototype.hasOwnProperty.call(adminPerms, fn) ? adminPerms[fn] : "none"; return ADMIN_LEVEL_RANK_[l] != null ? l : "none"; }
+function adminLevel_(fn){
+  const l = !adminPerms ? "full" : Object.prototype.hasOwnProperty.call(adminPerms, fn) ? adminPerms[fn] : "none";
+  if (typeof splitEdition_ !== "undefined" && splitEdition_==="web" && /^(orders|run|transfer|inventory|production|scheduling|finance|supplies|time|quotes|giftcards)\./.test(fn) && ADMIN_LEVEL_RANK_[l]>ADMIN_LEVEL_RANK_.read) return "read";
+  return ADMIN_LEVEL_RANK_[l] != null ? l : "none";
+}
 // adminCan_(fn, level): may the signed-in user use this function at least at this level (default read)?
 function adminCan_(fn, level){ return ADMIN_LEVEL_RANK_[adminLevel_(fn)] >= (ADMIN_LEVEL_RANK_[level || "read"] || 1); }
 // Whether this user is sent what blanks cost (orders.js blankCostsFor_ / stripCosts_): costs.view, or Edit on Blanks. Read on
@@ -795,6 +823,22 @@ async function adminRoute() {
   // A step still owed (account set-up, a new password, two-step enrolment) comes first, whatever the address says.
   if (adminPending) { renderPendingStep_(app); return; }
 
+  if (raw === "exchange" && adminMe?.role === "admin") {
+    if (typeof renderExchange_ !== "function") {
+      try {
+        await new Promise((resolve,reject) => {
+          const script = document.createElement("script");
+          script.src = "/admin-exchange.js";
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.appendChild(script);
+        });
+      } catch (_) { app.textContent = "Could not load Hybrid exchange. Reload the page to retry."; return; }
+    }
+    if (location.hash === "#exchange") await renderExchange_(app);
+    return;
+  }
+  if (desktopPage_(raw)) { app.textContent = "Managed on the paired desktop. Open the desktop app for production, inventory and financial records."; return; }
   // A page of a feature that's switched off (Global settings → Features): say so instead of
   // showing a screen whose every request the server would refuse.
   // The desktop version has no Vendor integrations page: its vendors are in Global settings →
@@ -2030,11 +2074,13 @@ async function loadAdminOrgList(){
       return;
     }
     adminOrgs = data.orgs;
+    splitEdition_ = data.splitSide || "";
     // Who is signed in, from the server — not only the copy this browser kept at sign-in, which can be
     // missing (an older sign-in) or out of date. The menu, links and buttons follow this role.
     await refreshAdminMe_();
     await navSignInLoads_();
     renderAdminNav();
+    if (splitEdition_ === "desktop" && adminMe?.role === "admin") scheduleHybrid_();
     if (adminFeatureOn_("shipping")) fetchBoxPresets(); // warm cache in background; sync loadBoxPresets() reads from it
     adminDesktopBackupNudge_();
     adminDesktopUpdateButton_();
@@ -2834,7 +2880,10 @@ const ADMIN_PAGE_FEATURE = {
 let FEATURE_LABELS_ = { storefront: "Storefront", production: "Run order and production", bookkeeping: "Bookkeeping", shipping: "Shipping", designVerification: "Design approval", digital: "Digital products", quotes: "Quotes", discounts: "Discount codes", giftCards: "Gift cards", emailCampaigns: "Email campaigns", ownGarments: "Customer-supplied garments", scheduling: "Scheduling and capacity", supplies: "Supplies stock", timeClock: "Time clock" };
 function adminFeatureOn_(key){ return typeof featureOn_ !== "function" || featureOn_(key); }
 function adminPageFeature_(hash){ return ADMIN_PAGE_FEATURE[String(hash || "").replace(/^#\/?/, "").split("/")[0]] || ""; }
-function adminPageOn_(hash){ const f = adminPageFeature_(hash); return !adminDesktopHides_(hash) && (!f || adminFeatureOn_(f)) && decorationPageOn_(hash); }
+function desktopPage_(hash){
+  return typeof splitEdition_ !== "undefined" && splitEdition_ === "web" && /^(runorder|runtransfer|run|transfers|inventory|blankorder|supplies|machines|machinefiles|maintenance|hoops|threads|abortreasons|capacity|expenses|money|reconcile|accountviewer|shoprate|revenue|salestax|salesby|profit|giftliability|cogs|runreport|books|quickbooks|taxpacket|quotes|timesheets|giftcards|unpaidpos|fundraising)(\/|$)/.test(String(hash).replace(/^#/,""));
+}
+function adminPageOn_(hash){ if (desktopPage_(hash)) return false; const f = adminPageFeature_(hash); return !adminDesktopHides_(hash) && (!f || adminFeatureOn_(f)) && decorationPageOn_(hash); }
 
 // ---- Decoration types (Global settings → Decoration types) -----------------------------------------
 // Which kinds of work the shop does: embroidery, DTF, screen print, vinyl, DTG, sublimation. The list comes with
@@ -3675,8 +3724,10 @@ function ownGarmentsOn_(){ return typeof siteFeatures !== "undefined" && !!siteF
 function timeClockOn_(){ return typeof siteFeatures !== "undefined" && !!siteFeatures && siteFeatures.timeClock === true; }
 // The menu without the pages of switched-off features or the role's hidden items (a group left empty disappears).
 function adminNavGroups_(){
-  return ADMIN_NAV_GROUPS.map(g => ({ label: g.label, items: g.items.filter(it => !Array.isArray(it) || (adminPageOn_(it[0]) && adminCanOpenPage_(it[0]))) }))
+  const groups = ADMIN_NAV_GROUPS.map(g => ({ label: g.label, items: g.items.filter(it => !Array.isArray(it) || (adminPageOn_(it[0]) && adminCanOpenPage_(it[0]))) }))
     .filter(g => g.items.length);
+  if (typeof adminMe !== "undefined" && adminMe?.role === "admin") groups.find(g=>g.label==="Settings")?.items.unshift(["exchange","Hybrid exchange"]);
+  return groups;
 }
 // Can the signed-in user open that page (their role, and the page's feature switched on)? Links and
 // buttons to a page they can't use aren't drawn at all.

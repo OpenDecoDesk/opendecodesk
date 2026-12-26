@@ -1,0 +1,437 @@
+// One workspace, all shops, one currency (USD). This is an application-level
+// transfer. Never import executable SQL, sessions or integration credentials.
+import { isDesktopEdition } from "./hostConfig.js";
+import { getMoneyDefaults, monthOf, termsZone_ } from "./db.js";
+
+const VERSION = 1;
+const encoder = new TextEncoder();
+const bytes = s => encoder.encode(s);
+const encode = data => {
+  const view = new Uint8Array(data);
+  let str = "";
+  for (let i = 0; i < view.length; i += 8192) str += String.fromCharCode(...view.subarray(i, i + 8192));
+  return btoa(str);
+};
+const decode = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const hex = async data => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
+  b => b.toString(16).padStart(2, "0")).join("");
+const fingerprint = async key => (await hex(decode(key))).slice(0, 24);
+const sign = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" };
+const wrap = { name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([1,0,1]), hash: "SHA-256" };
+const load = (key, alg, use, secret = false) => crypto.subtle.importKey(secret ? "pkcs8" : "spki", decode(key), alg, false, [use]);
+const check = (yes, message) => { if (!yes) throw Object.assign(new Error(message), { exchange: true }); };
+const rows = async (db, sql, ...args) => (await db.prepare(sql).bind(...args).all()).results;
+const now = () => new Date().toISOString();
+const MAX_BYTES = 12 * 1024 * 1024;
+const pairOf = db => db.prepare("SELECT * FROM exchange_pair WHERE id=1").first();
+
+async function setupPair(db, desktop, body) {
+  check(body.confirm === true, "Back up both installations and confirm the ownership change.");
+  const request = body.request;
+  const workspace = desktop ? crypto.randomUUID() : request?.workspace;
+  if (!desktop) {
+    check(request?.version === VERSION && /^[0-9a-f-]{36}$/.test(workspace) &&
+      body.code === await fingerprint(request.publicKey), "Check the desktop pairing file and compare its code on the desktop.");
+    await load(request.publicKey, wrap, "encrypt");
+    const unsupported = await db.prepare(`SELECT EXISTS(SELECT 1 FROM gift_cards) OR EXISTS(SELECT 1 FROM ready_to_ship WHERE quantity>0)
+      OR EXISTS(SELECT 1 FROM orders WHERE isTest=0 AND (net30=1 OR payOnDelivery=1))
+      OR EXISTS(SELECT 1 FROM order_payments p JOIN orders o ON p.orderId=o.orderId WHERE o.isTest=0 AND (p.giftCardId IS NOT NULL OR p.method<>'card')) AS blocked`).first();
+    check(!unsupported.blocked, "Hybrid needs made-to-order shops without gift cards, local payments, payment on delivery or Net 30 history.");
+  }
+  const keys = await crypto.subtle.generateKey(desktop ? wrap : sign, true, desktop ? ["encrypt","decrypt"] : ["sign","verify"]);
+  const publicKey = encode(await crypto.subtle.exportKey("spki", keys.publicKey));
+  const secret = encode(await crypto.subtle.exportKey("pkcs8", keys.privateKey));
+  const statements = [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateKey,publicKey,peer,channel) VALUES(1,?,?,?,?,?,?)")
+    .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, desktop ? null : encode(crypto.getRandomValues(new Uint8Array(32))))];
+  // Seeding and activating the change triggers are a single transaction.
+  if (!desktop) for (const select of [
+    "SELECT 'shop',orgId FROM orgs",
+    "SELECT 'product',json_array(orgId,productId) FROM products",
+    "SELECT 'order',orderId FROM orders WHERE isTest=0",
+    "SELECT 'payout',externalRef FROM account_transfers WHERE externalRef<>''"
+  ]) statements.push(db.prepare("INSERT INTO exchange_feed(kind,ref) " + select));
+  await db.batch(statements);
+}
+
+async function seal(pair, data) {
+  const raw = bytes(JSON.stringify(data));
+  check(raw.length <= MAX_BYTES, "Package too large. Reduce records per file and try again.");
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt"]);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv}, key, raw);
+  const wrapped = await crypto.subtle.encrypt(wrap, await load(pair.peer, wrap, "encrypt"), await crypto.subtle.exportKey("raw",key));
+  const envelope = [VERSION, pair.workspace, pair.publicKey, encode(wrapped), encode(iv), encode(encrypted)];
+  const signature = await crypto.subtle.sign(sign, await load(pair.privateKey, sign, "sign", true), bytes(JSON.stringify(envelope)));
+  return { envelope, signature: encode(signature) };
+}
+
+async function open(pair, file, code) {
+  const { envelope, signature } = file;
+  const [version, workspace, signer, wrapped, iv, cipher] = envelope;
+  check(version === VERSION && workspace === pair.workspace, "Wrong desktop or incompatible exchange version.");
+  check(pair.peer ? signer === pair.peer : code === await fingerprint(signer), "Compare the web pairing code on the original site.");
+  check(cipher.length <= MAX_BYTES * 1.34 && await crypto.subtle.verify(sign, await load(signer, sign, "verify"),
+    decode(signature), bytes(JSON.stringify(envelope))), "The signature does not match. Export a new file.");
+  const raw = await crypto.subtle.decrypt(wrap, await load(pair.privateKey, wrap, "decrypt", true), decode(wrapped));
+  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(iv)}, key, decode(cipher))));
+}
+
+// Explicit schema projections exclude local keys, access codes, vendor secrets and bank account IDs.
+const shop = "orgId,name,createdAt,updatedAt";
+const product = "orgId,productId,type,name,sub,weightOz,personalizationPriceCents,personalizationOptions,pricingMode,flatPriceCents,sizePricingCents,taxable,noDesignNeeded,noBlankNeeded,colorGroupsJson,createdAt,updatedAt";
+const facts = "paid,paidAt,paidForWork,refundedAt,disputeStatus";
+const order = "orderId,orgId,customerName,contact,paymentMethod,subtotalCents,shippingCostCents,totalCents,shippingMethod,shippingAddress,totalWeightOz,discountCents,discountNote,placedAt,taxExempt,taxRateBps,discountTaxCents,taxMode,rushRequested,rushFeeCents,rushFeeTaxable,rushFeeTaxCents,shippingDiscountCents,largeOrderCents,deliveryDate,deliveryLabel,voidedAt,voidReason," + facts;
+const initial = "dueDate,manufacturedAt,blankOrderedAt,blankReceivedAt,digitizingCompleteAt,designApprovedAt,qaPackedAt,shippedAt,deliveredAt,completedAt,readyForPickupAt,trackingNumber,shippingPaidCents";
+const item = "orderId,orgId,productId,name,type,size,qty,unitPriceCents,personalized,persName,personalizationFeeCents,lineTotalCents,cancelDate,cancelReason,lateCancel,refundDate,refundCents,taxRateBps,taxCents,taxable,configJson,surchargeCents,customerOwned,fundraiserCents";
+const payment = "orderId,amountCents,note,receivedAt,externalRef,method,reference,feeCents,kind,voidedAt,voidReason,shippingCents";
+const files = "fileName,fileExt,uploadedBy,createdAt";
+const fields = s => s.split(",");
+const values = (s,r) => fields(s).map(k => r[k]);
+const pick = (s,r) => Object.fromEntries(fields(s).map(k => [k,r[k]]));
+const links = "SELECT value FROM json_each(?)";
+
+async function makePackage(env, pair, body) {
+  const db = env.DB, after = body.after, size = body.size ?? 25;
+  check(Number.isSafeInteger(after) && after >= 0 && Number.isInteger(size) && size >= 1 && size <= 50, "Check the desktop position and choose 1–50 records.");
+  const changes = await rows(db, "SELECT * FROM exchange_feed WHERE seq>? ORDER BY seq LIMIT ?", after, size + 1);
+  check(changes.length, "No newer records at this position.");
+  const more = changes.length > size;
+  if (more) changes.pop();
+  const through = changes.at(-1).seq;
+  const refs = kind => changes.filter(c => c.kind === kind).map(c => c.ref);
+  const ids = JSON.stringify(refs("order"));
+  const data = { channel:pair.channel, packageId: crypto.randomUUID(), createdAt: now(), currency: "USD", after, through, more, changes };
+  const byOrder = " WHERE orderId IN (" + links + ")";
+  data.requests = await rows(db,"SELECT requestId,orderId,message,createdAt FROM exchange_requests WHERE requestId IN ("+links+")", JSON.stringify(refs("request")));
+  data.orders = await rows(db, "SELECT " + order + "," + initial + " FROM orders" + byOrder + " AND isTest=0", ids);
+  data.items = await rows(db, "SELECT id," + item + ",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt FROM order_items" + byOrder + " ORDER BY id", ids);
+  data.payments = await rows(db, "SELECT id," + payment + " FROM order_payments" + byOrder + " ORDER BY id", ids);
+  data.payouts = await rows(db, `SELECT t.externalRef,t.transferDate,t.amountCents, a.type='stripe' AS outgoing FROM account_transfers t
+    JOIN accounts a ON a.id=t.fromAccountId WHERE t.externalRef IN (${links}) AND t.deletedAt IS NULL`, JSON.stringify(refs("payout")));
+  const products = refs("product").map(s => JSON.parse(s));
+  for (const i of data.items) if (i.productId) products.push([i.orgId,i.productId]);
+  data.products = await rows(db, `SELECT ${product} FROM products WHERE (orgId,productId) IN
+    (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`, JSON.stringify(products));
+  data.shops = await rows(db, `SELECT ${shop} FROM orgs WHERE orgId IN (${links})`,
+    JSON.stringify([...refs("shop"), ...products.map(p=>p[0]), ...data.orders.map(o=>o.orgId)]));
+  data.files = await rows(db, `SELECT id,itemId,fileKey,${files} FROM order_item_files WHERE itemId IN (SELECT id FROM order_items${byOrder})`, ids);
+  let total = 0;
+  for (const f of data.files) {
+    const obj = f.fileKey.startsWith("order-files/") && await env.DESIGNS?.get(f.fileKey);
+    check(obj, "An order attachment is unavailable. Restore the missing file before exporting.");
+    total += obj.size;
+    check(total < MAX_BYTES * 0.7, "Too much artwork for one file. Reduce records per package.");
+    const buf = await obj.arrayBuffer();
+    f.hash = await hex(buf);
+    f.content = encode(buf);
+    delete f.fileKey;
+  }
+  // If a selected row moved during the reads, do not issue a torn order.
+  const again = await rows(db, "SELECT seq FROM exchange_feed WHERE seq>? AND seq<=? ORDER BY seq", after, through);
+  check(again.length === changes.length, "Records changed during export. Try again.");
+  data.totals = totals(data);
+  return { file: await seal(pair,data), summary: summary(data) };
+}
+
+function totals(d) {
+  const t = { sales:0, tax:0, shipping:0, payments:0, refunds:0, disputes:0, fees:0, payouts:0 };
+  for (const o of d.orders) if (!o.voidedAt) {
+    t.sales += o.totalCents;
+    t.shipping += o.shippingCostCents - o.shippingDiscountCents;
+    t.tax += o.rushFeeTaxCents - o.discountTaxCents;
+  }
+  const valid = new Set(d.orders.filter(o=>!o.voidedAt).map(o=>o.orderId));
+  for (const i of d.items) if (valid.has(i.orderId) && !i.cancelDate) t.tax += i.taxCents;
+  for (const p of d.payments) if (!p.voidedAt) {
+    t[p.kind+"s"] += p.amountCents;
+    t.fees += p.feeCents;
+  }
+  for (const p of d.payouts) t.payouts += p.outgoing ? p.amountCents : -p.amountCents;
+  return t;
+}
+function summary(d) {
+  return { packageId:d.packageId, createdAt:d.createdAt, after:d.after, through:d.through, more:d.more,
+    requests:d.requests.length, orders:d.orders.length, payments:d.payments.length, files:d.files.length, products:d.products.length,
+    shops:d.shops.length, totals:d.totals };
+}
+
+const linkSql = "INSERT INTO exchange_links(kind,remote,local,revision) VALUES(?,?,?,?)";
+const placeholders = cols => fields(cols).map(()=>"?").join(",");
+const assignments = cols => fields(cols).map(k=>k+"=?").join(",");
+const same = (cols,a,b) => fields(cols).every(k=>a[k]===b[k]);
+
+async function receive(env, pair, body, actor) {
+  const db = env.DB, d = await open(pair,body.file,body.code);
+  check(body.op!=="sync" || body.expected===d.packageId,"Unexpected package.");
+  const report = summary(d);
+  check(d.currency === "USD" && Number.isSafeInteger(d.through) && d.through>d.after &&
+    d.changes.at(-1).seq === d.through && JSON.stringify(totals(d)) === JSON.stringify(d.totals) &&
+    Object.values(d.totals).every(Number.isSafeInteger), "Invalid package totals or position.");
+  if (d.through <= pair.cursor) return { duplicate:true, cursor:pair.cursor, summary:report };
+  check(d.after === pair.cursor, "Export again starting at desktop position " + pair.cursor + ". No records were applied.");
+  const statements = [], uploads = [], warnings = [];
+  const add = (sql,...args) => statements.push(db.prepare(sql).bind(...args));
+  const insert = (table,cols,r) => add(`INSERT INTO ${table}(${cols}) VALUES(${placeholders(cols)})`, ...values(cols,r));
+  const link = (kind,remote,local) => add(linkSql,kind,String(remote),String(local),d.through);
+  const mapped = async (kind,remote) => (await db.prepare("SELECT local FROM exchange_links WHERE kind=? AND remote=?").bind(kind,String(remote)).first())?.local;
+  const tz = await termsZone_(db);
+  // Check again inside the write transaction. A simultaneously closed period or
+  // second importer fails a constraint, rolling back every row and the cursor.
+  const closed = new Set((await rows(db,"SELECT month FROM closed_periods")).map(r=>r.month));
+  const months = new Set();
+  const period = date => {
+    const m = monthOf(date,tz);
+    check(/^\d{4}-\d{2}$/.test(m) && !closed.has(m), "Review the closed or invalid accounting period " + m + " before importing.");
+    months.add(m);
+  };
+  add("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND (peer IS NULL OR peer=?) THEN 1 ELSE -1 END WHERE id=1",
+    d.after,body.file.envelope[2]);
+  const shops = new Map();
+  for (const s of d.shops) {
+    const prior = await mapped("shop",s.orgId);
+    const id = prior || "web-" + (await hex(bytes(pair.workspace+"/"+s.orgId))).slice(0,14);
+    shops.set(s.orgId,id);
+    if (!prior) {
+      insert("orgs",shop+",subdomain",{...s,orgId:id,subdomain:id});
+      link("shop",s.orgId,id);
+    } else add("UPDATE orgs SET name=?,updatedAt=? WHERE orgId=?",s.name,s.updatedAt,id);
+  }
+  const mutable = fields(product).slice(2).join(",");
+  for (const p of d.products) {
+    add(`INSERT INTO products(${product}) VALUES(${placeholders(product)}) ON CONFLICT(orgId,productId) DO UPDATE SET ${fields(mutable).map(k=>k+"=excluded."+k).join(",")}`,
+      ...values(product,{...p,orgId:shops.get(p.orgId)}));
+  }
+  const existing = new Map();
+  report.newOrders = 0;
+  report.newPayments = 0;
+  report.newPayouts = 0;
+  for (const o of d.orders) {
+    const local = shops.get(o.orgId);
+    check(local && d.items.some(i=>i.orderId===o.orderId), "Missing shop or lines for " + o.orderId);
+    const prior = await db.prepare("SELECT * FROM orders WHERE orderId=?").bind(o.orderId).first();
+    if (!prior) {
+      period(o.placedAt);
+      for (const date of [o.shippedAt,o.completedAt]) if (date) period(date);
+      insert("orders", order+","+initial+",source",{...o,orgId:local,source:"web"});
+      link("order",o.orderId,o.orderId);
+      report.newOrders++;
+    } else {
+      check(await mapped("order",o.orderId) === o.orderId && prior.orgId===local &&
+        same(order.replace(","+facts,""),prior,{...o,orgId:local}), "Order conflict on " + o.orderId + ". Review the original sale.");
+      existing.set(o.orderId,prior);
+      if (!same(facts,o,prior)) add("UPDATE orders SET "+assignments(facts)+" WHERE orderId=?",...values(facts,o),o.orderId);
+    }
+  }
+  for (const i of d.items) {
+    const row = {...i, orgId:shops.get(i.orgId)};
+    if (existing.has(i.orderId)) {
+      const prior = await db.prepare("SELECT * FROM order_items WHERE id=?").bind(await mapped("item",i.id) || -1).first();
+      check(prior && same(item,prior,row), "Line conflict on " + i.orderId + ". No import was made.");
+    } else {
+      insert("order_items",item+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt",row);
+      add("INSERT INTO exchange_links(kind,remote,local,revision) SELECT 'item',?,MAX(id),? FROM order_items",String(i.id),d.through);
+    }
+  }
+  for (const f of d.files) {
+    const data = decode(f.content);
+    check(env.DESIGNS && await hex(data)===f.hash && /^[a-z0-9]{1,10}$/.test(f.fileExt) && d.items.some(i=>i.id===f.itemId),
+      "Missing or damaged artwork. Check the design storage and export again.");
+    const key = "order-files/hybrid/"+(await hex(bytes(f.id+"/"+f.hash))).slice(0,32)+"."+f.fileExt;
+    if (await mapped("file",f.id)) continue;
+    uploads.push({ key,data,name:f.fileName });
+    add(`INSERT INTO order_item_files(itemId,fileKey,${files}) VALUES((SELECT local FROM exchange_links WHERE kind='item' AND remote=?),?,${placeholders(files)})`,
+      String(f.itemId),key,...values(files,f));
+    link("file",f.id,String(f.id));
+  }
+  const stripe = await db.prepare("SELECT id FROM accounts WHERE type='stripe' AND active=1 ORDER BY id LIMIT 1").first();
+  check(stripe || !(d.payments.length || d.payouts.length), "Activate a Stripe balance account before importing.");
+  for (const p of d.payments) {
+    check(p.method==="card" && Number.isSafeInteger(p.amountCents) && Number.isSafeInteger(p.feeCents), "Only card transactions are supported.");
+    const id = await mapped("payment",p.id);
+    const prior = id && await db.prepare("SELECT * FROM order_payments WHERE id=?").bind(id).first();
+    if (prior && same(payment,prior,p)) continue;
+    period(p.receivedAt);
+    if (prior) {
+      period(prior.receivedAt);
+      check(same("orderId,amountCents,method,externalRef,kind",prior,p), "Conflicting payment on "+p.orderId);
+      // Late fees, corrected dates and failed refunds stay on the original processor row.
+      const updates = "receivedAt,feeCents,voidedAt,voidReason,shippingCents,note,reference";
+      add("UPDATE order_payments SET "+assignments(updates)+" WHERE id=?",...values(updates,p),id);
+      warnings.push("Payment correction on " + p.orderId);
+    } else {
+      check(!id && (!p.externalRef || !await db.prepare("SELECT 1 FROM order_payments WHERE externalRef=?").bind(p.externalRef).first()),
+        "Payment already recorded outside this exchange on " + p.orderId);
+      insert("order_payments", payment+",accountId",{ ...p,accountId:stripe.id });
+      add("INSERT INTO exchange_links(kind,remote,local,revision) SELECT 'payment',?,MAX(id),? FROM order_payments",String(p.id),d.through);
+      report.newPayments++;
+    }
+    if (p.kind!=="payment") warnings.push("Review " + p.kind + " on " + p.orderId + " before continuing production.");
+  }
+  for (const t of d.payouts) {
+    if (await mapped("payout",t.externalRef)) continue;
+    period(t.transferDate);
+    const bank = (await getMoneyDefaults(db)).payoutAccountId;
+    check(bank!==stripe.id && !!await db.prepare("SELECT 1 FROM accounts WHERE id=? AND active=1").bind(bank).first(), "Choose an active payout account.");
+    add("INSERT INTO account_transfers(transferDate,fromAccountId,toAccountId,amountCents,note,externalRef,createdAt,updatedAt) VALUES(?,?,?,?,?,?,?,?)",
+      t.transferDate,t.outgoing?stripe.id:bank,t.outgoing?bank:stripe.id,t.amountCents,"Stripe payout",t.externalRef,now(),now());
+    link("payout",t.externalRef,t.externalRef);
+    report.newPayouts++;
+  }
+  for (const r of d.requests) {
+    // A later payment can move the order to the next page. Keep its request visible.
+    insert("exchange_requests","requestId,orderId,message,createdAt",r);
+    warnings.push("Review request for " + r.orderId + " — " + r.message);
+  }
+  report.warnings = warnings;
+  if (body.op==="preview") return { summary:report };
+  check(body.op==="sync" || body.confirm === d.packageId, "Preview this package before importing.");
+  // Deterministic object names make retries safe. No database row references a
+  // missing upload, even if the process stops between file and database writes.
+  for (const f of uploads) await env.DESIGNS.put(f.key,f.data,{customMetadata:{name:f.name}});
+  // Verify actual ledger postings before committing the receipt.
+  add(`UPDATE exchange_pair SET applying=CASE WHEN EXISTS(
+    SELECT 1 FROM json_each(?) j LEFT JOIN exchange_links l ON l.kind='payment' AND l.remote=CAST(json_extract(j.value,'$.id') AS TEXT)
+    LEFT JOIN order_payments p ON p.id=l.local WHERE p.id IS NULL OR p.orderId<>json_extract(j.value,'$.orderId')
+    OR p.amountCents<>json_extract(j.value,'$.amountCents') OR p.feeCents<>json_extract(j.value,'$.feeCents')
+    OR p.voidedAt IS NOT json_extract(j.value,'$.voidedAt')) THEN -1 ELSE 1 END WHERE id=1`,JSON.stringify(d.payments));
+  add("INSERT INTO exchange_receipts(packageId,throughSeq,importedAt,actor,summary) VALUES(?,?,?,?,?)",d.packageId,d.through,now(),actor,JSON.stringify(report));
+  add(`UPDATE exchange_pair SET applying=0, peer=?, channel=?, cursor=CASE WHEN EXISTS(SELECT 1 FROM closed_periods WHERE month IN (${links})) THEN -1 ELSE ? END WHERE id=1`,
+    body.file.envelope[2],d.channel,JSON.stringify([...months]),d.through);
+  await db.batch(statements);
+  return { summary:report, cursor:d.through };
+}
+
+export async function exchange(env,body,actor) {
+  const db = env.DB, desktop = isDesktopEdition(env);
+  let pair = await pairOf(db);
+  if (!pair && body.op==="pair") {
+    await setupPair(db,desktop,body);
+    pair = await pairOf(db);
+  }
+  const side = desktop ? "desktop":"web";
+  check(!pair || pair.side===side,"This pairing belongs to another edition.");
+  if (body.op==="status" || body.op==="pair") {
+    if (!pair) return { side, paired:false };
+    const request = desktop ? { version:VERSION,workspace:pair.workspace,publicKey:pair.publicKey } : undefined;
+    const receipts = desktop ? await rows(db,"SELECT * FROM exchange_receipts ORDER BY throughSeq DESC LIMIT 10") : [];
+    const requests=desktop ? await rows(db,"SELECT * FROM exchange_requests WHERE reviewedAt IS NULL ORDER BY createdAt LIMIT 50") : [];
+    const {acknowledged,remoteUrl,minutes,lastSync,revoked}=pair;
+    return { side, paired:true, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
+  }
+  check(pair,"Pair these installations first.");
+  if (desktop && body.op==="review") {
+    await db.prepare("UPDATE exchange_requests SET reviewedAt=? WHERE requestId=?").bind(now(),body.id).run();
+    return {};
+  }
+  if (!desktop && body.op==="request") {
+    const id=crypto.randomUUID();
+    check(typeof body.message==="string" && body.message.trim() && body.message.length<=500 &&
+      await db.prepare("SELECT 1 FROM orders WHERE orderId=? AND isTest=0").bind(body.orderId).first(),"Enter an online order ID and a request up to 500 characters.");
+    await db.batch([db.prepare("INSERT INTO exchange_requests(requestId,orderId,message,createdAt) VALUES(?,?,?,?)").bind(id,body.orderId,body.message.trim(),now()),
+      db.prepare("INSERT INTO exchange_feed(kind,ref) VALUES('request',?)").bind(id)]);
+    return {};
+  }
+  if (!desktop && body.op==="revoke" && body.confirm===true) {
+    await db.prepare("UPDATE exchange_pair SET revoked=1 WHERE id=1").run();
+    return {};
+  }
+  check(!pair.revoked,"Device revoked. Do not send more files to this desktop.");
+  if (desktop && body.op==="connect") {
+    check(pair.peer && [0,5,15,30,60].includes(body.minutes),"Finish the first manual import and choose a supported interval.");
+    const url=body.minutes ? new URL(body.url) : null;
+    check(!url || (url.protocol==="https:" && !url.username && !url.password && url.pathname==="/" && !url.search && !url.hash),
+      "Use the HTTPS address of the web admin home page.");
+    await db.prepare("UPDATE exchange_pair SET remoteUrl=?,minutes=? WHERE id=1").bind(url?.origin || "",body.minutes).run();
+    return {};
+  }
+  if (desktop && body.op==="sync") return sync(env,pair,actor);
+  if (desktop && body.op==="return") {
+    const back=await returning(db,pair,body.after);
+    return {file:await channel(pair,"return",back),through:back.through,more:back.more,count:back.updates.length};
+  }
+  if (!desktop && body.op==="accept") return acceptReturn(db,pair,await channel(pair,"return",body.file,true));
+  if (!desktop && body.op==="export") return makePackage(env,pair,body);
+  check(desktop && ["preview","import"].includes(body.op), "That operation belongs to the other installation.");
+  return receive(env,pair,body,actor);
+}
+
+// The first signed import provisions a random channel key inside the sealed package.
+// Bind each message to its purpose and workspace, including manual vs network use.
+async function channel(pair, purpose, value, decrypt=false) {
+  check(pair.channel && !pair.revoked, "This device is disconnected. Check the pairing on the web.");
+  const key = await crypto.subtle.importKey("raw",decode(pair.channel),"AES-GCM",false,["encrypt","decrypt"]);
+  const iv = decrypt ? decode(value.iv) : crypto.getRandomValues(new Uint8Array(12));
+  const alg = {name:"AES-GCM",iv,additionalData:bytes(JSON.stringify([VERSION,pair.workspace,purpose]))};
+  if (decrypt) return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(alg,key,decode(value.data))));
+  return {iv:encode(iv),data:encode(await crypto.subtle.encrypt(alg,key,bytes(JSON.stringify(value))))};
+}
+
+const statusFields = "manufacturedAt,readyForPickupAt,shippedAt,deliveredAt,completedAt,trackingNumber";
+async function returning(db,pair,after) {
+  check(Number.isSafeInteger(after) && after>=0, "Enter the return position shown on the web.");
+  const updates = await rows(db,`SELECT f.seq,o.orderId,${statusFields} FROM exchange_feed f JOIN orders o ON o.orderId=f.ref
+    WHERE f.kind='status' AND f.seq>? ORDER BY f.seq LIMIT 26`,after);
+  const more=updates.length>25;
+  if (more) updates.pop();
+  return {after,through:updates.at(-1)?.seq ?? after,updates,more,receipt:pair.cursor,sent:Date.now()};
+}
+
+async function acceptReturn(db,pair,data) {
+  const {after,through,updates,receipt} = data;
+  check([after,through,receipt].every(n=>Number.isSafeInteger(n)&&n>=0) && through>=after &&
+    updates.length<=25 && (updates.at(-1)?.seq ?? after)===through, "Invalid receipt.");
+  check(after<=pair.cursor,"Export again from web return position "+pair.cursor+".");
+  if (through<=pair.cursor && receipt<=pair.acknowledged) return {duplicate:true,cursor:pair.cursor};
+
+  const statements=[db.prepare("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND revoked=0 THEN 1 ELSE -1 END WHERE id=1").bind(pair.cursor)];
+  // Never call fulfillment actions here. Those also consume stock and send mail.
+  if (through>pair.cursor) for (const u of updates) {
+    if (u.seq<=pair.cursor) continue;
+    check(await db.prepare("SELECT 1 FROM orders WHERE orderId=? AND isTest=0").bind(u.orderId).first(),
+      "Unknown online order. Check the backup and pairing.");
+    statements.push(db.prepare("UPDATE orders SET "+assignments(statusFields)+" WHERE orderId=?")
+      .bind(...values(statusFields,u),u.orderId));
+  }
+  statements.push(db.prepare("UPDATE exchange_pair SET applying=0,cursor=MAX(cursor,?),acknowledged=MAX(acknowledged,?),lastSync=? WHERE id=1")
+    .bind(through,receipt,now()));
+  await db.batch(statements);
+  return {cursor:Math.max(pair.cursor,through)};
+}
+
+// No admin cookie on this route. Only a fresh, authenticated desktop request
+// can fetch a sealed page or submit the narrow return projection.
+export async function transport(env,file) {
+  const pair=await pairOf(env.DB);
+  check(pair?.side==="web" && !isDesktopEdition(env),"Connect to the paired web installation.");
+  const data=await channel(pair,"pull",file,true);
+  check(Math.abs(Date.now()-data.sent)<300000,"Check the clocks on both installations.");
+  const applied=await acceptReturn(env.DB,pair,data);
+  const next=await env.DB.prepare("SELECT 1 FROM exchange_feed WHERE seq>? LIMIT 1").bind(data.receipt).first();
+  const page=next ? await makePackage(env,pair,{after:data.receipt,size:25}) : {};
+  return {file:page.file,proof:await channel(pair,"reply",{nonce:file.iv,cursor:applied.cursor,id:page.summary?.packageId || ""})};
+}
+
+async function sync(env,pair,actor) {
+  const db=env.DB;
+  check(pair.remoteUrl && pair.minutes,"Enable automatic exchange first.");
+  const lease=Date.now()+120000;
+  const got=await db.prepare("UPDATE exchange_pair SET lease=? WHERE id=1 AND lease<? AND remoteUrl=? AND minutes>0 RETURNING id")
+    .bind(lease,Date.now(),pair.remoteUrl).first();
+  check(got,"Exchange already in progress or paused.");
+  try {
+    const back=await returning(db,pair,pair.acknowledged);
+    const file=await channel(pair,"pull",back);
+    const res=await fetch(pair.remoteUrl+"/api/orders",{method:"POST",redirect:"error",signal:AbortSignal.timeout(60000),
+      headers:{"content-type":"application/json",origin:pair.remoteUrl},body:JSON.stringify({action:"hybridExchange",op:"pull",file})});
+    check(res.ok,"Check the web address, clock and device authorization. Manual exchange remains available.");
+    const reply=await res.json();
+    const proof=await channel(pair,"reply",reply.proof,true);
+    check(proof.nonce===file.iv && proof.cursor>=back.through && !!proof.id===!!reply.file,"Invalid reply.");
+    const result=reply.file ? await receive(env,pair,{file:reply.file,op:"sync",expected:proof.id},actor) : {};
+    await db.prepare("UPDATE exchange_pair SET acknowledged=MAX(acknowledged,?),lastSync=? WHERE id=1").bind(proof.cursor,now()).run();
+    return {...result,more:!!(back.more || result.summary?.more || result.summary)};
+  } finally {
+    await db.prepare("UPDATE exchange_pair SET lease=0 WHERE lease=?").bind(lease).run();
+  }
+}

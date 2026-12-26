@@ -9,6 +9,7 @@
 // sends nothing, and counts as done for the day (progress isn't saved, so the first roll-up after email
 // is set up reports everything since).
 
+import { exchangeSide } from "../_lib/exchangePolicy.js";
 import { jsonResponse } from "../_lib/http.js";
 import { timingSafeEqual } from "../_lib/adminAuth.js";
 import { rateLimited, rateLimitResponse } from "../_lib/rateLimit.js";
@@ -54,6 +55,9 @@ export async function onRequestPost({ request, env }) {
 // scheduled try done there, so a failure after the send can't make a retry send it twice).
 // `onChecksLeft`: called when the tracking checks stopped before they were done (a run may make only so many database queries).
 export async function runDailyDigest(env, trigger = "manual", { onSent, onChecksLeft } = {}) {
+  // Delivery checks, supplier polling and recurring expenses belong to desktop.
+  if (typeof exchangeSide === "function" && env.DB && await exchangeSide(env.DB) === "web")
+    return new Response(JSON.stringify({ status: "ok", skipped: "desktop" }), { headers: { "Content-Type": "application/json" } });
   const record = async (fields) => {
     try { await setDigestRun(env.DB, { at: new Date().toISOString(), trigger, ...fields }); }
     catch (e) { console.error("Could not record the roll-up run:", e); }

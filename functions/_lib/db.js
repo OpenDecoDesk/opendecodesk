@@ -4915,14 +4915,17 @@ const _listMem = new Map();   // "<ns>/<name>" → { version, data }
 const listCacheKey_ = (ns, name, version) => "https://list-cache.internal/" + ns + "/" + name + "/v" + version;
 
 // { ns, versions: { blanks: n, … } }, or null on a database without the table (not yet migrated).
-export async function listCacheVersions_(db) {
+export async function listCacheVersions_(db, ownership = false) {
   let rows;
-  try { rows = (await db.prepare("SELECT name, version FROM list_cache_versions").all()).results || []; }
+  // A write already checks these versions. Get its ownership gate in the same
+  // statement, while keeping the cached list keys independent of pairing.
+  const side = ownership ? ", (SELECT side FROM exchange_pair WHERE id=1) AS splitSide" : "";
+  try { rows = (await db.prepare("SELECT name, version" + side + " FROM list_cache_versions").all()).results || []; }
   catch (e) { if (/no such table/i.test(String(e && e.message))) return null; throw e; }
   const versions = {};
   let ns = null;
   for (const r of rows) { if (r.name === "_ns") ns = String(r.version); else versions[r.name] = Number(r.version); }
-  return ns ? { ns, versions } : null;
+  return ns ? { ns, versions, ...(ownership ? { splitSide: rows[0].splitSide || "" } : {}) } : null;
 }
 
 // { version, data } for one list, from memory, the Cache API or D1 (and then kept in both). `state` is

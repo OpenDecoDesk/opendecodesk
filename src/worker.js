@@ -33,6 +33,7 @@ import * as download from "../functions/api/download.js";
 import * as estimate from "../functions/api/estimate.js";
 import * as imageProxy from "../functions/api/image-proxy.js";
 import * as invoice from "../functions/api/invoice.js";
+import { exchangeSide } from "../functions/_lib/exchangePolicy.js";
 import * as orders from "../functions/api/orders.js";
 import * as receipt from "../functions/api/receipt.js";
 import * as shipping from "../functions/api/shipping.js";
@@ -157,6 +158,11 @@ export async function handleRequest(request, env, ctx) {
     // anything that still reaches us (an unknown /api/ path) is a 404.
     return text("Not found", 404);
   }
+  // Separate endpoints can also authorize a chargeable shipping label,
+  // commit a quote or send a job to a production machine.
+  if (["shippo-label","agent","estimate","verify","upload-verify"].includes(match[1]) &&
+      typeof exchangeSide === "function" && env.DB && await exchangeSide(env.DB) === "web")
+    return apiHeaders_(Response.json({ status: "error", message: "Managed on the paired desktop." }, { status: 403 }));
   const handler = handlerFor(mod, request.method);
   if (!handler) return text("Method not allowed", 405);
   // One view of the database for the whole request: the settings are read once and reads asked for together are one query,
@@ -272,6 +278,7 @@ const HOUR_REQUESTS = 38, HOUR_QUERIES_KEPT = 4;
 const HOUR_SHARES = { blanks: 10, deliveries: 20 };   // lookups
 const HOUR_BLANKS_LEAVE = 28;                          // queries: a label just picked up takes about 20 to mark shipped and email
 async function finishTrackingChecks_(env) {
+  if (typeof exchangeSide === "function" && env.DB && await exchangeSide(env.DB) === "web") return { more: false };
   const out = { requests: 0, more: false }, waiting = {}, keep = HOUR_QUERIES_KEPT, dueOnly = true;
   const run = async (what, check, share, keepBack = keep) => {
     const limit = Math.min(share, HOUR_REQUESTS - out.requests);

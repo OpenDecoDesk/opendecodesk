@@ -1,0 +1,92 @@
+// Signed-in UI and real Worker requests against two installations.
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const { JSDOM } = require("jsdom");
+const { createD1 } = require("./testlib/d1-shim");
+const { countD1,startWorker } = require("./testlib/query-count");
+const { seedSession } = require("./testlib/platform-db");
+
+async function install(desktop) {
+  const db = await createD1();
+  db.execFile(fs.readFileSync("schema.sql","utf8"));
+  const worker = await startWorker();
+  const token = "sess_"+"a".repeat(48), staff="sess_"+"b".repeat(48);
+  const until = new Date(Date.now()+3600000).toISOString();
+  await seedSession(db,token,until);
+  await seedSession(db,staff,until,{role:"manager",email:"manager@example.com"});
+  const env = {DB:countD1(db),ROOT_DOMAIN:"example.com",EDITION:desktop?"desktop":"web",PROXY_ADMIN_PASSPHRASE:"local-test-only"};
+  const send=(body,cookie=token)=>worker.send(env,(desktop?"http://localhost":"https://admin.example.com")+"/api/orders",
+    {body,headers:{Cookie:"__Host-odd_admin="+cookie}});
+  const status = {action:"hybridExchange",op:"status"};
+  assert.equal((await send(status,staff)).status,403);
+  const api=async body=>{
+    const r=await send(body);
+    assert.equal(r.status,200,JSON.stringify(r.body).slice(0,160));
+    return r.body;
+  };
+  const dom=new JSDOM("<main></main>"), doc=dom.window.document, saved=[];
+  const url={createObjectURL(blob){saved.push(blob);return "blob:test";},revokeObjectURL(){}};
+  dom.window.HTMLAnchorElement.prototype.click=()=>{};
+  const render=new Function("document","adminApi_","URL","location","showToast","setTimeout",
+    fs.readFileSync("public/admin-exchange.js","utf8")+"\nreturn renderExchange_;")(doc,api,url,{reload(){}},()=>{},f=>f());
+  const app=doc.querySelector("main");
+  await render(app);
+  const input=type=>app.querySelector("input[type="+type+"]");
+  async function click(name) {
+    const button=[...app.querySelectorAll("button")].find(b=>b.textContent===name);
+    assert.ok(button,app.textContent.slice(-300));
+    await button.onclick();
+  }
+  function select(data) {
+    Object.defineProperty(input("file"),"files",{configurable:true,value:[{size:120,text:async()=>JSON.stringify(data)}]});
+  }
+  return {app,db,send,api,input,click,select,code:()=>app.querySelector("code")?.textContent,
+    file:async()=>JSON.parse(await saved.pop().text()),close:()=>dom.window.close()};
+}
+(async()=>{
+  const local=await install(true), online=await install(false);
+  online.db._raw.exec(`
+    INSERT INTO orgs(orgId,subdomain,name,createdAt,updatedAt) VALUES('club','club','Club','t','t');
+    INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,totalCents,subtotalCents) VALUES('WEB1','club','Pat','','2026-03-18',500,500);
+    INSERT INTO order_items(orderId,orgId,name,type,lineTotalCents,unitPriceCents) VALUES('WEB1','club','Scarf','shirt',500,500);`);
+  await local.click("Prepare pairing file");
+  assert.match(local.app.textContent,/Confirm the ownership/);
+  local.input("checkbox").checked=true;
+  await local.click("Prepare pairing file");
+  await local.click("Save desktop pairing file");
+  online.select(await local.file());
+  online.input("text").value=local.code();
+  online.input("checkbox").checked=true;
+  await online.click("Enable hybrid exchange");
+  assert.equal((await online.api({action:"listOrgs"})).splitSide,"web");
+  for(const action of ["getAccountantExport","recordRefund","createLocalSale","bulkSetFulfillmentStage","buyGiftCard"]) {
+    const r=await online.send({action});
+    assert.equal(r.status,403,action);
+    assert.match(r.body.message,/paired desktop/);
+  }
+  assert.equal((await online.send({paymentMethod:"Cash"})).status,403);
+  await online.click("Prepare export");
+  await online.click("Download encrypted file");
+  const pkg=await online.file();
+  local.select(pkg);
+  local.input("text").value=online.code();
+  await local.click("Preview import");
+  assert.match(local.app.textContent,/1 new orders/);
+  await local.click("Import and record receipt");
+  assert.match(local.app.textContent,/position 2/);
+  local.select(pkg);
+  await local.click("Preview import");
+  assert.match(local.app.textContent,/Already imported/);
+  const board=await local.api({action:"getBoardOrders"});
+  assert.equal(board.orders[0].orderId,"WEB1");
+  assert.equal((await online.send({action:"hybridExchange",op:"import",file:pkg})).status,400);
+  assert.equal((await online.send({action:"hybridExchange",op:"pull",file:{}})).status,403);
+  local.db._raw.exec("UPDATE orders SET shippedAt='2026-03-16',trackingNumber='TRK' WHERE orderId='WEB1'");
+  await local.click("Save return file");
+  online.select(await local.file());
+  await online.click("Apply receipt and status");
+  assert.match(online.app.textContent,/Desktop confirmed through 2/);
+  assert.equal(online.db.q("SELECT trackingNumber FROM orders")[0].trackingNumber,"TRK");
+  local.close(); online.close();
+  console.log("Admin-only web to desktop exchange, receipt, replay and board: true");
+})().catch(e=>{console.error(e);process.exitCode=1});

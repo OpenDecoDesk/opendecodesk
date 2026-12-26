@@ -171,6 +171,68 @@ const { createHash } = require("node:crypto");
   assert.equal(deleted.filter(k => k.includes("/objects/")).length, 1);
   assert.ok(deleted[0].includes("/snapshots/") && deleted[1] === next.inventory && deleted.at(-1).includes("/objects/"));
   assert.ok(saved.has(first.inventory) && saved.has(preview.inventory));
+  // Persist the first failure across runners and stop reporting success at the exact week boundary.
+  const marker = "shop/files/cleanup-status.json";
+  assert.equal(JSON.parse(saved.get(marker)).since, null);
+  const orphan = "shop/files/objects/" + "c".repeat(64) + "/" + "d".repeat(64);
+  saved.set(orphan, Buffer.from("unreferenced"));
+  const beforeFailures = deleted.length;
+  const interruptedRead = (kind, code) => {
+    let attempts = 0;
+    const runner = storage(env, async (url, init) => {
+      const u = new URL(url);
+      const matches = kind === "scan" ? u.searchParams.get("prefix") === "shop/files/snapshots/" :
+        u.pathname.includes("/files/snapshots/");
+      if (init.method === "GET" && matches) {
+        attempts++;
+        if (code === "timeout") throw new DOMException("Timed out", "TimeoutError");
+        return new Response("", { status: code });
+      }
+      return send(url, init);
+    }, async () => {});
+    return { runner, count: () => attempts };
+  };
+  for (const [kind, code, day] of [["scan", 429, "02"], ["read", 503, "03"], ["read", "timeout", "04"]]) {
+    const { runner, count } = interruptedRead(kind, code);
+    const result = await runner.backup("shop", "2027-04-" + day + "T030000Z");
+    assert.equal(count(), 4);
+    assert.equal(result.retention.status, "unfinished");
+    assert.ok(saved.has(result.inventory));
+    if (kind === "read") assert.match(result.retention.warning, /Cannot read inventory/);
+    assert.equal(JSON.parse(saved.get(marker)).since, "2027-04-02T030000Z");
+  }
+  await assert.rejects(interruptedRead("read", 403).runner.backup("shop", "2027-04-05T030000Z"), /Retention failed.*403/);
+  status = 503;
+  assert.equal((await blocked.backup("shop", "2027-04-09T025959Z")).retention.status, "unfinished");
+  await assert.rejects(blocked.backup("shop", "2027-04-09T030000Z"), /File backup saved.*7 days.*503/);
+  assert.ok(saved.has("shop/files/snapshots/2027-04-09T030000Z.json.gz"));
+  env.R2_FILE_RETENTION = "preview";
+  assert.equal((await interruptedRead("scan", 503).runner.backup("shop", "2027-04-10T030000Z")).retention.status, "unfinished");
+  env.R2_FILE_RETENTION = "off";
+  await client.backup("shop", "2027-04-11T030000Z");
+  assert.equal(JSON.parse(saved.get(marker)).since, "2027-04-02T030000Z");
+  assert.equal(deleted.length, beforeFailures);
+  env.R2_FILE_RETENTION = "apply";
+  await assert.rejects(interruptedRead("scan", 429).runner.backup("shop", "2027-04-12T030000Z"), /7 days.*429/);
+  await client.backup("shop", "2027-04-13T030000Z");
+  assert.ok(!saved.has(orphan));
+  assert.equal(JSON.parse(saved.get(marker)).since, null);
+  assert.equal((await interruptedRead("read", 503).runner.backup("shop", "2027-04-14T030000Z")).retention.status, "unfinished");
+  assert.equal(JSON.parse(saved.get(marker)).since, "2027-04-14T030000Z");
+  const previous = saved.get(marker);
+  for (const [i, value] of ["broken", '{"since":""}', '{"since":"2099-12-31T000000Z"}'].entries()) {
+    saved.set(marker, Buffer.from(value));
+    await assert.rejects(client.backup("shop", "2027-04-15T03000" + i + "Z"), /File backup saved.*Cannot track cleanup/);
+    assert.equal(saved.get(marker).toString(), value);
+  }
+  saved.set(marker, previous);
+  for (const method of ["GET", "PUT"]) {
+    const unavailable = storage(env, (url, init) => url.endsWith(marker) && init.method === method ?
+      new Response("", { status: 503 }) : send(url, init), async () => {});
+    await assert.rejects(unavailable.backup("shop", "2027-04-16T03000" + (method === "GET" ? 0 : 1) + "Z"),
+      /File backup saved.*Cannot track cleanup.*503/);
+    assert.equal(saved.get(marker), previous);
+  }
   delete env.R2_FILE_RETENTION; // shell fixture exercises the default, without cleanup
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "odd-restore-"));
   try {
@@ -265,6 +327,7 @@ const { createHash } = require("node:crypto");
             return Response.json({success:true});
           }
           if (init.method === "DELETE") return new Response("", { status: 503 });
+          if (key === "shop/files/cleanup-status.json" && !inventories.has(key)) return new Response("", { status: 404 });
           if (inventories.has(key)) return new Response(inventories.get(key));
           if (pathname.endsWith("/objects")) {
             const result = [];
@@ -304,8 +367,10 @@ fi
       const invalid = invoke("", { R2_FILE_RETENTION: "apply ", GITHUB_ACTIONS: "true" });
       assert.equal(invalid.status, 0, invalid.stderr);
       assert.match(invalid.stderr, /::warning::File backup saved.*R2_FILE_RETENTION.*"apply ".*Cleanup skipped/);
+      assert.ok(invalid.stderr.includes("/docs/file-retention.md"));
       const interrupted = invoke("", { R2_FILE_RETENTION: "apply", GITHUB_ACTIONS: "true" });
       assert.equal(interrupted.status, 0, interrupted.stderr);
+      assert.ok(interrupted.stderr.includes("/docs/file-retention.md"));
       assert.match(interrupted.stderr, /::warning::File backup saved.*Cleanup unfinished.*503/);
       fs.writeFileSync(events, "");
       const result = invoke("");

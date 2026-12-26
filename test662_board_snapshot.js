@@ -97,7 +97,8 @@ const { getBoardOrders, touchOrderPresence, setTrackingNumbers, approvePendingDe
   const prior = known;
   sql("DELETE FROM order_items");
   assert.deepEqual((await load()).orders, []);
-  assert.notEqual(known.key, prior.key);
+  assert.equal(known.key, prior.key);
+  assert.ok(known.gen > prior.gen);
   // A rolling window must expire earlier than the hourly reconciliation.
   const end = Date.now() + 60000;
   const closedAt = new Date(end - 86400000).toISOString();
@@ -107,7 +108,7 @@ const { getBoardOrders, touchOrderPresence, setTrackingNumbers, approvePendingDe
   assert.equal((await load({ cancelledDays: 1 })).snapshot.until, end);
   // Rolling deploy: the old database has no snapshot table or triggers.
   for (const t of db.q("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'board_%'")) sql("DROP TRIGGER " + t.name);
-  sql("DROP TABLE board_snapshot");
+  sql("DROP TABLE board_changes; DROP TABLE board_state;");
   assert.deepEqual((await load()).orders, []);
   console.log("Board snapshots, expiry, trigger counts and pre-migration fallback: true");
 })();

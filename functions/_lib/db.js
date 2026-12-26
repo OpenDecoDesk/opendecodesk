@@ -13680,21 +13680,26 @@ export async function getBlankStockCoverage(db, orderIds) {
   return out;
 }
 
-// Sets blanksInStock on the orders whose waiting blanks are all on the shelf, so the Orders list and the board offer
-// Use blanks from stock instead of ordering them. Served soonest due first across every waiting order (the Run order
-// page's rule), so two orders are never both told the same stock is theirs. `waits(o)` picks which of `orders` could be
-// waiting: with none, nothing is read. Only a hint: a failure leaves the orders as they were.
+// The orders whose waiting blanks are all on the shelf. Served soonest due first across every waiting order (the Run order
+// page's rule), so two orders are never both told the same stock is theirs.
+export async function blanksInStockIds(db) {
+  const { results } = await db.prepare(
+    `SELECT o.orderId FROM orders o WHERE ${(await claimsStockSql_(db))()} AND o.isTest = 0 AND o.voidedAt IS NULL AND o.blankOrderedAt IS NULL
+       AND o.manufacturedAt IS NULL AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL
+     ORDER BY (o.dueDate IS NULL), o.dueDate, o.placedAt`).all();
+  const cov = await getBlankStockCoverage(db, results.map(r => r.orderId));
+  return Object.keys(cov).filter(id => cov[id].covered);
+}
+// Sets blanksInStock on those of `orders`, so the Orders list and the board offer Use blanks from stock instead of
+// ordering them. `waits(o)` picks which of `orders` could be waiting: with none, nothing is read. Only a hint: a failure
+// leaves the orders as they were.
 export async function markBlanksInStock(db, orders, waits = o => o.needsBlanks !== false && !o.blankOrderedAt && !o.manufacturedAt
   && !o.shippedAt && !o.deliveredAt && !o.completedAt && !o.voidedAt && !o.isTest && workCleared(o)) {
   const want = (orders || []).filter(o => o && waits(o));
   if (!want.length) return orders;
   try {
-    const { results } = await db.prepare(
-      `SELECT o.orderId FROM orders o WHERE ${(await claimsStockSql_(db))()} AND o.isTest = 0 AND o.voidedAt IS NULL AND o.blankOrderedAt IS NULL
-         AND o.manufacturedAt IS NULL AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL
-       ORDER BY (o.dueDate IS NULL), o.dueDate, o.placedAt`).all();
-    const cov = await getBlankStockCoverage(db, results.map(r => r.orderId));
-    for (const o of want) if (cov[o.orderId] && cov[o.orderId].covered) o.blanksInStock = true;
+    const covered = new Set(await blanksInStockIds(db));
+    for (const o of want) if (covered.has(o.orderId)) o.blanksInStock = true;
   } catch (e) { console.error("blank stock check failed:", e); }
   return orders;
 }
@@ -22651,22 +22656,49 @@ function boardStepAt_(o) {
   return at.length ? at.reduce((a, b) => (timeFloor_(b) > timeFloor_(a) ? b : a)) : "";
 }
 
-// Read the token BEFORE the cards. A concurrent edit removes it, so even a write halfway through
-// loading can't make the next poll reuse stale cards. Multiple readers can share the new token.
-async function boardSnapshot_(db) {
-  const sql = `SELECT token,
+// What an open board needs to know before it reads (migrations/0141): the token that stands for everything able to
+// change any card, the versions of the blank and shop lists, and `changed`: whether an order was noted since `since` (the
+// gen the caller's cards are from). Null before the migration, and while the code before it still runs.
+async function boardState_(db, since) {
+  const read = () => db.prepare(`SELECT token, gen, floor, markAt,
       (SELECT version FROM list_cache_versions WHERE name='blanks') AS blanks,
-      (SELECT version FROM list_cache_versions WHERE name='orgs') AS orgs
-    FROM board_snapshot WHERE id=1`;
+      (SELECT version FROM list_cache_versions WHERE name='orgs') AS orgs,
+      EXISTS (SELECT 1 FROM board_changes WHERE gen >= ?) AS changed
+    FROM board_state WHERE id=1`).bind(since).first();
   try {
-    const current = await db.prepare(sql).first();
+    const current = await read();
     if (current) return current;
-    await db.prepare("INSERT OR IGNORE INTO board_snapshot(id,token) VALUES(1,hex(randomblob(16)))").run();
-    return await db.prepare(sql).first();
+    // A new token starts above every gen still noted, so nothing noted for an earlier one is taken for its own.
+    await db.prepare(`INSERT OR IGNORE INTO board_state(id, token, gen, floor, mark, markAt)
+      SELECT 1, hex(randomblob(16)), g, g, g, ? FROM (SELECT COALESCE(MAX(gen), 0) + 1 AS g FROM board_changes)`).bind(Date.now()).run();
+    return await read();
   } catch (e) {
     if (/no such table/i.test(String(e && e.message))) return null; // rolling deployment
     throw e;
   }
+}
+// The gen the cards about to be read are from. Taken BEFORE reading them: a change committed by now is in the cards, and
+// a later one is noted under this gen or a newer one, so the next check finds it. A new gen only when the current one has
+// changes; without one, the caller is told of those again at worst, never too few. Two boards may share a gen.
+async function boardGen_(db, state) {
+  const { results } = await db.prepare(`UPDATE board_state SET gen = gen + 1
+    WHERE id = 1 AND token = ? AND EXISTS (SELECT 1 FROM board_changes c WHERE c.gen = board_state.gen) RETURNING gen`).bind(state.token).all();
+  return results && results.length ? Number(results[0].gen) : Number(state.gen);
+}
+// More changed orders than this (a bulk edit, an import) and every card is read instead.
+const BOARD_CHANGES_MAX_ = 100;
+const BOARD_FULL_MS_ = 3600000;   // every card is read again at least this often
+// Drops notes no board can still need: at most once an hour, with a board's full read (the hourly job has no queries to
+// spare on the Free plan). `floor` becomes the gen at the last clean-up, an hour ago or more, and cards kept up since
+// before then have had their hour. A failure leaves them for the next time.
+async function dropOldBoardChanges_(db, state, now) {
+  if (now - Number(state.markAt) < BOARD_FULL_MS_) return;
+  try {
+    await db.batch([
+      db.prepare("UPDATE board_state SET floor = mark, mark = gen, markAt = ? WHERE id = 1 AND token = ? AND markAt = ?").bind(now, state.token, Number(state.markAt)),
+      db.prepare("DELETE FROM board_changes WHERE gen < (SELECT floor FROM board_state WHERE id = 1)"),
+    ]);
+  } catch (e) { console.error("Dropping the board's old notes failed:", e); }
 }
 
 // The board's cards (orders.js getBoardOrders): one page of open orders in keepOpenOrdersSql_ priority order.
@@ -22683,6 +22715,11 @@ async function boardSnapshot_(db) {
 //          rushPayBy, blankEstDelivery, ownLines, ownWaiting, designsMissing, verification, verificationSentAt, pickup,
 //          source, and only with `money`: total, balanceDue, rushFee (dollars), and only with `presence` ({ userId }: the
 //          caller): openBy: [{ name, mode }] — the others who had the order open within the last 2 minutes }
+// `poll` (an open board's check) with `known`, the `snapshot` of the answer its cards came from: { unchanged, openBy } when
+// they still stand. With `delta` too: { delta: true, orders, gone, openBy, stock } — only the cards of orders that changed,
+// the changed ones that no longer belong on this board, and whether the in-stock notes need reading again (one order's
+// change can free or take another's blanks). Anything that could change every card, more than one page of open orders, a
+// new day or an hour gone by: every card.
 const BOARD_ORDERS_MAX_ = 1500;   // board.js BOARD_ORDERS_MAX keeps the same value (db.js can't import it)
 const BOARD_NOT_READY_ = "The Orders board needs the database's latest updates (npm run db:migrate).";
 export async function getBoardOrders(db, opts = {}) {
@@ -22696,20 +22733,30 @@ export async function getBoardOrders(db, opts = {}) {
   const limit = Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, BOARD_ORDERS_MAX_) : BOARD_ORDERS_MAX_;
   if (ids && !ids.length) return { orders: [], more: false, asOf: new Date().toISOString() };
   const presence = opts.presence && typeof opts.presence === "object" ? opts.presence : null;
-  const snapshot = !ids && opts.poll ? await boardSnapshot_(db) : null;
+  const known = opts.known && typeof opts.known === "object" ? opts.known : {};
+  const since = Number.isSafeInteger(known.gen) && known.gen > 0 ? known.gen : 0;
+  const state = !ids && opts.poll ? await boardState_(db, since) : null;
   const givenDay = isRealDay(String(opts.today || ""));   // anything else: the business's own day
   const today = givenDay ? opts.today : dateInTimeZone(new Date(), await termsZone_(db));
   // Refresh the two-minute presence window independently of the cards. Even the
   // order of two viewers can change on each heartbeat.
-  const active = snapshot && presence ? await orderPresenceBy_(db, null, [], presence.userId) : null;
+  const active = state && presence ? await orderPresenceBy_(db, null, [], presence.userId) : null;
   const stamp = {};
-  if (snapshot) {
-    const key = await sha256Hex_(JSON.stringify([snapshot, today, money, orgIds, limit, openOffset, dueThrough, completedDays,
+  let changed = null;   // only these orders' cards
+  if (state) {
+    const key = await sha256Hex_(JSON.stringify([state.token, state.orgs, today, money, orgIds, limit, openOffset, dueThrough, completedDays,
       cancelledDays, opts.viewId, presence]));
-    const now = Date.now(), known = opts.known;
-    if (known && known.key === key && Number.isFinite(known.until) && now < known.until)
+    const now = Date.now();
+    const usable = known.key === key && Number.isFinite(known.until) && now < known.until && since >= Number(state.floor) && since <= Number(state.gen);
+    if (usable && !Number(state.changed) && known.blanks === state.blanks)
       return { unchanged: true, asOf: new Date(now).toISOString(), openBy: active };
-    stamp.snapshot = { key, until: now + 3600000 }; // periodic full reconciliation
+    const gen = await boardGen_(db, state);
+    if (usable && opts.delta === true && known.whole === true) {
+      const { results } = await db.prepare(`SELECT DISTINCT orderId FROM board_changes WHERE gen >= ? LIMIT ${BOARD_CHANGES_MAX_ + 1}`).bind(since).all();
+      if (results.length <= BOARD_CHANGES_MAX_) changed = results.map(r => r.orderId);
+    }
+    if (!changed) await dropOldBoardChanges_(db, state, now);
+    stamp.snapshot = { key, gen, blanks: state.blanks, until: changed ? known.until : now + BOARD_FULL_MS_, whole: true };
   }
   const [stage, nb, dg, og, pod, n30] = await Promise.all([stageSql_(db), noBlankLine_(db), digitalLine_(db), ownGarmentSql_(db),
     hasPayOnDeliveryColumn_(db), hasNet30Column_(db)]);
@@ -22729,32 +22776,52 @@ export async function getBoardOrders(db, opts = {}) {
       (SELECT MAX(i.cancelDate) FROM order_items i WHERE i.orderId = o.orderId) AS lastCancelAt
       ${money ? `, ${ORDER_AMOUNT_COLS_}, ${balanceReceivedSql_("o.orderId", "o.taxMode")} AS receivedCents` : ""}`;
   const shop = orgIds ? " AND o.orgId IN (SELECT value FROM json_each(?))" : "", shopBind = orgIds ? [JSON.stringify(orgIds)] : [];
-  const since = (n) => new Date(Date.now() - n * 864e5).toISOString();
+  const ago = (n) => new Date(Date.now() - n * 864e5).toISOString();
+  const byId = (list) => read("+o.isTest = 0 AND o.orderId IN (SELECT value FROM json_each(?))", [JSON.stringify(list)]);
   const read = (where, binds, tail = "") => db.prepare(`SELECT ${cols} FROM orders o WHERE ${where}${shop} ${tail}`).bind(...binds, ...shopBind).all().then(r => r.results || []);
   let open = [], more = false, rows;
+  // Closed cards can leave a rolling window without any write to the database.
+  const expire = (r) => {
+    const end = r.voidedAt || r.completedAt || r.lastCancelAt;
+    const windowDays = !r.voidedAt && r.completedAt ? completedDays : cancelledDays;
+    stamp.snapshot.until = Math.min(stamp.snapshot.until, (Date.parse(end) + windowDays * 864e5) || 0);
+  };
   try {
-    if (ids) rows = await read("o.isTest = 0 AND o.orderId IN (SELECT value FROM json_each(?))", [JSON.stringify(ids)]);
-    else {
+    if (ids) rows = await byId(ids);
+    else if (changed) {
+      // The same three kinds of order as the full read below, told apart here from each order's own row.
+      const doneSince = ago(completedDays), goneSince = ago(cancelledDays);
+      const isOpen = (r) => r.completedAt == null && r.voidedAt == null && Number(r.activeLines) > 0
+        && (!dueThrough || (!!r.dueDate && String(r.dueDate).slice(0, 10) <= dueThrough));
+      const isDone = (r) => completedDays > 0 && r.voidedAt == null && r.completedAt != null && r.completedAt >= doneSince;
+      const isGone = (r) => cancelledDays > 0 && (r.voidedAt != null ? r.voidedAt >= goneSince
+        : r.completedAt == null && !Number(r.activeLines) && r.lastCancelAt != null && r.lastCancelAt >= goneSince);
+      rows = [];
+      for (const r of changed.length ? await byId(changed) : []) {
+        const open = isOpen(r);
+        if (!open && !isDone(r) && !isGone(r)) continue;
+        rows.push(r);
+        if (!open) expire(r);
+      }
+    } else {
       const [o1, done, gone] = await Promise.all([
         read(OPEN_ORDERS_SQL_ + (dueThrough ? " AND o.dueDate <> '' AND substr(o.dueDate,1,10) <= ?" : ""),
           dueThrough ? [dueThrough] : [], `ORDER BY ${await keepOpenOrdersSql_(db)}, o.orderId ASC LIMIT ${limit + 1} OFFSET ${openOffset}`),
         // Use the completion-date index instead of walking every non-test order.
-        completedDays ? read("+o.isTest = 0 AND +o.voidedAt IS NULL AND o.completedAt >= ?", [since(completedDays)]) : [],
+        completedDays ? read("+o.isTest = 0 AND +o.voidedAt IS NULL AND o.completedAt >= ?", [ago(completedDays)]) : [],
         // Cancelled (every line cancelled, the last of them lately) or voided lately; never both counted.
         cancelledDays ? read(`o.isTest = 0 AND (o.voidedAt >= ?1 OR (o.voidedAt IS NULL AND o.completedAt IS NULL
             AND NOT EXISTS (SELECT 1 FROM order_items ai WHERE ai.orderId = o.orderId AND ai.cancelDate IS NULL)
-            AND (SELECT MAX(ci.cancelDate) FROM order_items ci WHERE ci.orderId = o.orderId) >= ?1))`, [since(cancelledDays)]) : [],
+            AND (SELECT MAX(ci.cancelDate) FROM order_items ci WHERE ci.orderId = o.orderId) >= ?1))`, [ago(cancelledDays)]) : [],
       ]);
       more = o1.length > limit;
       open = (more ? o1.slice(0, limit) : o1).sort((a, b) => String(a.placedAt).localeCompare(String(b.placedAt)));
       const seen = new Set(open.map(r => r.orderId));
       rows = open.concat(done.filter(r => !seen.has(r.orderId) && seen.add(r.orderId)), gone.filter(r => !seen.has(r.orderId) && seen.add(r.orderId)));
-      // Closed cards can leave a rolling window without any write to the database.
-      if (stamp.snapshot) for (const r of [...done, ...gone]) {
-        const end = r.voidedAt || r.completedAt || r.lastCancelAt;
-        const windowDays = !r.voidedAt && r.completedAt ? completedDays : cancelledDays;
-        const until = Date.parse(end) + windowDays * 864e5;
-        stamp.snapshot.until = Math.min(stamp.snapshot.until, until || 0);
+      if (stamp.snapshot) {
+        for (const r of [...done, ...gone]) expire(r);
+        // Which orders fill a page depends on all the others, so a page is always read whole.
+        stamp.snapshot.whole = !more && !openOffset;
       }
     }
   } catch (e) {
@@ -22762,6 +22829,11 @@ export async function getBoardOrders(db, opts = {}) {
     throw e;
   }
   const asOf = new Date().toISOString();
+  if (changed) {
+    const kept = new Set(rows.map(r => r.orderId));
+    Object.assign(stamp, { delta: true, gone: changed.filter(id => !kept.has(id)), openBy: active, stock: known.toOrder === true });
+    stamp.snapshot.toOrder = stamp.stock;   // some card on the board may be waiting to have its blanks ordered
+  }
   if (!rows.length) return { orders: [], more, asOf, ...stamp };
   const sub = "SELECT value FROM json_each(?)", subBind = [JSON.stringify(rows.map(r => r.orderId))];
   // Pieces and decoration types from the live lines (each line's own, else its product's: lineDecorations_).
@@ -22818,6 +22890,10 @@ export async function getBoardOrders(db, opts = {}) {
     }
     return row;
   });
+  if (stamp.snapshot && orders.some(o => o.step === "blanksToOrder")) {
+    stamp.snapshot.toOrder = true;
+    if (changed) stamp.stock = true;
+  }
   return { orders, more, asOf, ...stamp };
 }
 

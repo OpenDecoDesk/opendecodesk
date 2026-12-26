@@ -290,17 +290,19 @@ About fifty tables (`schema.sql`). The main groups:
   list; the one new one, `undoFulfillmentStage`, takes back a person's own step within 15 minutes (never
   manufactured), checked against the audit log. Order totals go to the board only with `orders.payments`
   read. The user's board prefs (last view, folded columns and rows) are kept on the user under `board`.
-  Every 90 seconds a visible, idle board checks whether it can keep its cards. Migration 0140 stores
-  one random token per installation in `board_snapshot`. The first change to a card's source data
-  deletes the token, and the next board read creates another. A bulk edit therefore invalidates
-  the board once. Add invalidation triggers when a new table supplies card data. Remember that D1
-  includes trigger writes in `meta.changes`. Use `RETURNING` if an exact count is needed.
-  The check also covers the shop and blank list versions, business day, caller, view,
-  time windows and money visibility. Access is checked on every request. Each unchanged
-  response includes current viewers by order so presence changes alone never reload cards.
-  Cards are reloaded when
-  a closed order ages out, at least hourly while polling, and on manual refresh. Reading selected
-  orders before a move always fetches the current data. Before migration 0140 every read is full.
+  Every 90 seconds a visible, idle board asks what has changed. Triggers (migration 0141) note the number of each
+  changed order in `board_changes`, once between two board reads that found changes (a `gen`), and only while
+  `board_state` has its row. The answer is "nothing", the changed orders' cards and the ones that left, or every card.
+  A change that could touch any card (products and their designs, blank links, stand-ins, four settings) deletes the
+  row: its token goes with it, and every board reads in full. **When a new table supplies card data, add its triggers**:
+  test666 names a table without them. One order's change can take the blanks another was told are in stock, so those
+  notes are worked out again with every set of changes. D1 includes trigger writes in `meta.changes`: use `RETURNING`
+  if an exact count is needed.
+  Every card is also read after a new business day, a shop's change, when more than 100 orders changed, when a closed
+  order ages out, when there is more than one page of open orders, at least hourly while polling, and on manual
+  refresh. Access is checked on every request, and each answer has the current viewers by order. A full
+  read drops notes over an hour old (`dropOldBoardChanges_`). Reading selected orders before a
+  move always fetches the current data. Before migration 0141 every read is full.
 - **Email campaigns** (migrations/0117) — `marketing_optouts` (one row per address that asked for no
   marketing email, and why: checkout, unsubscribe, reply or admin), `marketing_yes` (0138, who ticked the
   box: only they keep getting email when they leave it empty on a later order), `email_campaigns` (subject, theme,

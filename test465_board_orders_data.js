@@ -384,6 +384,19 @@ const newDb = async () => {
       same({ ...part.orders[0] }, wholeOne) && !!part.orders[0].orgName && same(part.rules[wholeOne.orgId], whole.rules[wholeOne.orgId]));
     ok("…with every order whose blanks are in stock, as its card now waits for blanks", wholeOne.step === "blanksToOrder" && Array.isArray(part.inStock) &&
       part.inStock.includes(one) === !!wholeOne.blanksInStock);
+    const offline = { ...d1, prepare(sql) {
+      if (sql.includes("SELECT o.orderId FROM orders o WHERE") && sql.includes("o.blankOrderedAt IS NULL"))
+        throw new Error("simulated stock outage");
+      return d1.prepare(sql);
+    } };
+    const failed = (await call({ ...poll, known: from.snapshot, delta: true }, offline)).body;
+    ok("a failed delta stock lookup clears old hints and drops its snapshot",
+      failed.delta && same(failed.inStock, []) && !failed.snapshot);
+    const retry = (await call({ ...poll, known: failed.snapshot }, offline)).body;
+    ok("a failed full stock lookup also asks for a retry", retry.orders?.length && !retry.snapshot);
+    const recovered = (await call({ ...poll, known: retry.snapshot })).body;
+    ok("stock recovery restores the snapshot and idle polling", recovered.snapshot &&
+      (await call({ ...poll, known: recovered.snapshot })).body.unchanged);
     const put = (t, w, r) => d1._raw.run(`UPDATE ${t} SET blankOrderedAt=?, blankReceivedAt=? WHERE ${w}`, [r.blankOrderedAt, r.blankReceivedAt]);
     put("orders", `orderId='${one}'`, before); for (const l of lines) put("order_items", "id=" + l.id, l);
     d1._raw.run(`UPDATE orders SET customerName=? WHERE orderId='${one}'`, [before.customerName]);

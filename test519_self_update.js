@@ -488,7 +488,7 @@ function fakeWorld() {
   const base = { blocker: "no_copy", cloudflare: true, copy: null, tokenSet: false, available: NEW, run: null, tokenLink: S.githubTokenLink(), bucket: "opendecodesk-db-backups" };
   let P = page(() => ({ body: { status: "ok", selfUpdate: base } }));
   await P.load();
-  ok("not connected: the token link (opening apart) and a box for it", P.doc.querySelector("#selfUpdateBox a").href === S.githubTokenLink() && P.doc.querySelector("#selfUpdateBox a").target === "_blank" && P.doc.getElementById("suToken").type === "password" && P.doc.getElementById("suConnect"));
+  ok("not connected: the token link (opening apart) and a box for it", P.doc.querySelector("#suTokenLink").href === S.githubTokenLink() && P.doc.querySelector("#suTokenLink").target === "_blank" && P.doc.getElementById("suToken").type === "password" && P.doc.getElementById("suConnect"));
   await P.doc.getElementById("suConnect").onclick();
   ok("…Connect with nothing pasted says so and sends nothing", /Paste the GitHub token/.test(P.doc.getElementById("suMsg").textContent) && P.sent.length === 1);
   P = page((b) => b.action === "connectSelfUpdate" ? { body: { status: "ok", selfUpdate: Object.assign({}, base, { blocker: "", copy: { repo: COPY, branch: "main", last4: "ab12" }, tokenSet: true }) } } : { body: { status: "ok", selfUpdate: base } });
@@ -497,9 +497,14 @@ function fakeWorld() {
   await P.doc.getElementById("suConnect").onclick();
   ok("…pasted: sent with the password asked for, and the page then offers Update now", P.sent[1].action === "connectSelfUpdate" && P.sent[1].token === TOKEN && P.sent[1].password === "pw" &&
     /Update to 2026\.12\.08\.02 now/.test(P.doc.getElementById("suStart").textContent) && /opendecodesk-db-backups/.test(P.doc.getElementById("selfUpdateBox").textContent));
+  ok("connected owners can find backup status and monitoring instructions",
+    P.doc.querySelector('#selfUpdateBox a[href$="/actions/workflows/backup-monitor.yml"]')?.href === "https://github.com/" + COPY + "/actions/workflows/backup-monitor.yml" &&
+    !!P.doc.querySelector('#selfUpdateBox a[href$="#backup-health-and-storage"]'));
   ok("…and the token isn't left on the page", !P.doc.getElementById("selfUpdateBox").innerHTML.includes(TOKEN));
   P = page(() => ({ body: { status: "ok", selfUpdate: Object.assign({}, base, { blocker: "no_cloudflare", cloudflare: false }) } }));
   await P.load();
+  ok("R2 requirements and the manual option appear before connecting", /requires Cloudflare R2.*payment method/.test(P.doc.getElementById("selfUpdateBox").textContent) &&
+    !!P.doc.querySelector('#selfUpdateBox a[href$="#manual-updates-without-r2"]'));
   ok("update notice links directly to Connect Cloudflare", P.doc.querySelector('#selfUpdateBox a[href="#getstarted/d:cloudflare"]')?.textContent === "Settings → Setup questions → Connect Cloudflare");
   ok("no Cloudflare key: says to connect it first", /connect your Cloudflare account first/i.test(P.doc.getElementById("selfUpdateBox").textContent) && !P.doc.getElementById("suToken"));
   P = page(() => ({ status: 403, body: { status: "error", code: "forbidden" } }));

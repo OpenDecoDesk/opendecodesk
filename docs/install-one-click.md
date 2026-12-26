@@ -4,6 +4,10 @@ The **Deploy to Cloudflare** button installs OpenDecoDesk without a terminal, No
 a Cloudflare account and a free GitHub account; the button puts a copy of the code in your GitHub
 account and runs it on your Cloudflare account.
 
+**Before installing** — You can sign in and preview a shop without Cloudflare R2.
+File uploads, nightly backups to R2 and **Update now** need R2. Cloudflare may ask for a
+payment method when you enable it. Without R2, export D1 locally before updating by hand.
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/OpenDecoDesk/opendecodesk)
 
 > **Status: early.** Here is what has been done on real Cloudflare accounts, and what hasn't.
@@ -167,6 +171,10 @@ to create a private R2 bucket, set the two GitHub secrets and enable `D1_BACKUP_
 Check the database name against this site's Worker binding first. For pictures, receipts
 and designs, also [include uploaded files](operations.md#include-uploaded-files).
 Run **Nightly D1 backup** manually in Actions and check that the expected files appear.
+For [backup dates, missed-run alerts and storage reports](operations.md#backup-health-and-storage),
+also install [the monitor template](../scripts/backup-monitor.yml) as
+`.github/workflows/backup-monitor.yml` if missing. Run **Backup health and storage** after
+the first successful backup. Leave SQL retention off until you have tested recovery.
 
 ## Updates
 
@@ -190,7 +198,24 @@ repository; your Cloudflare key needs D1 permission. Then Update now:
    unless you say to replace them;
 3. lets Cloudflare's build apply the database changes and deploy.
 
-You can also do it by hand: download the release and commit its files over yours in the copy,
+### Manual updates without R2
+
+Pause order entry. On a trusted machine with Node.js and your copy of the project,
+confirm the database name and ID against this Worker's `DB` binding. Use a private
+folder outside the repository for the export. For the default database name, run
+the following in that folder with Wrangler installed.
+
+```bash
+npx wrangler login
+npx wrangler d1 export opendecodesk-db --remote --output backup.sql
+```
+
+Follow [restore steps 2 and 3](operations.md#restoring) using your copy of
+`scripts/prepare-restore.mjs` and a new test database. Compare recent orders and totals
+with the original. Stop if export or restore fails. Keep the backup until you have
+verified the update. Never commit these files to GitHub.
+
+Download the release and commit its files over yours in the copy,
 keeping your `wrangler.toml`, and Cloudflare rebuilds and deploys it. Global settings → Updates also
 shows the version you run and turns the check off. This has been tested against a stand-in for
 GitHub and Cloudflare, not yet on a real install.

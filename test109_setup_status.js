@@ -86,6 +86,11 @@ const FULL_SETTINGS = { business: { name: "Thread & Needle", ownerEmail: "owner@
   ok("Turnstile: both keys; the secret alone warns that EVERY order is refused; the site key alone that it's off", st({ TURNSTILE_SECRET_KEY: "s", TURNSTILE_SITE_KEY: "k" }).turnstile.ready &&
     /EVERY order is refused/.test(st({ TURNSTILE_SECRET_KEY: "s" }).turnstile.note) && /check is off/.test(st({ TURNSTILE_SITE_KEY: "k" }).turnstile.note));
   // A product that takes the customer's own design (review #87): the bot check on its uploads is recommended.
+  for (const [secret, site, blocked] of [["", "", false], ["", "key", false], ["secret", "", true], ["secret", " ", true], ["  ", "key", true], ["secret", "key", false]]) {
+    const checks = lib.setupStatus({ ...FULL_ENV, TURNSTILE_SECRET_KEY: secret, TURNSTILE_SITE_KEY: site }, FULL_SETTINGS);
+    ok("only secret without site key blocks readiness " + [!!secret, !!site], lib.setupSummary(checks).required === Number(blocked) &&
+      by(checks).turnstile.level === (blocked ? "required" : "optional"));
+  }
   const tsUp = (env, cd) => lib.setupStatus(env, { customDesign: cd }).find(i => i.key === "turnstileUploads");
   ok("customer design uploads without Turnstile: a recommended item that says uploads are only limited", !!tsUp({}, true) && !tsUp({}, true).ready && tsUp({}, true).level === "recommended" &&
     /only limited per address and per shop/.test(tsUp({}, true).note) && !tsUp({ TURNSTILE_SITE_KEY: "k" }, true).ready);
@@ -114,7 +119,7 @@ const FULL_SETTINGS = { business: { name: "Thread & Needle", ownerEmail: "owner@
   ok("…on the admin host: a shop's own address is refused even with the right key", r.status === 401 && !/items/.test(r.text));
   r = await post("admin", { action: "getSetupStatus", key: "x" });
   let body = JSON.parse(r.text); s = by(body.items);
-  ok("the admin gets the list and a summary", r.status === 200 && body.status === "ok" && body.items.length === 19 && body.summary.total === 19);
+  ok("the admin gets the list and a summary", r.status === 200 && body.status === "ok" && body.items.length === 19 && body.summary.total === 19 && body.summary.required === 1);
   ok("a fresh database: no business profile, no tax, no time zone", !s.business.ready && !s.salesTax.ready && !s.timeZone.ready && s.rootDomain.ready && s.database.ready && s.signingSecret.ready);
   ok("the half-configured services are flagged: Stripe without its webhook secret, the images bucket without an address, a Turnstile secret without its site key",
     !s.stripe.ready && /not recorded/.test(s.stripe.note) && !s.images.ready && /R2_PUBLIC_BASE/.test(s.images.note) && !s.turnstile.ready && /EVERY order/.test(s.turnstile.note));
@@ -169,10 +174,10 @@ const FULL_SETTINGS = { business: { name: "Thread & Needle", ownerEmail: "owner@
   const keys = rows.map(r => r.dataset.key), ready = (k) => rows.find(r => r.dataset.key === k).dataset.ready === "1";
   ok("what's missing comes first: needed things, then optional ones that are off, then everything that's ready", (() => {
     const rk = rows.map(r => r.dataset.ready === "1" ? 3 : r.dataset.level === "required" ? 0 : r.dataset.level === "recommended" ? 1 : 2);
-    return rk.every((v, i) => i === 0 || rk[i - 1] <= v) && keys[0] === "images";
+    return rk.every((v, i) => i === 0 || rk[i - 1] <= v) && keys[0] === "turnstile" && rows[0].dataset.level === "required";
   })());
   ok("it matches the server: images, Stripe and Turnstile not set up; the domain, email and the business profile ready", !ready("images") && !ready("stripe") && !ready("turnstile") && ready("rootDomain") && ready("email") && ready("business"));
-  ok("it says how many things still need setting up, and where server-side settings are changed", box.dataset.toDo === "2" && /2 things still need setting up/.test(panel.textContent) && !ready("paymentDetails") && /npm run setup/.test(panel.textContent) && /docs\/configuration\.md/.test(panel.textContent));
+  ok("it says how many things still need setting up, and where server-side settings are changed", box.dataset.toDo === "3" && /3 things still need setting up/.test(panel.textContent) && !ready("paymentDetails") && /npm run setup/.test(panel.textContent) && /docs\/configuration\.md/.test(panel.textContent));
   ok("an optional service that's off is marked optional, not as a problem", /Not set up \(optional\)/.test(rows.find(r => r.dataset.key === "stripe").textContent) && !/required/.test(rows.find(r => r.dataset.key === "stripe").textContent));
   ok("a half-configured service shows its warning", /EVERY order is refused/.test(rows.find(r => r.dataset.key === "turnstile").textContent));
   ok("it promises — and shows — no key or password", /never a key or password/.test(panel.textContent) && !/zzq/.test(panel.innerHTML));

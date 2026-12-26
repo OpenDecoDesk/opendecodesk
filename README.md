@@ -11,6 +11,10 @@ automatic hostnames) have run only against a simulated `wrangler`. If you try it
 been tested. It has deployed into a brand-new free Cloudflare account and been signed into on its
 `workers.dev` address; connecting a domain from the app hasn't been tried on a real account yet.
 
+**Before installing** — You can sign in and preview a shop without Cloudflare R2.
+File uploads, nightly backups to R2 and **Update now** need R2. Cloudflare may ask for a
+payment method when you enable it. Without R2, export D1 locally before updating by hand.
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/OpenDecoDesk/opendecodesk)
 
 ## What it is, and who it's for

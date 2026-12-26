@@ -5484,7 +5484,7 @@ const featureOnSql_ = (key) => `(COALESCE((SELECT json_extract(gs.value, '$.${ke
 //   country  — "US" (the default: 5-digit ZIPs, 2-letter states, the ZIP-vs-state check, carrier
 //              rates by ZIP) or "OTHER" (postal code and state / region are free text, no ZIP check,
 //              no carrier rate quotes). Not full internationalisation — just not US-only.
-// Report month boundaries are NOT affected: months in the reports are UTC months.
+// Money reports use the business's calendar for month boundaries.
 export const LOCALE_COUNTRIES = ["US", "OTHER"];
 export const DEFAULT_TIME_ZONE = "UTC";
 export function isValidTimeZone(tz) {
@@ -5546,11 +5546,19 @@ export function pickTimeZone(saved, env) {
 // The install's time zone as last resolved (resolveTimeZone), for shopTime_'s messages; "" until then.
 let _shopTimeZone_ = "";
 
+// Annual reports convert many thousands of timestamps in the same zone. Keep only the
+// last formatter, never a date or offset. Intl still applies each instant's DST rules.
+let calendarZone_, calendarFormat_;
 // "YYYY-MM-DD" on the calendar of a time zone (an unknown zone counts as UTC).
 export function dateInTimeZone(date, timeZone) {
   const d = date instanceof Date ? date : new Date(date == null ? Date.now() : date);
-  const tz = isValidTimeZone(timeZone) ? timeZone : DEFAULT_TIME_ZONE;
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(d);
+  const zone = typeof timeZone === "string" && timeZone.length <= 64 ? timeZone.trim() : "";
+  if (zone !== calendarZone_) {
+    const tz = isValidTimeZone(zone) ? zone : DEFAULT_TIME_ZONE;
+    calendarFormat_ = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+    calendarZone_ = zone;
+  }
+  const parts = calendarFormat_.formatToParts(d);
   const get = (t) => parts.find(x => x.type === t).value;
   return `${get("year")}-${get("month")}-${get("day")}`;
 }

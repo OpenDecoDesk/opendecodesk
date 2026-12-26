@@ -69,6 +69,14 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("a blank zone clears it — back to TIMEZONE, then UTC — and leaves the country alone", r.status === 200 && (await lib.resolveTimeZone({ DB: d1, TIMEZONE: "America/Chicago" })) === "America/Chicago" && (await lib.resolveTimeZone({ DB: d1 })) === "UTC" && r.body.locale.country === "US");
 
   console.log("\n=== Dates the server prints follow the zone ===");
+  // Spring and summer use different offsets. Switching the shop must also replace the formatter.
+  const winter = "2026-01-02T07:30:00Z", summer = "2026-07-02T07:30:00Z";
+  ok("one formatter follows daylight saving and changes of shop",
+    lib.dateInTimeZone(winter, "America/Los_Angeles") === "2026-01-01" &&
+    lib.dateInTimeZone(summer, "America/Los_Angeles") === "2026-07-02" &&
+    lib.dateInTimeZone(winter, "Asia/Kathmandu") === "2026-01-02" &&
+    lib.dateInTimeZone(winter, undefined) === "2026-01-02" &&
+    lib.dateInTimeZone(winter, "America/Los_Angeles") === "2026-01-01");
   ok("the calendar day depends on the zone", lib.dateInTimeZone("2026-03-01T23:30:00Z", "UTC") === "2026-03-01" && lib.dateInTimeZone("2026-03-01T23:30:00Z", "Asia/Tokyo") === "2026-03-02" &&
     lib.dateInTimeZone("2026-03-01T03:30:00Z", "America/Los_Angeles") === "2026-02-28" && lib.dateInTimeZone("2026-03-01T23:30:00Z", "Nope/Nope") === "2026-03-01");
   await lib.setLocaleSettings(d1, { timeZone: "Asia/Tokyo" });

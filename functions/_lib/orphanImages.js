@@ -9,7 +9,7 @@
 // time), so the work grows with the number of files and references, not their product.
 //
 // The scan runs in steps the screen drives (2026-11, review round 2). We budget the database calls one
-// request may run — 50 on the Free plan — and the scan used to run one per text column of every table (700 on a new
+// request may run, and the scan used to run one per text column of every table (700 on a new
 // install). Now each table is read with ONE statement covering all its text columns, a page of rows at a time, and a
 // request runs at most STEP_QUERIES queries: scanOrphanImages reads tables until its share is used, keeps the image
 // keys it found (orphan_scan_keys, kind 'ref') and where it stopped (orphan_scans — migrations/0106), and answers
@@ -149,9 +149,11 @@ export async function scanOrphanImages(env, db, { scanId = "", recheck = false, 
     if (!st) throw orphanError_("This scan is no longer kept — scan the image store again.");
     startedAt = row.startedAt;
     if (recheck) {
-      await db.prepare("DELETE FROM orphan_scan_keys WHERE scanId = ? AND kind = 'ref'").bind(scanId).run();
+      // Keep earlier references. They could only rule out a deletion. Re-read every
+      // table and add newly used keys with INSERT OR IGNORE, so unchanged keys cost
+      // no writes. A file released again since a recheck needs a fresh scan.
       st = { ...st, phase: "tables", plan: await scanPlan_(db), t: 0, after: null, refsAt: null, recheck: true };
-      used += 2;
+      used++;
     }
   }
 

@@ -152,6 +152,15 @@ async function fullScan(mod, env, db, c, now, first = {}) {
   ok("…the orphans are deleted", del.deleted.slice().sort().join() === "uploads/acme/tee-front.jpg,verify/abc.png" && !env.IMAGES._store.has("verify/abc.png") && !env.IMAGES._store.has("uploads/acme/tee-front.jpg"));
   ok(`…in ${c.q - before} queries, one storage call and no look at each file in turn`, c.q - before <= 4 && env.IMAGES.deletes === 1 && env.IMAGES.heads === 0);
 
+  d1._raw.run("SAVEPOINT second_check");
+  // Rechecking a second time keeps any file seen in use during this scan.
+  d1._raw.run("UPDATE products SET imagesJson='[]' WHERE productId='tee'");
+  await fullScan(orphan, env, db, c, now, { scanId: s.scanId, recheck: true });
+  const againKept = await orphan.deleteOrphanImages(env, db, ["uploads/acme/gone.jpg"], { scanId: s.scanId, now });
+  ok("a second recheck keeps earlier references until a new scan", againKept.kept[0]?.why === "in use again");
+
+  d1._raw.run("ROLLBACK TO second_check; RELEASE second_check");
+
   console.log("\n=== A big install: more rows, more files, the same share a request ===");
   {
     // 2 rows a read and 3 files a listing page stand in for 2,000 and 1,000; 40 settings and 30 order lines name images.

@@ -41,6 +41,14 @@ const { adminWindow } = require("./testlib/supplier-shop.js");
 
   console.log("\n=== Another delivery on the same invoice ===");
   reset();
+  const pickup = order({ pickupFeeCents: 999, extraCost: 9.99 });
+  ok("pickup on first delivery and retry", (await send(pickup)).status === 200 && (await send(pickup)).status === 200 && cost() === 6399);
+  for (const receiveAgain of [false, true]) {
+    r = await send(order({ pickupFeeCents: 999, extraCost: 9.99, receiveAgain }));
+    ok("cannot repeat pickup even with confirmation " + receiveAgain, r.status === 409 && !twice(r) && /Later delivery/.test(r.body.message) && cost() === 6399);
+  }
+  ok("later delivery adds goods only", (await send(order({ receiveAgain: true }))).status === 200 && cost() === 11799);
+  reset();
   const earlier = order(); await send(earlier);
   const second = order({ receiveAgain: true });
   r = await send(second);

@@ -59,10 +59,10 @@ test("Set free shipping… on a vendor's block: the header shows what's still to
   await dlg.getByRole("button", { name: "Save changes" }).click();
   await expect(dlg.locator("#vfmErr")).toHaveText("Free shipping at ($) must be a number from 0 to 100,000.");
   // So is no name at all.
-  await dlg.getByLabel("Name").fill(" ");
+  await dlg.getByLabel("Name", { exact: true }).fill(" ");
   await dlg.getByRole("button", { name: "Save changes" }).click();
   await expect(dlg.locator("#vfmErr")).toHaveText("Name the vendor.");
-  await dlg.getByLabel("Name").fill(vendor);
+  await dlg.getByLabel("Name", { exact: true }).fill(vendor);
   await dlg.getByLabel("Free at ($ or more)").fill("50");
   await dlg.getByRole("button", { name: "Save changes" }).click();
   await expect(toast(page)).toContainText(vendor + " saved.");

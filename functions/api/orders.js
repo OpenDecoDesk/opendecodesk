@@ -72,7 +72,7 @@ import {
   getBoxPresets, setBoxPresets,
   addShippingPaidAmount, setShippingPaidAmount,
   getAllInventory, createInventoryItem, updateInventoryItem, deleteInventoryItem,
-  getAllBlanks, createBlank, updateBlank, deleteBlank, mergeBlanks, getBlanksToOrder, getFreeShippingCandidates, getBlankLowStock, getVendorShipping, vendorShippingFor, listVendors, saveVendor, deleteVendor, resolveVendorName, ensureVendor, recordRestockOrder, listRestockOrders, cancelRestockOrder, importBlanksCsv, importProductsCsv, IMPORT_MAX_ROWS, importOrdersCsv,
+  getAllBlanks, createBlank, updateBlank, deleteBlank, mergeBlanks, getBlanksToOrder, getFreeShippingCandidates, getBlankLowStock, getVendorShipping, vendorShippingFor, vendorPickupFor, listVendors, saveVendor, deleteVendor, resolveVendorName, ensureVendor, recordRestockOrder, listRestockOrders, cancelRestockOrder, importBlanksCsv, importProductsCsv, IMPORT_MAX_ROWS, importOrdersCsv,
   listThreads, createThread, updateThread, deleteThread, importThreadChart,
   listSpoolSizes, saveSpoolSize, deleteSpoolSize, saveThreadInventory, deleteThreadInventory,
   listNeedleSizes, saveNeedleSize, deleteNeedleSize, listNeedleTypes, saveNeedleType, deleteNeedleType, needleTypeExists,
@@ -1267,7 +1267,7 @@ const COST_FIELDS_ = {
   vendorPlan: (k) => /^(price|current|map|mapCurrent)$/.test(k),                         // a vendor file's plan, per size
   vendorProducts: (k) => /^(prices|maps)$/.test(k),                                      // products fetched from a vendor
   colorGroups: (k) => /^(costs|sizePricing|flatPrice)$/.test(k),                         // color groups priced on blank cost
-  blankOrder: (k) => /^(price|vendorPrice|vendorPriceAt|purchasePrice|cost)(Cents)?$/.test(k),   // Blanks to order, free shipping
+  blankOrder: (k) => /^(pickup|price|vendorPrice|vendorPriceAt|purchasePrice|cost)(Cents)?$/.test(k),   // Blanks to order, free shipping
   // A blank or transfer stock movement: its cost, and the vendor invoice it was received on (a receipt shows the prices).
   // The "(landed cost incl. $X …)" part of its note goes too (movementCostsFor_).
   movements: (k) => /^(cost|avgCost|value|unitCost)(Cents)?$/.test(k) || /^receipt(Key|Name)$/.test(k),
@@ -1644,6 +1644,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!e) return e;
     const action = String(e.action || "");
     if (MONEY_AUDIT_ACTIONS_.test(action)) return { ...e, detail: null };
+    if (/^vendor\.(created|updated)$/.test(action)) return { ...e, detail: dropFields_(e.detail, k => k === "pickup") };
     if (/^product\.(created|updated)$/.test(action) && e.detail && e.detail.changes && typeof e.detail.changes === "object") {
       const changes = { ...e.detail.changes };
       for (const f of PRODUCT_COST_AUDIT_FIELDS_) delete changes[f];
@@ -1951,6 +1952,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const invCents = groups.reduce((a, g) => a + g.lines.reduce((b, x) => b + x.qty * Math.round(x.unitCost * 100), 0), 0);
     const rdTotal = rdCents + shares[groups.length], personalTotal = personalCents + shares[groups.length + 1];
     return { groups, rdCat, invCents, rdTotal, personalTotal, extraCost, mixed: !!(rdAmount || personalAmount),
+      hasPickupFee: body.pickupFeeCents > 0,
       totalCents: invCents + rdTotal + personalTotal,
       vendor: String(body.vendor || "").trim().slice(0, 100), vendorRef: String(body.vendorRef || "").trim().slice(0, 100),
       vendorChargedTax: body.vendorChargedTax === true,
@@ -1975,13 +1977,16 @@ async function handleOrdersPost_(context, listBefore = null) {
     const keys = [], parts = {};
     const receiptGroup = await receiptGroupFor_(requestKey), draws = !!plan.personalTotal && !paidPersonally;
     const r = await receiveBlankOrderOnce(env.DB, { vendor, vendorRef, receivedAt: dayStamp_(date), vendorChargedTax: plan.vendorChargedTax,
-      accountId: paidPersonally ? null : accountId, paidPersonally, receiptKey: plan.receiptKey, receiptName: plan.receiptName, receiptGroup, poNumber, onlyFirst: !again, lineId,
+      accountId: paidPersonally ? null : accountId, paidPersonally, receiptKey: plan.receiptKey, receiptName: plan.receiptName, receiptGroup, poNumber, onlyFirst: !again || plan.hasPickupFee, lineId,
       groups: plan.groups.map((g, n) => ({ blankId: g.blankId, lines: g.lines, requestKey: requestKey ? `${requestKey}:${n}` : null,
         note: (g.ship ? `Received (landed cost incl. $${(g.ship / 100).toFixed(2)} shipping & other costs)` : "Received") + receiptPoNote(poNumber) })),
       expense: plan.rdTotal ? { date, description: `R&D / testing — ${what}`, categoryId: cat.id, amount: plan.rdTotal / 100, vendor,
         businessUsePct: 100, receiptKey: plan.receiptKey || "", receiptName: plan.receiptName || "", placedInService: cat.deductionType === "depreciation" ? date : null,
         depMethod: cat.deductionType === "depreciation" ? "ask_cpa" : null, vendorChargedTax: true, accountId: paidPersonally ? null : accountId, paidPersonally } : null,
       draw: draws ? { date, amount: plan.personalTotal / 100, accountId, note: `Personal items — ${what}` } : null });
+    // The confirmation for another delivery must never repeat an automatic pickup charge.
+    if (r.refused && plan.hasPickupFee) return { refused: jsonResponse({ status: "error",
+      message: "A receipt already exists for this invoice or supplier order. Choose Later delivery to skip the pickup fee, or enter shipping manually if another charge applies." }, 409) };
     if (r.refused) return { refused: await alreadyReceived_("inventory_movements", { vendor, vendorRef, poNumber, receiptGroup }) };
     auditEach_(plan.groups.filter((g, i) => r.groups[i].written).map(g => ({ orgId: null, orderId: null, action: "inventory.received",
       detail: { blankId: g.blankId, lines: g.lines, extraCost: g.ship / 100, vendor, vendorRef, ...(poNumber ? { supplierOrder: poNumber } : {}), ...(again ? { receivedAgain: true } : {}), ...source } })));
@@ -8997,10 +9002,11 @@ async function handleOrdersPost_(context, listBefore = null) {
       // Each supplier's free shipping (from the vendor list), and every vendor for blanks on the list (Start an order for…).
       for (const sup of report.suppliers) {
         sup.freeShipping = vendorShippingFor(shipping, sup.vendor);
+        sup.pickup = vendorPickupFor(shipping, sup.vendor);
         const v = shipping.find(x => x.name.toLowerCase() === String(sup.vendor || "").toLowerCase());
         sup.vendorId = v ? v.id : null;
       }
-      const vendors = shipping.filter(v => v.forBlanks && !v.hidden).map(v => ({ id: v.id, vendor: v.name, freeShipping: v.freeShipping }));
+      const vendors = shipping.filter(v => v.forBlanks && !v.hidden).map(v => ({ id: v.id, vendor: v.name, freeShipping: v.freeShipping, pickup: v.pickup }));
       // Supplies running low (phase 13): the active supplies at or under their reorder level, while Supplies stock is on
       // and only to a role that can read Supplies; what they cost goes only to costs.view (supplyCostsFor_).
       let suppliesLow;
@@ -9018,16 +9024,16 @@ async function handleOrdersPost_(context, listBefore = null) {
       const vendor = String(body.vendor || "").trim();
       if (!vendor) return jsonResponse({ status: "error", message: "Pick a vendor." }, 400);
       const [candidates, shipping] = await Promise.all([getFreeShippingCandidates(env.DB, vendor), getVendorShipping(env.DB)]);
-      return jsonResponse({ status: "ok", vendor, freeShipping: vendorShippingFor(shipping, vendor), candidates: stripCosts_(candidates, "inventory.blankorder", "blankOrder") });
+      return jsonResponse(stripCosts_({ status: "ok", vendor, freeShipping: vendorShippingFor(shipping, vendor), pickup: vendorPickupFor(shipping, vendor), candidates }, "inventory.blankorder", "blankOrder"));
     }
     // ---- The vendor list (migrations/0084) — Manage… beside every vendor picker ----
     if (body.action === "listVendors") {
-      return jsonResponse({ status: "ok", vendors: await listVendors(env.DB, { withUse: !!body.withUse }) });
+      return jsonResponse({ status: "ok", vendors: stripCosts_(await listVendors(env.DB, { withUse: !!body.withUse }), "inventory.blankorder", "blankOrder") });
     }
     if (body.action === "saveVendor") {
       try {
         const r = await saveVendor(env.DB, body.vendor || {});
-        const fsText = (v) => v ? { forBlanks: v.forBlanks, forDigitizing: v.forDigitizing, hidden: v.hidden, freeShipping: v.freeShipping, noFreeShipping: v.noFreeShipping, leadDays: v.leadDays } : null;
+        const fsText = (v) => v ? { forBlanks: v.forBlanks, forDigitizing: v.forDigitizing, hidden: v.hidden, freeShipping: v.freeShipping, pickup: v.pickup, noFreeShipping: v.noFreeShipping, leadDays: v.leadDays } : null;
         audit({ orgId: null, orderId: null, action: r.before ? "vendor.updated" : "vendor.created",
           detail: { id: r.vendor.id, name: r.vendor.name, ...(r.before && r.before.name !== r.vendor.name ? { renamedFrom: r.before.name, recordsRenamed: r.renamed } : {}),
             from: fsText(r.before), to: fsText(r.vendor) } });

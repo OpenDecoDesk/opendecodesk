@@ -13506,6 +13506,7 @@ function vendorView_(r) {
   return { id: Number(r.id), name: r.name, forBlanks: !!Number(r.forBlanks), forDigitizing: !!Number(r.forDigitizing), hidden: !!Number(r.hidden), noFreeShipping: !!Number(r.noFreeShipping),
     freeShipOverCents: r.freeShipOverCents == null ? null : Number(r.freeShipOverCents), freeShipMinQty: r.freeShipMinQty == null ? null : Number(r.freeShipMinQty),
     freeShipping: vendorFreeShipping_(r),
+    pickup: r.pickupPriceCents == null ? null : { label: r.pickupLabel || "Local pickup", price: fromCents(r.pickupPriceCents) },
     // Shipping time in business days (migrations/0131); null = the Scheduling setting's default.
     leadDays: r.leadDays == null ? null : Number(r.leadDays) };
 }
@@ -13539,6 +13540,9 @@ function findVendor_(vendors, name) {
   return alike.length === 1 ? alike[0] : null;
 }
 // {overCents, minQty, isDefault} for a vendor name, or null when it has no free shipping (or isn't on the list).
+export function vendorPickupFor(vendors, vendor) {
+  return findVendor_(vendors, vendor)?.pickup || null;
+}
 export function vendorShippingFor(vendors, vendor) {
   return vendorFreeShipping_(findVendor_(vendors, vendor));
 }
@@ -13585,6 +13589,16 @@ export async function saveVendor(db, input = {}) {
   const minQty = blankOr(input.minQty, 100000, "Free shipping at (pieces)", 1);
   const leadDays = blankOr(input.leadDays, 60, "Shipping time (business days)", 0);
   if (leadDays != null && !Number.isInteger(leadDays)) throw vendorErr_("Shipping time must be a whole number of business days.");
+  // Omission preserves the existing rate. Explicit null switches pickup off.
+  const pickup = input.pickup;
+  let pickupLabel = "", pickupCents = null;
+  if (pickup != null) {
+    pickupLabel = String(pickup.label || "").trim().replace(/\s+/g, " ") || "Local pickup";
+    if (pickupLabel.length > 80) throw vendorErr_("Use at most 80 characters for the pickup name.");
+    if (!["string","number"].includes(typeof pickup.price) || !/^\d+(?:\.\d{1,2})?$/.test(String(pickup.price).trim()))
+      throw vendorErr_("Enter a local pickup price with up to two decimal places.");
+    pickupCents = toCents(blankOr(pickup.price, 100000, "Local pickup price ($)", 0));
+  }
   const noFree = !!input.noFreeShipping;
   const id = Number(input.id) || 0;
   const before = id ? await db.prepare("SELECT * FROM vendors WHERE id=?").bind(id).first() : null;
@@ -13595,7 +13609,10 @@ export async function saveVendor(db, input = {}) {
   const vals = [name, input.forBlanks ? 1 : 0, noFree ? null : (over == null ? null : toCents(over)), noFree ? null : (minQty == null ? null : Math.floor(minQty)), noFree ? 1 : 0, input.hidden ? 1 : 0];
   const stmts = [];
   let newId = id;
-  if (id) stmts.push(db.prepare("UPDATE vendors SET name=?, forBlanks=?, freeShipOverCents=?, freeShipMinQty=?, noFreeShipping=?, hidden=?, updatedAt=? WHERE id=?").bind(...vals, now, id));
+  const savePickup = pickup != null || (pickup === null && before?.pickupPriceCents != null);
+  if (savePickup) vals.push(pickupLabel, pickupCents);
+  if (id) stmts.push(db.prepare(`UPDATE vendors SET name=?, forBlanks=?, freeShipOverCents=?, freeShipMinQty=?, noFreeShipping=?, hidden=?,
+    ${savePickup ? "pickupLabel=?, pickupPriceCents=?," : ""} updatedAt=? WHERE id=?`).bind(...vals, now, id));
   const renamed = {};
   if (before && before.name !== name) {
     for (const [table, col, label] of VENDOR_NAME_COLUMNS_) {
@@ -13606,7 +13623,8 @@ export async function saveVendor(db, input = {}) {
   }
   if (id) await db.batch(stmts);
   else {
-    const r = await db.prepare("INSERT INTO vendors (name, forBlanks, freeShipOverCents, freeShipMinQty, noFreeShipping, hidden, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?) RETURNING id")
+    const r = await db.prepare(`INSERT INTO vendors (name, forBlanks, freeShipOverCents, freeShipMinQty, noFreeShipping, hidden,
+      ${savePickup ? "pickupLabel, pickupPriceCents," : ""} createdAt, updatedAt) VALUES (?,?,?,?,?,?,${savePickup ? "?,?," : ""}?,?) RETURNING id`)
       .bind(...vals, now, now).first();
     newId = Number(r.id);
   }

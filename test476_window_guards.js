@@ -137,7 +137,7 @@ const tick = (ms) => new Promise(r => setTimeout(r, ms || 5));
   // Each window that holds typed work passes guard: true (the call's options, before the next window's call).
   for (const t of ['inventoryModal_(existing ? "Edit " + escapeHtml(existing.name) : "Connect a vendor"', 'inventoryModal_("Payments &amp; discount — "',
     'inventoryModal_("Payment doesn\'t cover the full balance"', 'inventoryModal_("Copy products from another shop"', 'inventoryModal_("Finished stock — "',
-    'inventoryModal_(`Get me to free shipping — ', 'inventoryModal_(`Order from ', 'inventoryModal_("Record this statement line"', 'inventoryModal_("Import expenses from CSV"',
+    'inventoryModal_(`${escapeHtml(ctx.pickup ? "Plan local pickup" : "Get me to free shipping")} — ', 'inventoryModal_(`Order from ', 'inventoryModal_("Record this statement line"', 'inventoryModal_("Import expenses from CSV"',
     'inventoryModal_("Expense categories"', 'inventoryModal_("Import from PDF"', 'inventoryModal_("Spool sizes"', 'inventoryModal_("Needle settings"',
     'inventoryModal_(escapeHtml(title), `<div id="tiBody"', 'inventoryModal_("Import thread chart — "', 'inventoryModal_(mode === "update" ? "Update blanks from vendor files"',
     'inventoryModal_("Review vendor blanks"', 'inventoryModal_(`Maintenance tasks — '])

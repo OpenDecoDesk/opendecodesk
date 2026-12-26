@@ -833,6 +833,9 @@ CREATE TABLE IF NOT EXISTS vendors (
   freeShipOverCents INTEGER CHECK (freeShipOverCents IS NULL OR freeShipOverCents >= 0),
   freeShipMinQty    INTEGER CHECK (freeShipMinQty IS NULL OR freeShipMinQty >= 1),
   noFreeShipping    INTEGER NOT NULL DEFAULT 0 CHECK (noFreeShipping IN (0, 1)),
+  -- 0145: flat local pickup price per vendor order, independent of free shipping.
+  pickupLabel TEXT NOT NULL DEFAULT '',
+  pickupPriceCents INTEGER CHECK (pickupPriceCents IS NULL OR pickupPriceCents >= 0),
   hidden            INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
   createdAt         TEXT    NOT NULL,
   updatedAt         TEXT    NOT NULL,

@@ -166,11 +166,85 @@ const fresh = async (upTo) => {
   d.querySelector("[data-vd-new]").click();
   await wait(() => d.getElementById("vfmName"));
   d.getElementById("vfmName").value = "Next Level";
-  d.getElementById("vfmOver").value = "0";
+  d.getElementById("vfmOver").value = "200";
+  d.getElementById("vfmPickup").click();
+  d.getElementById("vfmPickupLabel").value = "FedEx local pickup";
+  d.getElementById("vfmPickupPrice").value = "9.99";
   d.getElementById("vfmSave").click();
   await wait(() => opts(d.getElementById("blkVendor")).includes("Next Level"));
-  ok("a vendor added there is saved — $0 = every order — and picked in the form that opened it", (await lib.listVendors(d1)).find(v => v.name === "Next Level").freeShipOverCents === 0 &&
-    d.getElementById("blkVendor").value === "Next Level" && /Free on every order/.test(d.querySelector("[data-vd-body]").textContent));
+  ok("a vendor added there keeps its threshold and is picked in the form that opened it", (await lib.listVendors(d1)).find(v => v.name === "Next Level").freeShipOverCents === 20000 &&
+    d.getElementById("blkVendor").value === "Next Level" && /Free at \$200/.test(d.querySelector("[data-vd-body]").textContent));
+  const saved = (await lib.listVendors(d1)).find(v => v.name === "Next Level");
+  ok("flat pickup persists in cents and appears alongside free shipping", saved.pickup.price === 9.99 &&
+    d1.q("SELECT pickupPriceCents FROM vendors WHERE id=?", saved.id)[0].pickupPriceCents === 999 &&
+    d.querySelector("[data-vd-body]").textContent.includes("FedEx local pickup · $9.99 per order"));
+  const receipt = d.createElement("div");
+  d.body.appendChild(receipt);
+  let ready;
+  const form = w.blankOrderForm_(receipt, { target: () => null, onChange: valid => { ready = valid; }, cats: [],
+    blanks: [1,2].map(id => ({id,name:"Blank "+id,sizes:[{size:"S",vendorPrice:5}]})),
+    prefill:{vendor:saved.name,extraCost:12,groups:[{blankId:1,lines:[{size:"S",qty:1,total:5}]},
+      {blankId:2,lines:[{size:"S",qty:100,total:194.99}]}]} });
+  const pick = receipt.querySelector("#rccPickup");
+  ok("the invoice amount is used until pickup is chosen", !pick.checked && form.collect().extraCost === 12);
+  pick.click();
+  ok("one pickup fee for both blanks and 101 pieces", form.collect().extraCost === 9.99 && receipt.querySelector("#rccTotal").textContent.includes("$209.98"));
+  receipt.querySelector("#rccShip").value = "1.10";
+  ok("other costs add once", form.collect().extraCost === 11.09);
+  const cost = receipt.querySelectorAll(".rcc-cost")[1];
+  for (const [price, expected] of [["195.00",1.10],["195.01",1.10],["194.99",11.09]]) {
+    cost.value = price;
+    cost.dispatchEvent(new w.Event("input"));
+    ok("pickup recalculates across the threshold and preserves other costs at " + price,
+      form.collect().extraCost === expected && receipt.querySelector("#rccPickupText").textContent.includes(expected === 1.10 ? "Free pickup" : "$9.99"));
+  }
+  const change = (selector, value, event = "input") => {
+    const field = receipt.querySelector(selector);
+    field.value = value;
+    field.dispatchEvent(new w.Event(event));
+  };
+  change("#rccPart", "first", "change");
+  ok("split pickup requires full subtotal", !ready && receipt.querySelector("#rccPieces").parentElement.hidden);
+  change("#rccSubtotal", "199");
+  ok("full subtotal cannot be less than this delivery", !ready);
+  cost.value = "95";
+  change("#rccSubtotal", "199.99");
+  ok("below threshold pickup applies once", ready && form.collect().pickupFeeCents === 999 && form.collect().extraCost === 11.09);
+  change("#rccSubtotal", "200");
+  ok("whole order waives pickup without booking the second delivery", ready && form.collect().extraCost === 1.1 &&
+    receipt.querySelector("#rccTotal").textContent.includes("$101.10"));
+  const fs = w.vendorMatch_(saved.name).freeShipping;
+  fs.minQty = 150;
+  change("#rccSubtotal", "200");
+  ok("qualifying amount needs no piece count", ready && form.collect().extraCost === 1.1);
+  change("#rccSubtotal", "");
+  change("#rccPieces", "150");
+  ok("qualifying count needs no amount", ready && form.collect().extraCost === 1.1);
+  change("#rccPieces", "149");
+  ok("below threshold needs both totals", !ready);
+  change("#rccSubtotal", "150");
+  ok("warn before charging pickup without a reference", ready && !receipt.querySelector("#rccRefHint").hidden);
+  change("#rccRef", "INV-12");
+  ok("reference hides the warning", receipt.querySelector("#rccRefHint").hidden);
+  for (const [value, valid, extra] of [["100",false],["149.5",false],["149",true,11.09],["150",true,1.10]]) {
+    change("#rccPieces", value);
+    ok("full order piece count " + value, !!ready === valid && (!valid || form.collect().extraCost === extra));
+  }
+  fs.minQty = null;
+  change("#rccPart", "later", "change");
+  ok("later delivery keeps other costs only", ready && form.collect().extraCost === 1.1 && !form.collect().pickupFeeCents);
+  pick.click();
+  ok("switching back restores the invoice shipping", form.collect().extraCost === 12);
+  pick.click();
+  w.setVendorPick_(receipt.querySelector("#rccVendor"), "SanMar");
+  ok("selecting a different vendor drops the pickup fee", !pick.checked && receipt.querySelector("#rccPickupRow").hidden && form.collect().extraCost === 12);
+  ok("changing vendor clears split details", receipt.querySelector("#rccPart").value === "whole" && !receipt.querySelector("#rccSubtotal").value);
+  receipt.remove();
+  const savePickup = pickup => call({action:"saveVendor",vendor:{id:saved.id,name:saved.name,forBlanks:true,noFreeShipping:true,pickup}});
+  for (const price of ["", -1, 1.234, "bad", 100001]) ok("invalid pickup price refused " + price, (await savePickup({price})).status === 400);
+  const free = await savePickup({price:0});
+  ok("zero pickup price works independently of standard shipping", free.body.vendor.pickup.price === 0 && free.body.vendor.noFreeShipping);
+  ok("pickup can be disabled", (await savePickup(null)).body.vendor.pickup === null);
   d.querySelectorAll(".admin-modal-close, [data-modal-close]").forEach(b => b.click());
   // Mark blank ordered.
   const p = w.showBlankOrderModal("Blanks ordered");

@@ -673,9 +673,31 @@ const api = new Function(
   runPolls(); await settle();
   ok("a viewer leaves without replacing the card data", w.__board.order("club", "N1") === cached && !text(card("N1")).includes("Kim is editing"));
   const originalName = w.__board.order("club", "N1").customerName;
+  const others = w.__board.orders().filter(o => o.orderId !== "N1");
   sql("UPDATE orders SET customerName='Changed elsewhere' WHERE orderId='N1'");
   runPolls(); await settle();
   ok("another session changed the order: next poll shows it", text(card("N1")).includes("Changed elsewhere"));
+  ok("…and every other card is the one already there (only the changed order came)", !!lastBoard().delta && others.length > 5 && others.every(o => w.__board.orders().includes(o)));
+  const placed = () => w.__board.orders().filter(o => !["completed", "cancelled", "voided"].includes(o.step)).map(o => o.placedAt);
+  sql("INSERT INTO orders (orderId,orgId,customerName,contact,placedAt) VALUES ('N9','club','Late Arrival','','2020-01-01T00:00:00.000Z')");
+  sql("INSERT INTO order_items (orderId,orgId,name,type,qty) VALUES ('N9','club','Tee','shirt',2)");
+  runPolls(); await settle();
+  ok("a new order gets its card, in the order they were placed", text(card("N9")).includes("Late Arrival") && w.__board.orders()[0].orderId === "N9" &&
+    placed().join() === placed().slice().sort().join());
+  sql("UPDATE orders SET voidedAt=? WHERE orderId='N9'", [new Date(NOW).toISOString()]);
+  runPolls(); await settle();
+  ok("an order voided elsewhere leaves the board", !card("N9") && !w.__board.order("club", "N9") && others.every(o => w.__board.orders().includes(o)));
+  // The in-stock note of a card nobody touched follows the shelf.
+  const waiting = w.__board.orders().filter(o => o.step === "blanksToOrder"), note = waiting.length && waiting[0].orderId;
+  tweak.getBoardOrders = (b, a) => { if (a.delta) a.inStock = [note]; };
+  sql("UPDATE orders SET customerName='Again' WHERE orderId='N1'");
+  runPolls(); await settle();
+  ok("another order's blanks are in stock now: its card says so", waiting.length > 0 && waiting[0].blanksInStock === true && text(card(note)).includes("Blanks are in stock"));
+  tweak.getBoardOrders = (b, a) => { if (a.delta) a.inStock = []; };
+  sql("UPDATE orders SET customerName='And again' WHERE orderId='N1'");
+  runPolls(); await settle();
+  ok("…and no longer, once they are spoken for", !waiting[0].blanksInStock && !text(card(note)).includes("Blanks are in stock"));
+  delete tweak.getBoardOrders;
   sql("UPDATE orders SET customerName=? WHERE orderId='N1'", [originalName]);
   d.getElementById("bdRefresh").click(); await settle();
   ok("manual refresh requests fresh cards unconditionally", !lastBoard().known && w.__board.order("club", "N1").customerName === originalName);

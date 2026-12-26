@@ -291,7 +291,7 @@
       if (shops && shops.length) body.orgIds = shops;
       if (f.due !== "") body.dueThrough = addDays_(localToday_(), Number(f.due) || 0);
       if (page) body.openOffset = page * S.pageSize;
-      if (known) body.known = known;
+      if (known) { body.known = known; body.delta = true; }
     }
     const d = await adminApi_(body);
     if (known && d.unchanged) return { unchanged: true, asOf: d.asOf, openBy: d.openBy };
@@ -300,13 +300,31 @@
       if (r && r.payOnDelivery) (window._ordersPod = window._ordersPod || {})[orgId] = r.payOnDelivery;
       if (r && r.net30) (window._ordersNet30 = window._ordersNet30 || {})[orgId] = r.net30;
     }
-    return { rows: (Array.isArray(d.orders) ? d.orders : []).map(cleanRow).filter(Boolean), more: !!d.more, max: d.max, asOf: d.asOf || new Date().toISOString(), money: d.money, snapshot: d.snapshot };
+    return { delta: !!known && d.delta === true, gone: d.gone, inStock: d.inStock, openBy: d.openBy, rows: (Array.isArray(d.orders) ? d.orders : []).map(cleanRow).filter(Boolean), more: !!d.more, max: d.max, asOf: d.asOf || new Date().toISOString(), money: d.money, snapshot: d.snapshot };
   }
   function resetPaging() {
     S.page = 0;
     S.more = false;
     S.retryPage = null;
     S.loadErr = "";
+  }
+  // The cards that changed, into the ones on the board: each row replaces its card or is added, `gone` leave. The order of
+  // S.orders is the server's (open ones as placed, then the closed), which settles cards that sort alike in a column.
+  function applyChanges(a) {
+    const gone = new Set((a.gone || []).map(String)), fresh = new Map(a.rows.map(r => [r.orderId, r]));
+    const list = S.orders.filter(o => !gone.has(o.orderId)).map(o => { const r = fresh.get(o.orderId); fresh.delete(o.orderId); return r || o; });
+    list.push(...fresh.values());
+    const rank = (o) => isClosed(o) ? 1 : 0, at = (o) => String(o.placedAt || "");
+    list.sort((x, y) => rank(x) - rank(y) || (rank(x) ? 0 : at(x).localeCompare(at(y))));
+    if (Array.isArray(a.inStock)) {
+      const has = new Set(a.inStock.map(String));
+      for (const o of list) if (o.step === "blanksToOrder" && has.has(o.orderId)) o.blanksInStock = true; else delete o.blanksInStock;
+    }
+    S.orders = list;
+    showOpenBy(a.openBy);
+  }
+  function showOpenBy(openBy) {
+    if (openBy) for (const o of S.orders) o.openBy = openBy[o.orderId] || [];
   }
   function emptyOpenPage() {
     return S.page > 0 && !S.orders.some(o => !isClosed(o));
@@ -321,14 +339,15 @@
     try {
       const a = await ask(null, known, page);
       if (my !== S.seq || !stillOn()) return;
-      if (!a.unchanged) {
+      if (a.delta) applyChanges(a);
+      else if (!a.unchanged) {
         S.orders = a.rows; S.more = a.more; S.page = page;
         if (Number.isSafeInteger(a.max) && a.max > 0) S.pageSize = a.max;
       }
-      else if (a.openBy) {
-        for (const o of S.orders) o.openBy = a.openBy[o.orderId] || [];
-      }
+      else showOpenBy(a.openBy);
       S.snapshot = a.unchanged ? known : a.snapshot;
+      // More open orders than one page holds now: the next check reads the page as the server cuts it.
+      if (a.delta && S.orders.filter(o => !isClosed(o)).length > S.pageSize) S.snapshot = null;
       S.asOf = a.asOf; S.lastLoad = Date.now();
       // An automatic refresh of the visible page cannot resolve a failed page change.
       if (!checkOnly || S.retryPage === page) { S.loadErr = ""; S.retryPage = null; }

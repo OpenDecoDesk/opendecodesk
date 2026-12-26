@@ -197,7 +197,7 @@ import { planCapacity, estimateShipDate, normalizeCapacitySettings, normalizeDel
 // The Orders board (phase 12, migrations/0124): its cards, views and the narrow Undo. db.js reads; board.js checks a
 // view and places a card in a column; boardViews.js holds the built-in views (db.js can't import either). The actions
 // on the views themselves are boardViewActions.js.
-import { getBoardOrders, getRecentStageChanges, stageAlreadyDone_, touchOrderPresence } from "../_lib/db.js";
+import { blanksInStockIds, getBoardOrders, getRecentStageChanges, stageAlreadyDone_, touchOrderPresence } from "../_lib/db.js";
 import { boardColumnOf, boardClosedWindow, BOARD_CLOSED_DAYS, BOARD_UNDO_MINUTES, UNDOABLE_STAGES } from "../_lib/board.js";
 import { boardViewAction_, boardViewsFor_ } from "../_lib/boardViewActions.js";
 // Payments, refunds and money integrity (kept apart from the long list above).
@@ -2305,6 +2305,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   // and voided ones only with includeCancelled ("Show cancelled"). Without one, closedDays of completed orders (default
   // 14). `ids` (at most 100): just those cards, open or not, after an action or to read one before acting on it. Money
   // (each card's total, balance due and rush fee) only for a role with orders.payments Read; costs never.
+  // An open board's check sends poll, known (the last answer's `snapshot`) and delta: { unchanged, openBy }, or { delta:
+  // true, orders, gone, openBy, inStock? } — the changed cards, the ids to take off, and every order whose blanks are all in
+  // stock (left out when it wasn't read: the notes stand) — or, when more than some orders may have changed, every card.
   if (body.action === "getBoardOrders") {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
@@ -2337,7 +2340,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const got = await getBoardOrders(env.DB, { ids, orgIds: body.orgIds && body.orgIds.length ? body.orgIds : null,
       dueThrough: body.dueThrough, openOffset: body.openOffset,
       completedDays: closed.completed, cancelledDays: closed.cancelled, money, presence,
-      poll: body.poll === true, known: body.known, viewId: view && view.id });
+      poll: body.poll === true, known: body.known, delta: body.delta === true, viewId: view && view.id });
     if (got.unchanged) return jsonResponse({ status: "ok", unchanged: true, asOf: got.asOf, openBy: got.openBy });
     if (got.error) return jsonResponse({ status: "error", message: got.error, notReady: true }, 409);
     const orgs = await getAllOrgs(env.DB);
@@ -2359,6 +2362,11 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!view) continue;
       o.column = boardColumnOf(view.definition, o) || (view.definition.catchAll ? BOARD_OTHER_COLUMN_ : "");
       if (!o.column && !["completed", "cancelled", "voided"].includes(o.step)) notOnViewIds.push(o.orderId);
+    }
+    if (got.delta) {
+      let inStock;
+      if (got.stock) try { inStock = await blanksInStockIds(env.DB); } catch (e) { console.error("blank stock check failed:", e); }
+      return jsonResponse({ status: "ok", delta: true, orders: got.orders, gone: got.gone, openBy: got.openBy, inStock, max: 1500, asOf: got.asOf, money, rules, snapshot: got.snapshot });
     }
     await markBlanksInStock(env.DB, got.orders, o => o.step === "blanksToOrder");
     return jsonResponse({ status: "ok", orders: got.orders, counts, more: got.more, max: 1500, asOf: got.asOf, money, closed, rules, snapshot: got.snapshot,

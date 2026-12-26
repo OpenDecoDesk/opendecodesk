@@ -141,10 +141,11 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   ok("No free shipping: none, whatever amount was typed", r.body.vendor.freeShipping === null && r.body.vendor.noFreeShipping && r.body.vendor.freeShipOverCents === null);
   r = await call({ action: "saveVendor", vendor: { id: smV.id, name: "SanMar", forBlanks: true, over: "0" } });
   ok("$0 = every order ships free", r.body.vendor.freeShipping.overCents === 0 && r.body.vendor.freeShipping.minQty === null);
-  r = await call({ action: "saveVendor", vendor: { id: smV.id, name: "SanMar", forBlanks: true, over: "200" } });
+  r = await call({ action: "saveVendor", vendor: { id: smV.id, name: "SanMar", forBlanks: true, over: "200", pickup: { label: "FedEx local pickup", price: "9.99" } } });
   ok("…back to $200", r.body.vendor.freeShipping.overCents === 20000);
   ok("…and every change is audited", d1.q("SELECT COUNT(*) AS n FROM audit_log WHERE action='vendor.updated'")[0].n >= 4);
   r = await call({ action: "freeShippingSuggestions", vendor: "SanMar" }, { role: "staff" });
+  ok("local pickup and a free shipping threshold coexist", r.body.pickup.price === 9.99 && r.body.freeShipping.overCents === 20000);
   const m = r.body.candidates.find(c => c.blankId === tee && c.size === "M");
   ok("suggestions: only that vendor's blanks, with price, stock, reorder point and use", r.status === 200 && !r.body.candidates.some(c => c.blankId === amazon) && m.used90 === 10 && m.price === 4 && m.onHand === 2 &&
     r.body.candidates.find(c => c.size === "L").reorderPoint === 6 && r.body.candidates.find(c => c.size === "L").needed === 3 && r.body.freeShipping.overCents === 20000);
@@ -204,12 +205,14 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   await w.renderBlanksToOrder(app);
   await wait(() => d.querySelector('.bto-supplier[data-supplier="SanMar"]'));
   const sanmar = () => d.querySelector('.bto-supplier[data-supplier="SanMar"]');
+  ok("pickup is offered below the threshold", sanmar().textContent.includes("FedEx local pickup · $9.99 per order"));
   ok("the SanMar block shows its free shipping, how far off it is, and the button", /Free shipping at \$200 — \$\d+\.\d\d to go/.test(sanmar().textContent) && sanmar().querySelector(".bto-free"));
   ok("…the restock shows on its row, as a count you can change", /restock \(keep 6\)/.test(sanmar().textContent) && Number(sanmar().querySelector(".bto-rs-qty").value) > 0);
   ok("Start an order for… lists every vendor for blanks on the list, with its free shipping", [...d.querySelectorAll("#btoStartVendor option")].some(o => o.value === "Amazon" && /free at \$25/.test(o.textContent)));
   await call({ action: "saveVendor", vendor: { id: smV.id, name: "SanMar", forBlanks: true, over: "10" } });
   d.getElementById("btoRefresh").click();
   await wait(() => sanmar() && /✓ Free shipping/.test(sanmar().textContent));
+  ok("free shipping waives the pickup price", sanmar().textContent.includes("FedEx local pickup · Free pickup") && !sanmar().textContent.includes("$9.99 per order"));
   ok("over the amount: ✓ Free shipping and no button", /✓ Free shipping/.test(sanmar().textContent) && !sanmar().querySelector(".bto-free"));
   await call({ action: "saveVendor", vendor: { id: smV.id, name: "SanMar", forBlanks: true, over: "200" } });
   d.getElementById("btoRestock").click();
@@ -259,6 +262,24 @@ const URLS = { product: "https://ws.sanmar.com:8080/promostandards/ProductDataSe
   const sup = (await call({ action: "listSupplierOrders" })).body;
   const t = w.blanksToOrderTotals_((await call({ action: "getBlanksToOrder" })).body, true, true);
   const sm = t.suppliers.find(s => s.vendor === "SanMar");
+  for (const [amount, expected] of [[199.99, "$209.98"], [200, "$200.00"], [200.01, "$200.01"]]) {
+    await w.showFreeShipping_("SanMar", [{ ...sm.rows[0], toOrder:1, vendorPrice:amount }], { pickup: true });
+    const tally = d.getElementById("fsTally");
+    ok("pickup plan at $" + amount, tally.textContent.includes(expected + " with pickup") &&
+      tally.textContent.includes(amount >= 200 ? "Free pickup" : "$9.99 per order"));
+    tally.closest(".admin-modal").querySelector("[data-modal-close]").click();
+  }
+  const rate = {price:9.99}, thresholds = { overCents:20000, minQty:25 };
+  ok("either free shipping rule overrides pickup", w.pickupFeeCents_(rate,thresholds,19999,24) === 999 &&
+    w.pickupFeeCents_(rate,thresholds,19999,25) === 0 && w.pickupFeeCents_(rate,thresholds,20000,1) === 0);
+  ok("always free and no free shipping are distinct", w.pickupFeeCents_(rate,{overCents:0},500,1) === 0 &&
+    w.pickupFeeCents_(rate,null,50000,100) === 999);
+  await w.showFreeShipping_("SanMar", sm.rows, { pickup: true, supplier: sup, onDone: () => {} });
+  ok("a pickup plan charges one fee with no extra suggestions or delivery-only submission",
+    sanmar().querySelector(".bto-pickup") && !d.querySelector("#fsLines .fs-on") &&
+    d.getElementById("fsTally").textContent.includes(w.adminMoney_((sm.orderCents + 999)/100) + " with pickup") &&
+    d.getElementById("fsOrder").style.display === "none");
+  d.getElementById("fsTally").closest(".admin-modal").querySelector("[data-modal-close]").click();
   w.showFreeShipping_("SanMar", sm.rows, { supplier: sup, onDone: () => {} });
   await wait(() => d.getElementById("fsTally"));
   ok("SanMar: the block's lines are the base, suggestions follow (Navy M — the best seller)", /Already in the order/.test(d.getElementById("fsLines").textContent) && /used in the last 90 days/.test(d.getElementById("fsLines").textContent));

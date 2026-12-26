@@ -23205,7 +23205,7 @@ function blanksToOrderTotals_(report, useStock, includeRestock = true, edits = n
     grandCost += cost; grandQty += qty;
     // What the supplier would charge (its price, else our average cost) — what free shipping is measured against.
     const orderCents = list.reduce((t, r) => t + Math.round((Number(r.vendorPrice != null ? r.vendorPrice : r.price) || 0) * 100) * r.toOrder, 0);
-    return { vendor: sup.vendor, rows: list, shown, qty, cost, orderCents, freeShipping: sup.freeShipping || null, restock: list.reduce((n, r) => n + (r.restock || 0), 0),
+    return { vendor: sup.vendor, rows: list, shown, qty, cost, orderCents, pickup: sup.pickup, freeShipping: sup.freeShipping || null, restock: list.reduce((n, r) => n + (r.restock || 0), 0),
       noPrice: list.filter(r => !(Number(r.price) > 0)).length };
   }).filter(s => s.shown.length);
   return { suppliers, grandCost: Math.round(grandCost * 100) / 100, grandQty, covered };
@@ -23342,7 +23342,7 @@ async function renderBlanksToOrder(app){
       ${supplier && (supplier.orders.length || supplier.connections.length) ? supplierOrdersHtml_(supplier.orders) : ""}`;
     body.querySelectorAll(".bto-order").forEach(b => b.onclick = () => {
       const s = t.suppliers[Number(b.dataset.si)];
-      showSupplierOrder_(s.vendor, orderableRows_(s), supplier, afterOrder, { freeShipping: s.freeShipping, onFreeShipping: (rows) => showFreeShipping_(s.vendor, rows, { supplier, onDone: afterOrder }) });
+      showSupplierOrder_(s.vendor, orderableRows_(s), supplier, afterOrder, { pickup: s.pickup, freeShipping: s.freeShipping, onFreeShipping: (rows) => showFreeShipping_(s.vendor, rows, { supplier, onDone: afterOrder }) });
     });
     // A row's restock: change the count, leave it out (✕), or go back to the suggestion (↺ / Add back) — in place.
     const setRestock = (key, v) => { if (v === null) delete view.restockEdits[key]; else view.restockEdits[key] = v; keepView_(draw); };
@@ -23352,6 +23352,10 @@ async function renderBlanksToOrder(app){
     });
     body.querySelectorAll(".bto-rs-skip").forEach(b => b.onclick = () => setRestock(b.dataset.key, 0));
     body.querySelectorAll(".bto-rs-reset").forEach(b => b.onclick = () => setRestock(b.dataset.key, null));
+    body.querySelectorAll(".bto-pickup").forEach(b => b.onclick = () => {
+      const s = t.suppliers[Number(b.dataset.si)];
+      showFreeShipping_(s.vendor, s.rows, { pickup: true, supplier, onDone: afterOrder });
+    });
     body.querySelectorAll(".bto-free").forEach(b => b.onclick = () => {
       const s = t.suppliers[Number(b.dataset.si)];
       showFreeShipping_(s.vendor, s.rows, { supplier, onDone: afterOrder });
@@ -23361,7 +23365,7 @@ async function renderBlanksToOrder(app){
       try { await loadVendors_(true); } catch (e) {}
       const v = (_vendorList || []).find(x => x.id === s.vendorId) || vendorMatch_(s.vendor);
       if (!v) { showToast(`${s.vendor || "These blanks"} ${s.vendor ? "isn't in the vendor list" : "have no vendor"} — set the blanks' vendor, or add it with Manage…`, true); return; }
-      showVendorFormModal_(v, () => load());
+      showVendorFormModal_(v, vendors => { _vendorList = vendors; _vendorListP = Promise.resolve(vendors); load(); });
     });
     body.querySelectorAll(".bto-rso-cancel").forEach(b => b.onclick = async () => {
       if (!await askConfirm_("Cancel this restock order? Its blanks will be suggested again.")) return;
@@ -23393,7 +23397,7 @@ async function renderBlanksToOrder(app){
       if (late()) return;
       report = r; supplier = sup && Array.isArray(sup.orders) ? sup : null;
       const pick = document.getElementById("btoStartVendor");
-      if (pick) { const was = pick.value; pick.innerHTML = `<option value="">Start an order for…</option>` + (r.vendors || []).map(v => `<option value="${escapeHtml(v.vendor)}">${escapeHtml(v.vendor)}${v.freeShipping ? " — free " + escapeHtml(freeShipText_(v.freeShipping)) : ""}</option>`).join(""); pick.value = was; }
+      if (pick) { const was = pick.value; pick.innerHTML = `<option value="">Start an order for…</option>` + (r.vendors || []).map(v => `<option value="${escapeHtml(v.vendor)}">${escapeHtml(v.vendor)}${v.freeShipping ? " — free " + escapeHtml(freeShipText_(v.freeShipping)) : ""}${v.pickup ? " · " + escapeHtml(v.pickup.label) + (v.freeShipping ? "" : " " + adminMoney_(v.pickup.price)) : ""}</option>`).join(""); pick.value = was; }
       draw();
     }
     catch (e) { if (!late()) body.innerHTML = `<div class="admin-empty">${escapeHtml(e.message || "Couldn't load the report.")}</div>`; }
@@ -23432,13 +23436,25 @@ function freeShipProgress_(fs, cents, pieces){
   return { met: false, toGoCents, toGoPieces, label };
 }
 // A Blanks to order supplier block's header: its free shipping (✎ to change it) and, when short, the button.
+function pickupFeeCents_(pickup, fs, cents, pieces){
+  return !pickup || freeShipMet_(fs, cents, pieces) ? 0 : Math.round(pickup.price * 100);
+}
+function pickupEstimateHtml_(pickup, subtotalCents, fs, pieces, showTotal = true){
+  if (!pickup) return "";
+  const fee = pickupFeeCents_(pickup, fs, subtotalCents, pieces);
+  const total = !showTotal || subtotalCents == null ? "" : " · " + adminMoney_((subtotalCents + fee) / 100) + " with pickup";
+  const price = fee ? adminMoney_(fee / 100) + " per order" : "Free pickup";
+  return `<div style="font-size:12px;margin:4px 0;">${escapeHtml(pickup.label)} · ${price}${total}</div>`;
+}
 function freeShipHeaderHtml_(s, si){
+  const pickup = s.pickup ? pickupEstimateHtml_(s.pickup, s.orderCents, s.freeShipping, s.qty, !s.noPrice) +
+    `<button type="button" class="admin-btn admin-btn-secondary bto-pickup" data-need="inventory.blankorder:edit" data-si="${si}" style="padding:3px 10px;font-size:12px;">Plan pickup</button> ` : "";
   const fs = s.freeShipping;
-  if (!fs) return `<button type="button" class="bto-fs-edit" data-need="inventory.blankorder:full" data-si="${si}" style="background:none;border:none;color:#2563eb;cursor:pointer;font-size:12px;padding:0;">Set free shipping…</button>`;
+  if (!fs) return pickup + `<button type="button" class="bto-fs-edit" data-need="inventory.blankorder:full" data-si="${si}" style="background:none;border:none;color:#2563eb;cursor:pointer;font-size:12px;padding:0;">${pickup ? "Edit shipping options…" : "Set free shipping…"}</button>`;
   const pr = freeShipProgress_(fs, s.orderCents, s.qty);
-  return `<span class="bto-fs" style="font-size:12px;color:${pr.met ? "#166534" : "#92400e"};display:inline-flex;gap:6px;align-items:baseline;flex-wrap:wrap;">
+  return pickup + `<span class="bto-fs" style="font-size:12px;color:${pr.met ? "#166534" : "#92400e"};display:inline-flex;gap:6px;align-items:baseline;flex-wrap:wrap;">
     ${pr.met ? "✓ Free shipping" : `Free shipping ${escapeHtml(freeShipText_(fs))} — ${escapeHtml(pr.label)}`}
-    <button type="button" class="bto-fs-edit" data-need="inventory.blankorder:full" data-si="${si}" title="Change ${escapeHtml(s.vendor)}'s free shipping" style="background:none;border:none;color:#2563eb;cursor:pointer;font-size:12px;padding:0;">✎</button>
+    <button type="button" class="bto-fs-edit" data-need="inventory.blankorder:full" data-si="${si}" title="Change ${escapeHtml(s.vendor)}'s shipping options" style="background:none;border:none;color:#2563eb;cursor:pointer;font-size:12px;padding:0;">✎</button>
     ${pr.met ? "" : `<button type="button" class="admin-btn bto-free" data-need="inventory.blankorder:edit" data-si="${si}" style="padding:3px 10px;font-size:12px;" title="Add restock and best sellers until this order ships free">Get me to free shipping</button>`}</span>`;
 }
 // Restock orders placed by hand and recorded here (migrations/0074), with Cancel for one that never got ordered.
@@ -23508,25 +23524,27 @@ function fillToFreeShipping_(base, candidates, fs){
 // suggested again). Works for any vendor name on a blank, connected or not.
 async function showFreeShipping_(vendor, baseRows, ctx = {}){
   // Quantities changed, lines unticked or added ask before ✕ / Escape throw them away; the item search doesn't.
-  const { ov, close, markDirty } = inventoryModal_(`Get me to free shipping — ${escapeHtml(vendor)}`, `<div id="fsBody"><div class="admin-summary">Loading&hellip;</div></div>`, 1000, { guard: true });
+  const { ov, close, markDirty } = inventoryModal_(`${ctx.pickup ? "Plan local pickup" : "Get me to free shipping"} — ${escapeHtml(vendor)}`, `<div id="fsBody"><div class="admin-summary">Loading&hellip;</div></div>`, 1000, { guard: true });
   const $ = (id) => ov.querySelector("#" + id);
   let data;
   try { data = await hoopApi_({ action: "freeShippingSuggestions", vendor }); }
   catch (e) { $("fsBody").innerHTML = `<div class="admin-empty">${escapeHtml(e.message || "Couldn't load the suggestions.")}</div>`; return; }
-  const fs = data.freeShipping, cands = data.candidates || [];
+  if (ctx.pickup && !data.pickup) { $("fsBody").textContent = "Pickup is no longer available. Refresh Blanks to order."; return; }
+  const fs = ctx.pickup ? null : data.freeShipping, cands = data.candidates || [];
   const money = adminMoney_;
   const priceOf = (r) => Number(r.vendorPrice != null ? r.vendorPrice : r.price) || 0;
   const base = (baseRows || []).filter(r => r.toOrder > 0).map(r => ({ kind: "base", r, blankId: r.blankId, blank: r.blank, sku: r.sku, color: r.color || "", size: r.size || "",
     qty: r.toOrder, price: priceOf(r), on: true, reason: r.needed ? `For ${r.orders && r.orders.length ? r.orders.length + " order" + (r.orders.length === 1 ? "" : "s") : "orders"}${r.restock ? ` + ${r.restock} restock` : ""}` : r.restock ? `Restock (keep ${r.reorderPoint})` : "" }));
-  const pick = fillToFreeShipping_(base.map(l => ({ ...l, qty: l.qty })), cands, fs);
+  const pick = ctx.pickup ? { lines: [] } : fillToFreeShipping_(base.map(l => ({ ...l, qty: l.qty })), cands, fs);
   let n = 0;
   const lines = base.map(l => ({ ...l, id: n++ })).concat(pick.lines.map(c => ({ kind: "suggest", r: null, blankId: c.blankId, blank: c.blank, sku: c.sku, color: c.color, size: c.size,
     qty: c.qty, price: Number(c.price) || 0, on: true, reason: c.reason, vendorConnectionId: c.vendorConnectionId, id: n++ })));
   const connIds = [...new Set(cands.map(c => c.vendorConnectionId).filter(Boolean))];
   const sup = ctx.supplier;
   $("fsBody").innerHTML = `
+    ${ctx.pickup ? `<p>Choose <strong>${escapeHtml(data.pickup.label)}</strong> and a pickup location when ordering directly from ${escapeHtml(vendor)}. Pickup is free when the order qualifies for free shipping. No extra items are suggested.</p>` : `
     <div style="font-size:13px;color:#555;margin-bottom:10px;">${fs ? `${escapeHtml(vendor)} ships free ${escapeHtml(freeShipText_(fs))}.` : `${escapeHtml(vendor)} has no free shipping set — set it on Blanks to order (Set free shipping…), or use this window to build an order list.`}
-      Suggestions: sizes below their reorder point first, then your best sellers from this vendor against what's free. Change any quantity or untick a line.</div>
+      Suggestions: sizes below their reorder point first, then your best sellers from this vendor against what's free. Change any quantity or untick a line.</div>`}
     <div id="fsLines" style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;max-height:44vh;overflow-y:auto;"></div>
     <div id="fsNote" role="status" style="font-size:12px;color:#92400e;margin-top:6px;"></div>
     <div style="border:1px solid #e5e7eb;border-radius:6px;padding:10px;margin-top:10px;">
@@ -23552,6 +23570,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
     const pr = freeShipProgress_(fs, cents, pieces);
     const goal = fs ? [fs.overCents ? `${money(cents / 100)} of ${fsDollars_(fs.overCents)}` : money(cents / 100), fs.minQty ? `${pieces} of ${fs.minQty} pieces` : `${pieces} piece${pieces === 1 ? "" : "s"}`].join(" · ") : `${money(cents / 100)} · ${pieces} piece${pieces === 1 ? "" : "s"}`;
     $("fsTally").innerHTML = `Order ${escapeHtml(goal)}${pr ? (pr.met ? ` — <span style="color:#166534;">Free shipping ✓</span>` : ` — <span style="color:#92400e;">${escapeHtml(pr.label)}</span>`) : ""}`;
+    if (data.pickup) $("fsTally").innerHTML += pickupEstimateHtml_(data.pickup, cents, data.freeShipping, pieces, pieces > 0 && list.every(l => l.price > 0));
   };
   const drawLines = () => {
     const td = "padding:5px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;";
@@ -23711,7 +23730,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
   });
   // Continue to order: a vendor whose blanks link to a connection that takes orders (admin).
   const orderBtn = $("fsOrder");
-  const canOrder = sup && sup.connections && sup.connections.length && connIds.some(id => supplierOrderableRows_([{ vendorConnectionId: id }], sup).length);
+  const canOrder = !ctx.pickup && sup && sup.connections && sup.connections.length && connIds.some(id => supplierOrderableRows_([{ vendorConnectionId: id }], sup).length);
   if (canOrder) {
     orderBtn.style.display = "";
     orderBtn.onclick = async () => {
@@ -23721,7 +23740,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
       const rows = on().map(l => l.kind === "base" ? { ...l.r } : { blankId: l.blankId, blank: l.blank, sku: l.sku, color: l.color, size: l.size, needed: 0, reserved: 0, onHand: 0,
         price: l.price, vendorPrice: l.price, vendorConnectionId: l.vendorConnectionId || connIds[0], orders: [], items: [], toOrder: l.qty, restock: l.qty });
       close();
-      showSupplierOrder_(vendor, supplierOrderableRows_(rows, sup), sup, ctx.onDone, { freeShipping: fs });
+      showSupplierOrder_(vendor, supplierOrderableRows_(rows, sup), sup, ctx.onDone, { pickup: data.pickup, freeShipping: fs });
     };
   }
 }
@@ -24295,12 +24314,16 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
   const drawFree = () => {
     const fs = opts.freeShipping, el = $("soFree");
     if (!el) return;
-    if (!fs) { el.innerHTML = ""; return; }
     const on = lines.filter(l => l.on && l.qty > 0);
     const cents = on.reduce((t, l) => t + Math.round((Number(l.r.vendorPrice != null ? l.r.vendorPrice : l.r.price) || 0) * 100) * l.qty, 0);
-    const pr = freeShipProgress_(fs, cents, on.reduce((n, l) => n + l.qty, 0));
+    const pieces = on.reduce((n, l) => n + l.qty, 0);
+    const pr = freeShipProgress_(fs, cents, pieces);
+    const pickup = opts.pickup ? pickupEstimateHtml_(opts.pickup, cents, fs, pieces, false) +
+      '<div style="font-size:12px;">For local pickup, order directly with the vendor and choose a pickup location. This connection ships to your shop.</div>' : "";
+    if (!fs) { el.innerHTML = pickup; return; }
     el.innerHTML = pr.met ? `<span style="color:#166534;">✓ Free shipping — ${escapeHtml(vendor)} ships free ${escapeHtml(freeShipText_(fs))}.</span>`
       : `<span style="color:#92400e;">Free shipping ${escapeHtml(freeShipText_(fs))}: ${escapeHtml(pr.label)}.</span>${opts.onFreeShipping ? ` <button type="button" class="admin-btn" id="soGetFree" style="padding:3px 10px;font-size:12px;">Get me to free shipping</button>` : ""}`;
+    if (pickup) el.innerHTML += pickup;
     const b = $("soGetFree");
     if (b) b.onclick = () => { close(); opts.onFreeShipping(on.map(l => ({ ...l.r, toOrder: l.qty, restock: Math.max(0, l.qty - ((l.r.toOrder || 0) - (l.r.restock || 0))) }))); };
   };
@@ -25537,7 +25560,11 @@ function blankOrderForm_(el, opts){
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0;">
             <label style="font-size:12px;font-weight:600;">Vendor<br>${vendorPickerHtml_("rccVendor", "", { blanks: true, style: inp + "width:150px;" })}</label>
             <label style="font-size:12px;font-weight:600;">Invoice / order #<br><input id="rccRef" maxlength="100" style="${inp}width:130px;"></label></div>
-          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Shipping &amp; other costs<br>$<input type="number" min="0" step="0.01" id="rccShip" placeholder="0.00" style="${inp}width:90px;"></label>
+          <div id="rccPickupRow" hidden style="margin-bottom:6px;font-size:13px;">
+            <label><input type="checkbox" id="rccPickup"> <span id="rccPickupText"></span></label>
+            <div class="admin-note">Use the pickup rate instead of invoice shipping. Free shipping waives the pickup fee. Enter other costs separately below.</div>
+          </div>
+          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;"><span id="rccShipLabel">Shipping &amp; other costs</span><br>$<input type="number" min="0" step="0.01" id="rccShip" placeholder="0.00" style="${inp}width:90px;"></label>
           <details id="rccMixed" style="margin:4px 0 8px;font-size:12px;"><summary style="cursor:pointer;font-weight:600;">Not all of it is for inventory? (R&amp;D / testing, personal)</summary>
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:6px;">
               <label style="font-weight:600;">R&amp;D / testing<br>$<input type="number" min="0" step="0.01" id="rccRd" placeholder="0.00" style="${inp}width:86px;"></label>
@@ -25547,6 +25574,16 @@ function blankOrderForm_(el, opts){
           <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-bottom:6px;"><input type="checkbox" id="rccTaxed"> The vendor charged sales tax (blanks for resale should be tax-free with your resale certificate)</label>
           <div id="rccTotal" style="font-size:13px;font-weight:600;margin:4px 0;"></div>
           <div style="font-size:12px;color:#555;">Enter the invoice's blank prices per size and any shipping (or tax you couldn't avoid) above — it's added to the blanks' cost (landed cost), spread over the blanks and sizes by value, and becomes cost of goods sold as they're used. ${opts.hint || ""}</div>`;
+  // Pickup replaces the invoice shipping amount. Keep that amount available
+  // if the user switches back. Both the preview and receipt use one order fee.
+  const vendor = el.querySelector("#rccVendor"), ship = el.querySelector("#rccShip"), pickup = el.querySelector("#rccPickup");
+  let rate = null, rateVendor = "", manual = "", other = "";
+  const amountCents = id => Math.max(0, Math.round((parseFloat(el.querySelector(id).value) || 0) * 100));
+  // Only merchandise counts toward free shipping. Recalculate at collection too.
+  const pickupFee = groups => pickupFeeCents_(rate, vendorMatch_(vendor.value)?.freeShipping,
+    groups.reduce((sum, g) => sum + g.cents, 0) + amountCents("#rccRd") + amountCents("#rccPers"),
+    groups.reduce((sum, g) => sum + g.qty, 0));
+  const extraCents = groups => amountCents("#rccShip") + (pickup.checked ? pickupFee(groups) : 0);
   const collect = () => ({
     groups: [...el.querySelectorAll(".rcc-group")].map(g => ({ blankId: Number(g.querySelector(".rcc-blank").value) || 0,
       lines: [...g.querySelectorAll(".rcc-qty")].map(q => ({ color: q.dataset.color || "", size: q.dataset.size, qty: parseInt(q.value, 10) || 0,
@@ -25556,7 +25593,7 @@ function blankOrderForm_(el, opts){
     personalAmount: parseFloat(el.querySelector("#rccPers").value) || 0,
     vendor: el.querySelector("#rccVendor").value.trim(), vendorRef: el.querySelector("#rccRef").value.trim(),
     vendorChargedTax: el.querySelector("#rccTaxed").checked,
-    extraCost: parseFloat(el.querySelector("#rccShip").value) || 0,
+    extraCost: extraCents(groupStats()) / 100,
   });
   const groupsEl = el.querySelector("#rccGroups");
   const $ = (x) => adminMoney_(x / 100);
@@ -25575,8 +25612,11 @@ function blankOrderForm_(el, opts){
   });
   const total = () => {
     const gs = groupStats().filter(g => g.qty > 0), cents = gs.reduce((a, g) => a + g.cents, 0);
-    const c = (id) => Math.max(0, Math.round((parseFloat(el.querySelector(id).value) || 0) * 100));
-    const extraC = c("#rccShip"), rdC = c("#rccRd"), persC = c("#rccPers");
+    const extraC = extraCents(gs), rdC = amountCents("#rccRd"), persC = amountCents("#rccPers");
+    if (rate) {
+      const fee = pickupFee(gs);
+      el.querySelector("#rccPickupText").textContent = rate.label + " · " + (fee ? adminMoney_(fee / 100) + " per order" : "Free pickup");
+    }
     const all = cents + rdC + persC + extraC, target = opts.target(), some = gs.length > 0 || rdC > 0 || persC > 0;
     const ok = some && !unpriced.length && !odd.length && (target == null || all === target);
     // Same split the server makes (spreadCents in db.js): by value, whole cents.
@@ -25662,6 +25702,28 @@ function blankOrderForm_(el, opts){
   } else {
     addGroup();
   }
+  const updatePickup = () => {
+    const next = vendorMatch_(vendor.value)?.pickup;
+    if (vendor.value !== rateVendor || next?.price !== rate?.price || next?.label !== rate?.label) {
+      if (pickup.checked) ship.value = manual;
+      pickup.checked = false;
+      other = "";
+      rateVendor = vendor.value;
+      rate = next;
+    }
+    el.querySelector("#rccPickupRow").hidden = !rate;
+    if (!rate) el.querySelector("#rccPickupText").textContent = "";
+    el.querySelector("#rccShipLabel").textContent = pickup.checked ? "Other costs" : "Shipping & other costs";
+    total();
+  };
+  pickup.onchange = () => {
+    if (pickup.checked) { manual = ship.value; ship.value = other; }
+    else { other = ship.value; ship.value = manual; }
+    updatePickup();
+  };
+  vendor.addEventListener("change", updatePickup);
+  vendor.addEventListener("vendorfilled", updatePickup);
+  updatePickup();
   ["#rccShip", "#rccRd", "#rccPers"].forEach(id => el.querySelector(id).addEventListener("input", total));
   return { total, collect };
 
@@ -30906,7 +30968,7 @@ function vendorOptionsHtml_(selected, opts = {}){
 // manager, Manage…. opts: {blanks, placeholder, style}. It fills itself in once the list is loaded.
 function vendorPickerHtml_(id, value, opts = {}){
   setTimeout(() => fillVendorPickers_(), 0);
-  return `<span class="pick-with-manage vendor-pick"><select id="${escapeHtml(id)}" data-vendor-pick${opts.blanks ? " data-blanks" : ""} data-placeholder="${escapeHtml(opts.placeholder || "")}" data-value="${escapeHtml(value || "")}" aria-label="Vendor" style="${opts.style || ""}">${vendorOptionsHtml_(value, opts)}</select>${adminCan_("inventory.blankorder", "full") ? `<button type="button" class="admin-btn admin-btn-secondary manage-list-btn" data-manage-vendors title="Add, rename or hide vendors, and set their free shipping">Manage&hellip;</button>` : ""}</span>`;
+  return `<span class="pick-with-manage vendor-pick"><select id="${escapeHtml(id)}" data-vendor-pick${opts.blanks ? " data-blanks" : ""} data-placeholder="${escapeHtml(opts.placeholder || "")}" data-value="${escapeHtml(value || "")}" aria-label="Vendor" style="${opts.style || ""}">${vendorOptionsHtml_(value, opts)}</select>${adminCan_("inventory.blankorder", "full") ? `<button type="button" class="admin-btn admin-btn-secondary manage-list-btn" data-manage-vendors title="Add, rename or hide vendors, and set their shipping options">Manage&hellip;</button>` : ""}</span>`;
 }
 // Puts a name into a picker — the list's spelling of it ("S&S Activewear" picks S&S) — even before the list has loaded.
 function setVendorPick_(sel, name){
@@ -30914,12 +30976,14 @@ function setVendorPick_(sel, name){
   sel.dataset.value = String(name || "");
   if (sel.tagName !== "SELECT") { sel.value = String(name || ""); return; }
   sel.innerHTML = vendorOptionsHtml_(name, { blanks: sel.hasAttribute("data-blanks"), placeholder: sel.dataset.placeholder || "" });
+  if (sel.id === "rccVendor") sel.dispatchEvent(new Event("vendorfilled"));
 }
 async function fillVendorPickers_(root){
   try { await loadVendors_(); } catch (e) { return; }
   (root || document).querySelectorAll("select[data-vendor-pick]").forEach(sel => {
     const v = sel.value || sel.dataset.value || "";
     sel.innerHTML = vendorOptionsHtml_(v, { blanks: sel.hasAttribute("data-blanks"), placeholder: sel.dataset.placeholder || "" });
+    if (sel.id === "rccVendor") sel.dispatchEvent(new Event("vendorfilled"));
   });
 }
 // "Free at $200 or 25 pieces" / "Free on every order" / "No free shipping".
@@ -30933,7 +30997,7 @@ function vendorFreeShipLabel_(v){
 async function mountVendorManager_(box, onChange){
   const canEdit = adminCan_("inventory.blankorder", "full");
   box.innerHTML = `
-    <div style="font-size:13px;color:#555;margin-bottom:12px;line-height:1.45;">Every vendor box picks from this list — blanks, receipts, transfer sheets, expenses, blank orders. <b>For blanks</b> puts a vendor in the blank pickers and Blanks to order, with its <b>free shipping</b>. Renaming a vendor renames it on every record. A vendor that's on records can't be deleted — hide it instead, so it's no longer offered.</div>
+    <div style="font-size:13px;color:#555;margin-bottom:12px;line-height:1.45;">Every vendor box picks from this list — blanks, receipts, transfer sheets, expenses, blank orders. <b>For blanks</b> puts a vendor in the blank pickers and Blanks to order, with its <b>shipping options</b>. Renaming a vendor renames it on every record. A vendor that's on records can't be deleted — hide it instead, so it's no longer offered.</div>
     ${canEdit ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;"><button type="button" class="admin-btn" data-vd-new>+ New vendor</button>
       <label style="font-size:13px;display:inline-flex;gap:6px;align-items:center;"><input type="checkbox" data-vd-showhidden> Show hidden vendors</label></div>` : ""}
     <div class="list-search-bar">${listSearchHtml_("vdQ", "Vendor name or what it's on", "")}</div>
@@ -30962,11 +31026,11 @@ async function mountVendorManager_(box, onChange){
     if (!rows.length) { body.innerHTML = `<div style="color:var(--ink-soft);padding:12px 0;">No vendors yet.</div>`; filter(); return; }
     const td = "padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top;";
     body.innerHTML = `<table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:13px;">
-      <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${td}">Vendor</th><th style="${td}">For blanks</th><th style="${td}">Free shipping</th><th style="${td}">Shipping time</th><th style="${td}">On records</th><th style="${td}"></th></tr></thead>
+      <thead><tr style="text-align:left;background:#f3f4f6;"><th style="${td}">Vendor</th><th style="${td}">For blanks</th><th style="${td}">Shipping options</th><th style="${td}">Shipping time</th><th style="${td}">On records</th><th style="${td}"></th></tr></thead>
       <tbody>${rows.map(v => `<tr data-vendor-row="${v.id}"${v.hidden ? ' style="opacity:.6;"' : ""}>
         <td class="stack-title" style="${td}font-weight:600;">${escapeHtml(v.name)}${v.hidden ? ` <span style="font-weight:400;color:var(--ink-soft);">(hidden)</span>` : ""}${v.forDigitizing ? ` <span style="font-weight:400;color:#666;font-size:11px;">· digitizes designs</span>` : ""}</td>
         <td data-label="For blanks" style="${td}">${v.forBlanks ? "✓ Yes" : `<span style="color:var(--ink-soft);">No</span>`}</td>
-        <td data-label="Free shipping" style="${td}">${v.forBlanks || v.freeShipping || v.noFreeShipping ? escapeHtml(vendorFreeShipLabel_(v)) : `<span style="color:#bbb;">—</span>`}</td>
+        <td data-label="Shipping options" style="${td}">${v.forBlanks || v.freeShipping || v.noFreeShipping ? escapeHtml(vendorFreeShipLabel_(v)) : `<span style="color:#bbb;">—</span>`}${pickupEstimateHtml_(v.pickup, 0, v.freeShipping, 0, false)}</td>
         <td data-label="Shipping time" style="${td}">${v.leadDays != null ? `${v.leadDays} business day${v.leadDays === 1 ? "" : "s"}` : v.forBlanks ? `<span style="color:var(--ink-soft);">Default</span>` : `<span style="color:#bbb;">—</span>`}</td>
         <td data-label="On records" style="${td}color:#666;">${escapeHtml(usedText(v)) || `<span style="color:var(--ink-soft);">none</span>`}</td>
         <td class="stack-actions" style="${td}text-align:right;white-space:nowrap;">${canEdit ? `
@@ -31009,6 +31073,7 @@ function showVendorsModal_(onChange){
 // A vendor row → what saveVendor takes (dollars, pieces), so a change to one field keeps the rest.
 function vendorFormValues_(v){
   return { id: v.id, name: v.name, forBlanks: !!v.forBlanks, forDigitizing: !!v.forDigitizing, hidden: !!v.hidden, noFreeShipping: !!v.noFreeShipping,
+    pickup: v.pickup,
     over: v.freeShipOverCents == null ? "" : v.freeShipOverCents / 100, minQty: v.freeShipMinQty == null ? "" : v.freeShipMinQty,
     leadDays: v.leadDays == null ? "" : v.leadDays };
 }
@@ -31031,6 +31096,16 @@ function showVendorFormModal_(vendor, onSaved){
       <div style="font-size:12px;color:#666;margin:6px 0 8px;">Whichever is reached first. <b>0</b> = every order ships free. Leave a box empty if the vendor doesn't use it.</div>
       <label class="pick-row" style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="vfmNone"${f.noFreeShipping ? " checked" : ""}> No free shipping — this vendor always charges for shipping</label>
     </fieldset>
+    <fieldset style="border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;margin:0 0 12px;">
+      <legend><label class="pick-row"><input type="checkbox" id="vfmPickup"${f.pickup ? " checked" : ""}> Flat-rate local pickup</label></legend>
+      <div id="vfmPickupFields" style="font-size:13px;">
+        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+          <label style="flex:1;min-width:150px;">Pickup name<br><input id="vfmPickupLabel" maxlength="80" value="${escapeHtml(f.pickup?.label || "")}" placeholder="FedEx local pickup" style="${inp}width:100%;"></label>
+          <label>Price per order ($)<br><input id="vfmPickupPrice" type="number" min="0" max="100000" step="0.01" placeholder="9.99" value="${f.pickup ? f.pickup.price.toFixed(2) : ""}" style="${inp}width:110px;"></label>
+        </div>
+        <div class="admin-note">The pickup fee applies once per order. It drops to $0 when the order meets either free-shipping threshold above.</div>
+      </div>
+    </fieldset>
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:12px;">Shipping time (business days)<br>
       <input type="number" id="vfmLead" min="0" max="60" step="1" value="${escapeHtml(String(f.leadDays))}" placeholder="Default" style="${inp}width:100px;">
       <span style="display:block;font-weight:400;color:#666;margin-top:4px;">How long this vendor's blanks take to reach you. The cart's soonest date waits this long when blanks aren't in stock. Leave it empty to use the default in Settings → Global settings → Scheduling.</span></label>
@@ -31041,6 +31116,9 @@ function showVendorFormModal_(vendor, onSaved){
       <button class="admin-btn admin-btn-secondary" type="button" id="vfmCancel">Cancel</button>
       <button type="button" id="vfmSave" class="admin-btn">${isNew ? "Add vendor" : "Save changes"}</button>
     </div>`, 500, { guard: true });
+  const pickup = ov.querySelector("#vfmPickup");
+  pickup.onchange = () => { ov.querySelector("#vfmPickupFields").hidden = !pickup.checked; };
+  pickup.onchange();
   const none = ov.querySelector("#vfmNone");
   const sync = () => { ov.querySelector("#vfmOver").disabled = none.checked; ov.querySelector("#vfmQty").disabled = none.checked; };
   none.onchange = sync; sync();
@@ -31048,6 +31126,7 @@ function showVendorFormModal_(vendor, onSaved){
   ov.querySelector("#vfmSave").onclick = oneAtATime_(async () => {
     const err = ov.querySelector("#vfmErr");
     const payload = { id: f.id, name: ov.querySelector("#vfmName").value.trim(), forBlanks: ov.querySelector("#vfmBlanks").checked, forDigitizing: ov.querySelector("#vfmDigitizes").checked,
+      pickup: pickup.checked ? { label: ov.querySelector("#vfmPickupLabel").value.trim(), price: ov.querySelector("#vfmPickupPrice").value } : null,
       noFreeShipping: none.checked, hidden: ov.querySelector("#vfmHidden").checked,
       over: none.checked ? "" : ov.querySelector("#vfmOver").value.trim(), minQty: none.checked ? "" : ov.querySelector("#vfmQty").value.trim(),
       leadDays: ov.querySelector("#vfmLead").value.trim() };

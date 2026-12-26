@@ -150,6 +150,13 @@ async function site(EDITION) {
     sql(local,"UPDATE orders SET deliveredAt='2026-03-19' WHERE orderId='A'");
     await call(local,"sync");
     assert.equal(one(web,"SELECT deliveredAt FROM orders").deliveredAt,"2026-03-19");
+    // A payout can fail days after it was included in the books.
+    const {failStripePayout}=require("./functions/_lib/db.js");
+    assert.equal(await failStripePayout(web.DB,{payoutId:"po_sample",amountCents:961,failedDate:"2026-03-20"}),"removed");
+    const failed=await call(local,"sync");
+    assert.match(failed.summary.warnings[0],/Failed payout/);
+    assert.equal((await books(local.DB)).transfers.length,0);
+    assert.deepEqual((await books(local.DB)).summary,(await books(web.DB)).summary);
     await call(web,"revoke",{confirm:true});
     await assert.rejects(call(local,"sync"),/disconnected/);
     await assert.rejects(call(web,"accept",first),/revoked/);

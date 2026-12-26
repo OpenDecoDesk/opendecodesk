@@ -2069,6 +2069,10 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "hybridExchange") {
     const denied = await requireAdmin(env, host, body.key, request, "Only an administrator can exchange records.", ACTION_PERM_[body.action]);
     if (denied) return denied;
+    if (body.op === "pair" && !isDesktopEdition(env) && (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET ||
+        catalogData.globalSettings?.enabledPayments?.card === false ||
+        Object.values(catalogData.orgs || {}).some(o => o.ready && o.enabledPayments?.card === false)))
+      return jsonResponse({ status:"error", message:"Configure Stripe checkout and webhooks and enable card payments on every open shop before pairing." }, 400);
     try {
       const result = await exchange(env, body, adminActor(request));
       if (body.op !== "status" && body.op !== "preview")
@@ -2086,7 +2090,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     ? (listBefore?.splitSide ?? await exchangeSide(env.DB)) : "";
   if (splitSide === "web" && needsOwner)
     return forbidden_("Managed on the paired desktop. Open the desktop app to work with these records.");
-  if (splitSide === "web" && !body.action && (body.paymentMethod !== "Card" || giftCardsOf_(body).cards?.length))
+  if (splitSide === "web" && !body.action && (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET ||
+      catalogData.globalSettings?.enabledPayments?.card === false || body.paymentMethod !== "Card" || giftCardsOf_(body).cards?.length))
     return forbidden_("This shop accepts card checkout only.");
 
   // Features: the switches arrive with the cached catalog (no extra read). Anything but an explicit
@@ -12534,7 +12539,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // The shop's published catalog is read once for the whole order (priceLookups): its row here, every line's product below.
   const lookups = priceLookups();
   const orgRow = await getPublishedOrg(env.DB, orgId, lookups);
-  if (!orgRow || !orgRow.ready) {
+  if (!orgRow || !orgRow.ready || (splitSide === "web" && orgRow.enabledPayments?.card === false)) {
     return jsonResponse({ status: "error", message: "This shop is not currently accepting orders." }, 403);
   }
   if (orgRow.orderDeadline && orgRow.allowOrdersAfterDeadline === false) {

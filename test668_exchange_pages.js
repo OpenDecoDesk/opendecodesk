@@ -14,7 +14,7 @@ async function install(desktop) {
   const until = new Date(Date.now()+3600000).toISOString();
   await seedSession(db,token,until);
   await seedSession(db,staff,until,{role:"manager",email:"manager@example.com"});
-  const env = {DB:countD1(db),ROOT_DOMAIN:"example.com",EDITION:desktop?"desktop":"web",PROXY_ADMIN_PASSPHRASE:"local-test-only"};
+  const env = {STRIPE_SECRET_KEY:"sk_test_example",STRIPE_WEBHOOK_SECRET:"whsec_example",DB:countD1(db),ROOT_DOMAIN:"example.com",EDITION:desktop?"desktop":"web",PROXY_ADMIN_PASSPHRASE:"local-test-only"};
   const send=(body,cookie=token)=>worker.send(env,(desktop?"http://localhost":"https://admin.example.com")+"/api/orders",
     {body,headers:{Cookie:"__Host-odd_admin="+cookie}});
   const status = {action:"hybridExchange",op:"status"};
@@ -87,6 +87,19 @@ async function install(desktop) {
   await online.click("Apply receipt and status");
   assert.match(online.app.textContent,/Desktop confirmed through 2/);
   assert.equal(online.db.q("SELECT trackingNumber FROM orders")[0].trackingNumber,"TRK");
+  // Drive both HTTP handlers, with no admin session on the web leg.
+  const originalFetch=global.fetch;
+  global.fetch=async(url,options)=>{
+    const r=await online.send(JSON.parse(options.body),"");
+    return Response.json(r.body,{status:r.status});
+  };
+  try {
+    await local.api({action:"hybridExchange",op:"connect",url:"https://admin.example.com",minutes:15});
+    online.db._raw.exec("UPDATE orders SET paid=1 WHERE orderId='WEB1'");
+    const synced=await local.api({action:"hybridExchange",op:"sync"});
+    assert.equal(synced.summary.newOrders,0);
+    assert.equal(local.db.q("SELECT paid FROM orders")[0].paid,1);
+  } finally { global.fetch=originalFetch; }
   local.close(); online.close();
   console.log("Admin-only web to desktop exchange, receipt, replay and board: true");
 })().catch(e=>{console.error(e);process.exitCode=1});

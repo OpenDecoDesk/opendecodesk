@@ -1,7 +1,7 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { isDesktopEdition } from "./hostConfig.js";
-import { getMoneyDefaults, monthOf, termsZone_ } from "./db.js";
+import { orderAmounts, getMoneyDefaults, monthOf, termsZone_ } from "./db.js";
 
 const VERSION = 1;
 const encoder = new TextEncoder();
@@ -100,15 +100,17 @@ async function makePackage(env, pair, body) {
   if (more) changes.pop();
   const through = changes.at(-1).seq;
   const refs = kind => changes.filter(c => c.kind === kind).map(c => c.ref);
-  const ids = JSON.stringify(refs("order"));
+  let ids = JSON.stringify(refs("order"));
   const data = { channel:pair.channel, packageId: crypto.randomUUID(), createdAt: now(), currency: "USD", after, through, more, changes };
   const byOrder = " WHERE orderId IN (" + links + ")";
   data.requests = await rows(db,"SELECT requestId,orderId,message,createdAt FROM exchange_requests WHERE requestId IN ("+links+")", JSON.stringify(refs("request")));
   data.orders = await rows(db, "SELECT " + order + "," + initial + " FROM orders" + byOrder + " AND isTest=0", ids);
+  // Filter dependent rows through the exported non-test headers as well.
+  ids = JSON.stringify(data.orders.map(o=>o.orderId));
   data.items = await rows(db, "SELECT id," + item + ",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt FROM order_items" + byOrder + " ORDER BY id", ids);
   data.payments = await rows(db, "SELECT id," + payment + " FROM order_payments" + byOrder + " ORDER BY id", ids);
-  data.payouts = await rows(db, `SELECT t.externalRef,t.transferDate,t.amountCents, a.type='stripe' AS outgoing FROM account_transfers t
-    JOIN accounts a ON a.id=t.fromAccountId WHERE t.externalRef IN (${links}) AND t.deletedAt IS NULL`, JSON.stringify(refs("payout")));
+  data.payouts = await rows(db, `SELECT t.externalRef,t.transferDate,t.amountCents,t.deletedAt, a.type='stripe' AS outgoing FROM account_transfers t
+    JOIN accounts a ON a.id=t.fromAccountId WHERE t.externalRef IN (${links})`, JSON.stringify(refs("payout")));
   const products = refs("product").map(s => JSON.parse(s));
   for (const i of data.items) if (i.productId) products.push([i.orgId,i.productId]);
   data.products = await rows(db, `SELECT ${product} FROM products WHERE (orgId,productId) IN
@@ -137,17 +139,19 @@ async function makePackage(env, pair, body) {
 function totals(d) {
   const t = { sales:0, tax:0, shipping:0, payments:0, refunds:0, disputes:0, fees:0, payouts:0 };
   for (const o of d.orders) if (!o.voidedAt) {
-    t.sales += o.totalCents;
-    t.shipping += o.shippingCostCents - o.shippingDiscountCents;
-    t.tax += o.rushFeeTaxCents - o.discountTaxCents;
+    const active=d.items.filter(i=>i.orderId===o.orderId && !i.cancelDate);
+    const sum=k=>active.reduce((n,row)=>n+row[k],0);
+    const amounts=orderAmounts({...o,itemsCents:sum("lineTotalCents"),itemsTaxCents:sum("taxCents"),
+      shippingCents:o.shippingCostCents,rushCents:o.rushFeeCents,rushTaxCents:o.rushFeeTaxCents});
+    t.sales += amounts.owedCents;
+    t.shipping += amounts.shippingCents;
+    t.tax += amounts.taxCents;
   }
-  const valid = new Set(d.orders.filter(o=>!o.voidedAt).map(o=>o.orderId));
-  for (const i of d.items) if (valid.has(i.orderId) && !i.cancelDate) t.tax += i.taxCents;
   for (const p of d.payments) if (!p.voidedAt) {
     t[p.kind+"s"] += p.amountCents;
     t.fees += p.feeCents;
   }
-  for (const p of d.payouts) t.payouts += p.outgoing ? p.amountCents : -p.amountCents;
+  for (const p of d.payouts) if (!p.deletedAt) t.payouts += p.outgoing ? p.amountCents : -p.amountCents;
   return t;
 }
 function summary(d) {
@@ -269,7 +273,24 @@ async function receive(env, pair, body, actor) {
     if (p.kind!=="payment") warnings.push("Review " + p.kind + " on " + p.orderId + " before continuing production.");
   }
   for (const t of d.payouts) {
-    if (await mapped("payout",t.externalRef)) continue;
+    const linked=await mapped("payout",t.externalRef);
+    const prior=await db.prepare("SELECT * FROM account_transfers WHERE externalRef=?").bind(t.externalRef).first();
+    check(!!linked===!!prior,"Review the existing transfer for "+t.externalRef);
+    if (prior) {
+      check(same("amountCents,transferDate",prior,t) && (prior.fromAccountId===stripe.id)===!!t.outgoing &&
+        (!prior.deletedAt || t.deletedAt), "Conflicting payout "+t.externalRef);
+      if (!t.deletedAt || prior.deletedAt) continue;
+      period(t.transferDate);
+      const protectedSql=`SELECT 1 FROM statement_matches WHERE src IN ('transfer_in','transfer_out') AND srcId=?
+        UNION ALL SELECT 1 FROM reconciliations WHERE accountId IN (?,?) AND month=?`;
+      const args=[prior.id,prior.fromAccountId,prior.toAccountId,t.transferDate.slice(0,7)];
+      check(!await db.prepare(protectedSql).bind(...args).first(),"Review reconciled payout "+t.externalRef+" before importing its failure.");
+      add(`UPDATE exchange_pair SET applying=CASE WHEN EXISTS(${protectedSql}) THEN -1 ELSE 1 END WHERE id=1`,...args);
+      add("UPDATE account_transfers SET deletedAt=?,updatedAt=? WHERE id=?",t.deletedAt,now(),prior.id);
+      warnings.push("Failed payout removed — "+t.externalRef);
+      continue;
+    }
+    if (t.deletedAt) continue;
     period(t.transferDate);
     const bank = (await getMoneyDefaults(db)).payoutAccountId;
     check(bank!==stripe.id && !!await db.prepare("SELECT 1 FROM accounts WHERE id=? AND active=1").bind(bank).first(), "Choose an active payout account.");

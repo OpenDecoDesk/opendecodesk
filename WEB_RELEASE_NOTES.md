@@ -1,53 +1,64 @@
-# OpenDecoDesk web 2026.12.16.01
+# OpenDecoDesk web 2026.12.26.01
 
-What's new since 2026.12.07.01.
+What's new since 2026.12.16.01. This is mostly a large round of fixes to orders, money, stock and email.
 
 **How to update:** [Upgrading to a newer version](https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#upgrading-to-a-newer-version).
 Back up first. For an install made with the Deploy button, see
 [Updates](https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/install-one-click.md#updates).
-Nothing in this release has to be done by hand: `npm run deploy` (or the Deploy-button build) applies the
-database changes (`migrations/0131` to `0135`).
+`npm run deploy` (or the Deploy-button build) applies the database changes (`migrations/0136` to `0140`).
+
+**To do by hand after updating:**
+
+- **If you take cards with Stripe:** open your webhook in Stripe and add the events `refund.failed` and
+  `payout.failed`, or the books won't hear about a refund or payout that fails
+  ([how](https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/accounts-and-keys.md)).
+- **If you send email campaigns:** fill in the **Business postal address** (Global settings → Business
+  profile). Campaigns wait until there is one.
+- **If you import files into QuickBooks:** read the note at the top of the QuickBooks page before your next
+  import. Orders that weren't fully paid used to be exported as paid.
+
+**Works differently now:**
+
+- **An unpaid order no longer holds stock** until you set some aside for it. Home lists orders unpaid for
+  more than 7 days, and you can void them together.
+- **"Email me shop news and discounts" starts unticked** at checkout and on a Local sale. Someone who
+  ordered before keeps the answer they gave.
+- **A voided order is closed:** no payment, discount, step, date, item or shipping can be added to it.
+- **A new shop access code** needs at least 6 characters.
+- Some roles see less: order amounts, invoices and receipts need Payments at Read, and customer links for
+  quotes and design approvals need Edit.
 
 **New:**
 
-- **One Shop picker in the menu bar**, remembered in the browser. Orders, the board, Quotes, Unpaid POs,
-  Sales by, Profit per job, Discount codes, the Fundraising report and the catalog pages follow it, in
-  place of their own Shop dropdowns. It is hidden when you see only one shop. A new browser starts on
-  the first shop; **All shops** only if you pick it.
-- **Set delivery dates:** a shop can promise dates (the first Monday of the month, say) instead of a ship
-  date. The cart shows the first date the order can make, and it is saved on the order.
-- **Shipping time per vendor** (Manage vendors). The slowest vendor whose blanks must be bought sets the
-  cart's wait.
-- **Shipping surcharge** per item inside every price (Global settings → Pricing), and a **large order
-  discount** that takes it off when the blanks reach free shipping at every vendor they come from.
-- **Stand-in blanks:** a blank can stand in for general ones, and **Choose garment** records what was
-  actually used.
-- **Versions of a product** can each have their own category, and the shop filter finds each.
-- **Products → Apply a design** can add a graphic as a customer's choice at a location.
-- **Move pictures:** mockup pictures saved under a location a product no longer uses can be moved.
-- **Use my own design instead** on a product with decoration locations.
-- The cart's **gift card box** shows without a link to click.
-- Shop QR cards read **"Scan to order from our custom website"**.
+- **Optional nightly backup of uploaded files**, with a checked restore and an optional clean-up of old
+  copies. Off until you set it up.
+- **Backup check:** a daily job on GitHub that fails when the nightly backup is missing or too old, and
+  reports how much is stored. It runs only where nightly backups are on. Copies made with the Deploy
+  button need its workflow file added once.
+- **Stock set aside for an order can be released**, and a full refund frees it.
+- **Thread charts** import from ELD `.tdb` files.
+- **Orders board:** Next and Previous when there are more open orders than fit, and Shop and Due look
+  through all of them.
+- **Setup status** marks a bot check that blocks checkout as required.
 
-**Changed:**
+**Faster and lighter:**
 
-- A line with nothing to digitize skips that step, and **Use blanks from stock** is the next step when
-  an order's blanks are all on the shelf.
-- **Choose garment** shows stock for the chosen color and size only.
-- Home says **All shops**; the Sales by and Profit per job headings name the shop.
-- Disabled buttons are greyed. **Download CSV** on Gang sheet totals stays, greyed, when there is
-  nothing to print.
-- A line covered by stock stays on Blanks to order while a stand-in is free for it.
+- The Orders page, the board, Customers and dated reports read much less from the database.
+- Checkout, orders and the shop pages stay under 50 database queries a request.
 
 **Fixed:**
 
-- Scrolling over a number box no longer changes the number typed in it.
-- A paid order's Net 30 hold now ends on newer installs too.
-- **Mark made** asks for payment on an order with no blank and no design to wait for.
-- Today is no longer treated as a future date east of UTC.
-- A dated report no longer uses UTC days just after a restart when the time zone comes from the
-  `TIMEZONE` variable.
-- **Update now**'s Cancel button says what it really does, and a run left part-way offers Keep going.
-- The product form warns when a design is ticked at a location its graphic doesn't allow.
-- Smaller ones: Send design proof… waits for the upload, the Fundraising report keeps your dates, the
-  Designs heading and the empty Discount codes list are worded properly.
+- **Money:** refunds, cancelled lines, gift cards, failed payouts and closed months are booked properly, and
+  monthly QuickBooks files add up. Reconcile works across months.
+- **Edit items** shows the price the server will charge, and a refund starts at what was paid too much.
+- **Local sale, quotes and Edit items** include the shipping surcharge in the prices shown.
+- **Blanks and suppliers:** part shipments, prices per case, stock promised twice, and orders changed after
+  their blanks were bought.
+- **Email:** campaigns don't miss anyone or send twice, the downloads email is tried again if it didn't
+  go, and pay-on-delivery customers are no longer told their order waits for payment.
+- **Backups made earlier can be restored** with the script in this version, including ones with very long rows.
+- **Update now and setup** check they have the right database and never take an address another Worker uses.
+- **Phones:** shop pages no longer scroll sideways, and Edit items shows as cards.
+- **Sign-in, design approvals and shop codes** count tries more carefully.
+- Text on a shop's color is always readable, forms name the boxes you missed, and pages work better with a
+  keyboard or screen reader.

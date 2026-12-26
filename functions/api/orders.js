@@ -62,7 +62,7 @@ import { jsonResponse, featureOffResponse, signOrderToken, emailCodesReady, emai
 import { isRealDay } from "../_lib/days.js";
 import {
   getAllOrgs, getOrgById, createOrg, updateOrg, cleanDeliveryOptions, setOrgDeliveryOptions, defaultDeliveryOptions, cleanShippingAddress, stagePrereqError, stageTimeError, shopTime_, ORDER_DATE_FIELDS, orderDatesError, setOrderDates, whyNotCompletable_, getSystemIssues, clearSystemIssues,
-  getProductsByOrg, getProductsByIds, priceLookups, productShipWeightOz, createProduct, updateProduct, setProductVisible,
+  getProductsByOrg, getProductsByIds, priceLookups, productShipWeightOz, createProduct, updateProduct, globalProductPreview, setProductVisible,
   getGlobalSettings, setGlobalSettings, getMachineSettings, setMachineSettings, getPayOnDeliveryRule, setOrderPayOnDelivery,
   payOnDeliveryRule, net30Rule,
   getTerms, buildTermsSettings, setTerms, setOrderTerms, acceptOrderPo, getUnpaidPoReport, net30Cleared,
@@ -7178,7 +7178,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // Catalog/price edits are audited: what changed, from → to. Only the
     // fields that actually differ are recorded, so a price change reads as one line in the Audit Log.
-    const PRODUCT_AUDIT_FIELDS = ["name", "sub", "type", "pricingMode", "flatPrice", "sizePricing", "colorGroups", "personalizationPrice", "noDesignNeeded", "noBlankNeeded", "digital", "digitalDelivery", "runMinutes", "transferCost", "suppliesCost",
+    const PRODUCT_AUDIT_FIELDS = ["globalProduct", "name", "sub", "type", "pricingMode", "flatPrice", "sizePricing", "colorGroups", "personalizationPrice", "noDesignNeeded", "noBlankNeeded", "digital", "digitalDelivery", "runMinutes", "transferCost", "suppliesCost",
       "customDesign", "customDesignPrice", "personalizationOptions", "images", "features", "visible", "sortOrder", "weightOz", "taxable", "versionGroup", "versionLabel", "fixedTransfers", "mockupGraphics", "decorationType", "minQty",
       "personalizationMode", "personalizationHoopId", "personalizationOptionDesigns", "configurable", "garmentColors", "locations", "reorderQr"];
     const ORG_AUDIT_FIELDS = ["subdomain", "name", "eyebrow", "accent", "desc", "ready", "shippingEnabled", "deliveryOptions", "enabledPayments",
@@ -7487,6 +7487,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     if (body.action === "listProducts") {
+      if (body.globalPreview) {
+        const impact = await globalProductPreview(env.DB, body.org, body.globalPreview, !!body.globalProduct, !!body.visible);
+        return jsonResponse({ status: "ok", impact });
+      }
       // shipSurcharge (migrations/0132): dollars per piece the server adds to these prices, so the Local sale window shows what it charges.
       const [products, surchargeCents] = await Promise.all([getProductsByOrg(env.DB, body.org, false), getShipSurchargeCents(env.DB)]);
       return jsonResponse({ status: "ok", products: stripCosts_(products, "catalog.products", "products"), shipSurcharge: surchargeCents / 100 });
@@ -7754,6 +7758,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       // A new product has no blanks linked yet, so only a product saved again under its id (createProduct replaces the
       // row; its links stay) can meet a MAP here.
       if (breaks.breaks && breaks.breaks.length) { const below = await qtyBreaksBelowMap_(body, breaks.breaks); if (below) return below; }
+      if ((await productOf_(body.org, body.productId))?.globalProduct)
+        return jsonResponse({ status: "error", message: "This ID belongs to a global product. Open it to edit it or choose a new ID." }, 409);
       await createProduct(env.DB, body.org, body);
       const created = await productOf_(body.org, body.productId);
       audit({ orgId: body.org, orderId: null, action: "product.created",
@@ -7802,6 +7808,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
       // The whole product as it is, with the shared settings taken from the other version. Its category stays its own
       // (2026-12): a long-sleeve version may be listed under Long Sleeve Polo Shirts while its card sits with the polos.
+      if (me.globalProduct) return jsonResponse({ status: "error", message: "Edit this global product on its product page to confirm changes across shops." }, 409);
       await updateProduct(env.DB, body.org, Object.assign({}, me, versionSharedFrom_(from), { productId: me.productId, type: me.type }));
       try { await setProductDesigns(env.DB, body.org, me.productId, (await listProductDesigns(env.DB, body.org, from.productId)).map(d => ({ designId: d.designId, placement: d.placement, isMain: d.isMain }))); }
       catch (e) { console.error("Copying designs between versions failed:", e); }
@@ -7900,10 +7907,23 @@ async function handleOrdersPost_(context, listBefore = null) {
         // Moved in the list meanwhile (setProductOrder), while its place wasn't touched on the form: it stays where it was moved to.
         if (Number(body.sortOrder) === Number(body.seen.sortOrder)) body.sortOrder = beforeProduct.sortOrder;
       }
-      await updateProduct(env.DB, body.org, body);
+      let mode;
+      if (body.globalProduct || beforeProduct?.globalProduct) {
+        mode = body.globalProduct === true ? "share" : body.globalMode;
+        const impact = await globalProductPreview(env.DB, body.org, body.productId, !!body.globalProduct, !!body.visible);
+        if (impact.error || !impact.confirmation || impact.confirmation !== body.globalConfirmation ||
+            (body.globalProduct !== true && (body.globalProduct !== false || !impact.active || !["keep","hide"].includes(mode)))) {
+          return jsonResponse({ status: "error", message: impact.error || "Review the current shops and confirm this change again." }, 409);
+        }
+      }
+      await updateProduct(env.DB, body.org, body, mode);
+      if (mode) {
+        try { await bumpCatalogVersion(env.DB); invalidateCatalogVersionCache(); }
+        catch (e) { console.error("Global product cache refresh failed:", e); }
+      }
       const afterProduct = await productOf_(body.org, body.productId);
       const changes = diff_(beforeProduct, afterProduct, PRODUCT_AUDIT_FIELDS);
-      if (Object.keys(changes).length) await auditSaved_(save, { orgId: body.org, orderId: null, action: "product.updated", detail: { productId: body.productId, changes } });
+      if (Object.keys(changes).length) await auditSaved_(save, { orgId: body.org, orderId: null, action: "product.updated", detail: { productId: body.productId, changes, ...(mode ? { globalMode: mode } : {}) } });
       if (!breaks.skip) {
         const from = qtyBreaksOfProduct_(beforeProduct), to = afterProduct && Array.isArray(afterProduct.qtyBreaks) ? qtyBreaksOfProduct_(afterProduct) : breaks.breaks;
         if (JSON.stringify(from) !== JSON.stringify(to)) await auditSaved_(save, { orgId: body.org, orderId: null, action: "product.qty_breaks_changed", detail: { productId: body.productId, from, to } });
@@ -9409,6 +9429,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const imgCheck = validateProductImages(p.images);
       if (imgCheck.error) return jsonResponse({ status: "error", message: imgCheck.error }, 400);
       p.images = imgCheck.images;
+      if (before?.globalProduct) return jsonResponse({ status: "error", message: "Edit this global product on its product page to confirm changes across shops." }, 409);
       if (before) await updateProduct(env.DB, org.orgId, p); else await createProduct(env.DB, org.orgId, p);
       const links = await setProductLinksFromBlank(env.DB, org.orgId, productId, blank, colors, sizes);
       if (Array.isArray(body.designs)) {

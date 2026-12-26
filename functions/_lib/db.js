@@ -772,25 +772,30 @@ const PRODUCT_HISTORY_TABLES_ = ["order_items", "finished_goods_movements", "bra
 // once, and the snapshot never keeps the code's hash (publishShop leaves it out).
 const LIVE_ORG_COLS_ = ["fundraiserJson", "accessCodeHash", "accessCodeSetAt", "accessMessage"];
 const withoutLiveOrgCols_ = (row) => { const out = { ...row }; for (const k of LIVE_ORG_COLS_) delete out[k]; return out; };
+// Membership is managed by the global save prompt, outside storefront publishing.
+// A pre-0144 snapshot has neither field and must still compare equal after upgrade.
+function catalogRowKey_(r) {
+  return JSON.stringify(Object.keys(r).filter(k => k !== "globalSource" && k !== "globalFamily").sort().map(k => [k, r[k]]));
+}
 export async function planDiscardShopChanges(db, orgId) {
   const snap = await getCatalogSnapshot(db, orgId);
   if (!snap) return null;
   const live = await liveShopRows_(db, orgId);
   if (!live) return null;
-  const skip = new Set(["updatedAt", ...LIVE_ORG_COLS_]);
+  const skip = new Set(["updatedAt", "globalSource", "globalFamily", ...LIVE_ORG_COLS_]);
   const diff = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => !skip.has(k) && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null));
   const pubBy = new Map(snap.products.map(p => [p.productId, p]));
   const restore = [], added = [], missing = [];
   for (const p of live.products) {
     const was = pubBy.get(p.productId);
     if (!was) {
-      let history = false;
+      let history = !!p.globalSource;
       for (const t of PRODUCT_HISTORY_TABLES_) {
         const r = await db.prepare(`SELECT 1 FROM ${t} WHERE orgId=? AND productId=? LIMIT 1`).bind(orgId, p.productId).first().catch(() => null);
         if (r) { history = true; break; }
       }
       added.push({ productId: p.productId, name: p.name || p.productId, history });
-    } else if (JSON.stringify(Object.keys(p).sort().map(k => [k, p[k]])) !== JSON.stringify(Object.keys(was).sort().map(k => [k, was[k]]))) {
+    } else if (catalogRowKey_(p) !== catalogRowKey_(was)) {
       restore.push({ productId: p.productId, name: was.name || p.productId, fields: diff(was, p) });
     }
   }
@@ -813,12 +818,15 @@ export async function discardShopChanges(db, orgId) {
     if (ks.length) stmts.push(db.prepare(`UPDATE orgs SET ${ks.map(k => `"${k}"=?`).join(", ")} WHERE orgId=?`).bind(...ks.map(k => plan.snap.org[k]), orgId));
   }
   const pubBy = new Map(plan.snap.products.map(p => [p.productId, p]));
+  const liveById = new Map(plan.live.products.map(p => [p.productId, p]));
   for (const r of plan.restore) {
-    const was = pubBy.get(r.productId), ks = Object.keys(was).filter(k => k !== "orgId" && k !== "productId" && productCols.has(k));
+    const current = liveById.get(r.productId);
+    const was = pubBy.get(r.productId), ks = Object.keys(was).filter(k =>
+      !["globalSource", "globalFamily"].includes(k) && (!current.globalSource || ["visible","sortOrder"].includes(k)) && k !== "orgId" && k !== "productId" && productCols.has(k));
     stmts.push(db.prepare(`UPDATE products SET ${ks.map(k => `"${k}"=?`).join(", ")} WHERE orgId=? AND productId=?`).bind(...ks.map(k => was[k]), orgId, r.productId));
   }
   for (const m of plan.missing) {
-    const was = pubBy.get(m.productId), ks = Object.keys(was).filter(k => productCols.has(k));
+    const was = pubBy.get(m.productId), ks = Object.keys(was).filter(k => !["globalSource","globalFamily"].includes(k) && productCols.has(k));
     stmts.push(db.prepare(`INSERT INTO products (${ks.map(k => `"${k}"`).join(", ")}) VALUES (${ks.map(() => "?").join(", ")})`).bind(...ks.map(k => was[k])));
   }
   const deleted = [], hidden = [];
@@ -981,7 +989,7 @@ export async function getPublishState(db, orgIds = null) {
     const { results: products } = await db.prepare("SELECT * FROM products WHERE orgId IN (SELECT value FROM json_each(?)) ORDER BY orgId, productId").bind(JSON.stringify(heads.map(h => h.orgId))).all();
     for (const p of products || []) (liveBy.get(p.orgId) || liveBy.set(p.orgId, []).get(p.orgId)).push(p);
   }
-  const key = (r) => JSON.stringify(Object.keys(r).sort().map(k => [k, r[k]]));
+  const key = catalogRowKey_;
   const out = {};
   for (const org of orgs || []) {
     const orgId = org.orgId, head = headBy.get(orgId);
@@ -1000,7 +1008,7 @@ export async function getPublishState(db, orgIds = null) {
 
 export async function createOrg(db, o) {
   const now = new Date().toISOString();
-  await db.prepare(`INSERT INTO orgs
+  const insert = db.prepare(`INSERT INTO orgs
     (orgId,subdomain,name,eyebrow,accent,desc,ready,shippingEnabled,enabledPayments,
      orderDeadline,closedMessage,allowOrdersAfterDeadline,
      designImageShirt,designImageCap,designImageDetail,createdAt,updatedAt)
@@ -1013,7 +1021,12 @@ export async function createOrg(db, o) {
       o.closedMessage || null, o.allowOrdersAfterDeadline !== false ? 1 : 0,
       o.designImageShirt || "", o.designImageCap || "", o.designImageDetail || "",
       now, now
-    ).run();
+    );
+  try { await db.batch([insert, ...globalCopies_(db, o.orgId)]); }
+  catch (e) {
+    if (!/no such column|has no column named/i.test(String(e.message))) throw e;
+    await insert.run(); // databases awaiting migration
+  }
   if (o.showShipEstimate) await db.prepare("UPDATE orgs SET showShipEstimate=1 WHERE orgId=?").bind(o.orgId).run();   // migrations/0122
   if (o.deliveryJson) await setOrgDeliveryJson_(db, o.orgId, o.deliveryJson);
 }
@@ -2284,16 +2297,90 @@ async function setProductCosting_(db, orgId, p) {
 // Every write `write(db)` makes, sent as one batch: all of it or none, and one query of the few a request may make. Its
 // reads go straight through. A database an update behind, without one of the columns, is written piece by piece, less what
 // it has no place for (each of the writers here copes with a missing column of its own).
-async function writeTogether_(db, write) {
+async function writeTogether_(db, write, atomic = false) {
   const stmts = [], kept = (stmt) => ({ stmt, run: async () => { stmts.push(stmt); return { meta: {} }; }, first: (...a) => stmt.first(...a), all: () => stmt.all() });
   await write({ prepare: (sql) => { const stmt = db.prepare(sql); return { ...kept(stmt), bind: (...v) => kept(stmt.bind(...v)) }; },
     batch: async (list) => { stmts.push(...list.map(k => k.stmt)); return list.map(() => ({ meta: {}, results: [] })); } });
   if (!stmts.length) return;
   try { await db.batch(stmts); }
-  catch (e) { if (!/no such column/i.test(String(e && e.message))) throw e; await write(db); }
+  catch (e) { if (atomic || !/no such column/i.test(String(e && e.message))) throw e; await write(db); }
 }
-// Everything the product form saves.
-export async function updateProduct(db, orgId, p) { await writeTogether_(db, (d) => writeProduct_(d, orgId, p)); }
+// Shared catalog fields only. Designs, graphics, files, stock, versions, position
+// and visibility belong to the individual shop. Blank inventory is installation-wide.
+const SHARED_PRODUCT_FIELDS_ = [
+  "type", "name", "sub", "weightOz", "personalizationPriceCents", "personalizationOptions",
+  "pricingMode", "flatPriceCents", "sizePricingCents", "imagesJson", "featuresJson", "updatedAt",
+  "taxable", "personalizationMode", "personalizationHoopId", "noDesignNeeded", "garmentColorsJson",
+  "customDesign", "customDesignPriceCents", "noBlankNeeded", "pricesReviewedAt", "colorGroupsJson",
+  "runMinutes", "transferCostCents", "suppliesCostCents", "qtyBreaksJson", "decorationType", "minQty"
+];
+function globalCopies_(db, orgId, productId) {
+  const fields = [...SHARED_PRODUCT_FIELDS_, "digital", "digitalDeliveryJson", "configurable", "globalSource", "globalFamily", "createdAt", "visible", "sortOrder"];
+  const seed = productId === undefined;
+  const where = seed ? "o.orgId=? AND p.globalSource IS NOT NULL AND p.globalSource=p.orgId"
+    : "p.orgId=? AND p.productId=? AND o.orgId<>p.orgId";
+  const conflict = seed ? "" : " ON CONFLICT(orgId,productId) DO UPDATE SET " +
+    [...SHARED_PRODUCT_FIELDS_, "globalSource"].map(k => k + "=excluded." + k).join(",") +
+    " WHERE products.globalFamily=excluded.globalFamily";
+  const args = seed ? [orgId] : [orgId, productId];
+  // Seed references only when creating a row. Subsequent edits must preserve
+  // intentional shop-specific changes, including clearing the last link.
+  const seedLinks = (table, cols) => db.prepare(`INSERT INTO ${table}(orgId,productId,${cols})
+    SELECT o.orgId,p.productId,${cols.map(k => "b." + k)}
+    FROM products p JOIN ${table} b ON b.orgId=p.orgId AND b.productId=p.productId
+    CROSS JOIN orgs o WHERE ${where} AND NOT EXISTS
+    (SELECT 1 FROM products l WHERE l.orgId=o.orgId AND l.productId=p.productId)`).bind(...args);
+  return [
+    seedLinks("product_blank_links", ["productColor","productSize","blankId","blankColor","blankSize"]),
+    seedLinks("product_files", ["fileKey","fileName","fileExt","bytes","sortOrder","createdAt"]),
+    db.prepare(`INSERT INTO products(orgId,productId,${fields})
+      SELECT o.orgId,p.productId,${fields.map(k => "p." + k)} FROM products p CROSS JOIN orgs o
+      WHERE ${where}${conflict}`).bind(...args)
+  ];
+}
+
+// Read the current storefront separately from the draft. Only return names and flags,
+// even when the published catalog is split across multiple snapshot parts.
+export async function globalProductPreview(db, org, id, enabled, visible) {
+  const { results } = await db.prepare(`SELECT o.orgId,o.name,p.globalSource,p.globalFamily,p.visible,p.updatedAt,
+    CASE WHEN COALESCE(json_extract(s.json,'$.org.ready'),o.ready)=0 THEN 0 WHEN s.orgId IS NULL THEN p.visible ELSE
+      EXISTS (SELECT 1 FROM json_each(s.json,'$.products') j WHERE j.value->>'productId'=?1 AND j.value->>'visible'=1)
+      OR EXISTS (SELECT 1 FROM catalog_snapshot_parts a, json_each(a.json) j
+        WHERE a.orgId=o.orgId AND j.value->>'productId'=?1 AND j.value->>'visible'=1) END AS live
+    FROM orgs o LEFT JOIN products p ON p.orgId=o.orgId AND p.productId=?1
+    LEFT JOIN catalog_snapshots s ON s.orgId=o.orgId ORDER BY o.name COLLATE NOCASE,o.orgId`).bind(id).all();
+  const here = results.find(r => r.orgId === org);
+  if (!here || here.visible == null) return { error: "Reload the product before saving." };
+  const others = results.filter(r => r.orgId !== org && r.visible != null);
+  const conflict = others.find(r => !here.globalFamily || here.globalFamily !== r.globalFamily || here.globalSource !== r.globalSource);
+  if (conflict) return { error: "A different product already uses this ID in " + conflict.name + ". It won’t be overwritten." };
+  const names = rows => rows.map(r => r.name + " (" + r.orgId + ")");
+  return {
+    active: !!here.globalSource, relink: !here.globalSource && others.length > 0,
+    live: names(results.filter(r => r.live)),
+    draft: names(results.filter(r => r.orgId === org || r.visible == null ? visible : r.visible)),
+    confirmation: JSON.stringify([org, id, enabled, visible, results])
+  };
+}
+
+async function changeGlobalProduct_(db, org, id, mode) {
+  if (mode === "share") {
+    await db.prepare("UPDATE products SET globalSource=COALESCE(globalSource,orgId), globalFamily=COALESCE(globalFamily,lower(hex(randomblob(16)))) WHERE orgId=? AND productId=?").bind(org, id).run();
+    await db.batch(globalCopies_(db, org, id));
+    return;
+  }
+  if (mode !== "keep" && mode !== "hide") throw new Error("Invalid global product choice.");
+  await db.prepare(`UPDATE products SET globalSource=NULL,visible=CASE WHEN ?='hide' AND orgId<>? THEN 0 ELSE visible END,
+    updatedAt=? WHERE productId=? AND globalSource IS NOT NULL`).bind(mode, org, new Date().toISOString(), id).run();
+}
+
+
+export async function updateProduct(db, orgId, p, mode) {
+  await writeTogether_(db, async d => {
+    await writeProduct_(d, orgId, p);
+    if (mode) await changeGlobalProduct_(d, orgId, p.productId, mode);
+  }, !!mode);
+}
 async function writeProduct_(db, orgId, p) {
   await setProductCosting_(db, orgId, p);
   if (p.colorGroupsCents !== undefined) await setProductColorGroups_(db, orgId, p.productId, p.colorGroupsCents);
@@ -2334,6 +2421,7 @@ export async function setProductVisible(db, orgId, productId, visible) {
 
 function parseProduct_(row) {
   const p = {
+    ...(row.globalSource ? { globalProduct: true } : {}),
     productId: row.productId,
     orgId: row.orgId,
     type: row.type,
@@ -6586,6 +6674,7 @@ export async function getProductPriceChanges(db, { orgId = null, visibleOnly = f
 export async function applyProductPrices(db, orgId, productId, changes) {
   const row = await db.prepare("SELECT * FROM products WHERE orgId=? AND productId=?").bind(orgId, productId).first();
   if (!row) return { changed: [], problems: [`${productId}: no such product`] };
+  if (row.globalSource) return { changed: [], problems: ["Edit this global product on its product page to confirm prices across shops."] };
   const flat = row.pricingMode === "flat";
   let sizes = tryParse_(row.sizePricingCents, {}) || {}, flatC = row.flatPriceCents == null ? null : Number(row.flatPriceCents);
   const groups = tryParse_(row.colorGroupsJson, []) || [];
@@ -14305,6 +14394,7 @@ export async function importProductsCsv(db, orgId, rawRows, opts = {}) {
     res.colors = garmentColors;
 
     const ex = byId.get(productId) || null;
+    if (ex?.globalProduct) res.problems.push("Edit this global product on its product page to confirm changes across shops.");
     // Locations: "Front: left chest" → the Front location (the part after the colon is a placement
     // note, kept on a location this import creates).
     const locEntries = [];

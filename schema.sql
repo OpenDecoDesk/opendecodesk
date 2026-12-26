@@ -123,8 +123,12 @@ CREATE TABLE IF NOT EXISTS products (
   decorationType            TEXT NOT NULL DEFAULT '' CHECK (decorationType IN ('', 'embroidery', 'dtf', 'screenprint', 'vinyl', 'dtg', 'sublimation')),
   -- migrations/0123: the fewest pieces of this product an online order may have (all its lines); NULL = none.
   minQty                    INTEGER CHECK (minQty IS NULL OR minQty BETWEEN 2 AND 1000),
+  -- 0144: shared while globalSource is set. Keep the family for safe relinking.
+  globalSource TEXT,
+  globalFamily TEXT,
   PRIMARY KEY (orgId, productId)
 );
+CREATE INDEX IF NOT EXISTS idx_global_products ON products(productId, globalSource) WHERE globalSource IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS global_settings (
   key   TEXT PRIMARY KEY,

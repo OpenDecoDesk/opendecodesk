@@ -11,7 +11,7 @@ const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
   try {
     const adminJs = read("public/admin.js");
     const calls = [];
-    let failDesigns = false;
+    let failDesigns = false, globalActive = false;
     class L extends ResourceLoader { fetch(url, o) { if (url.includes("/admin.js")) return Promise.resolve(Buffer.from(adminJs)); return super.fetch(url, o); } }
     const dom = new JSDOM(storefrontPage(), { runScripts: "dangerously", resources: new L(), url: "https://admin.example.com/", pretendToBeVisual: true,
       beforeParse(win) {
@@ -21,6 +21,7 @@ const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
           const ok = (o) => ({ ok: true, status: 200, json: async () => Object.assign({ status: "ok" }, o) });
           if (String(url).includes("/api/catalog")) return ok({ status: "admin" });
           if (b.action) calls.push(b);
+          if (b.globalPreview) return ok({ impact: { active: globalActive, live: ["Shop <A>"], draft: ["Shop <A>", "Shop B"], confirmation: "confirmed" } });
           switch (b.action) {
             case "listDesigns": return ok({ designs: [{ id: 2, name: "Cap front", hoopIds: [1], personalizationHoopIds: [] }, { id: 14, name: "Cap Closure - Coach", isGlobal: true, hoopIds: [4], personalizationHoopIds: [] }] });
             case "listHoops": return ok({ hoops: [{ id: 1, name: "Cap Hoop" }, { id: 4, name: "Maggie 5.1" }] });
@@ -88,6 +89,40 @@ const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
     await tick();
     console.log("the error names the part that failed, and the page stays:", /The product was saved, but: Designs: Design 2 doesn't belong/.test(app.querySelector("#prodFormError").textContent) &&
       w.location.hash === "#catalog/orgs/shop1/products/cap/edit");
+    const assert = require("node:assert/strict");
+    w.renderProductForm(app, "shop1", { ...product });
+    await tick(120);
+    const box = app.querySelector("#prodFormGlobal");
+    assert.equal(box.checked, false);
+    box.checked = true;
+    calls.length = 0;
+    const cancel = w.submitProductForm("shop1", true);
+    await tick();
+    const message = w.document.querySelector(".cm-text");
+    assert.match(message.textContent, /Shop <A>/);
+    assert.match(message.textContent, /Shop B/);
+    assert.equal(message.children.length, 0);
+    w.document.querySelector("#cmCancel").click();
+    await cancel;
+    assert.deepEqual(calls.map(c => c.action).filter(a => a !== "analyzePricing"), ["listProducts"]);
+    globalActive = true;
+    w.renderProductForm(app, "shop1", { ...product, globalProduct: true });
+    await tick(120);
+    assert.equal(app.querySelector("#prodFormGlobal").checked, true);
+    for (const mode of ["share","keep","hide"]) {
+      app.querySelector("#prodFormGlobal").checked = mode === "share";
+      const body = { org: "shop1", productId: "cap", visible: true };
+      const answer = w.confirmGlobalProduct_(body, { globalProduct: true }, app.querySelector("#prodFormError"));
+      await tick();
+      const choices = [...w.document.querySelectorAll('input[name="globalMode"]')];
+      assert.deepEqual(choices.map(r => r.value), mode === "share" ? [] : ["keep", "hide"]);
+      if (mode !== "share") w.document.querySelector('input[name="globalMode"][value="' + mode + '"]').click();
+      w.document.querySelector("#cmOk").click();
+      assert.equal(await answer, true);
+      assert.equal(body.globalMode, mode === "share" ? undefined : mode);
+      assert.equal(body.globalConfirmation, "confirmed");
+    }
+    console.log("Global confirmation, escaped shop names, cancellation and both local choices:", true);
   } catch (e) {
     console.log("test73 crashed:", false);
     console.error(e);

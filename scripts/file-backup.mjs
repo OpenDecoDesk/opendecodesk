@@ -1,6 +1,6 @@
 // Incremental companion to d1-backup.sh. Only the final inventory marks a complete snapshot.
 // Restore to a new local directory. Remote object names are data, never local paths.
-import { retention } from "./file-retention.mjs";
+import { inventoryTime, retention } from "./file-retention.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { get } from "node:https";
 import { mkdir, writeFile, readFile, lstat, rename, unlink } from "node:fs/promises";
@@ -9,7 +9,9 @@ import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gzipSync, gunzipSync } from "node:zlib";
 
-class TemporaryDeleteError extends Error {}
+class TemporaryRequestError extends Error {}
+const guide = "https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/file-retention.md";
+const week = 7 * 86400000;
 
 function retentionWarning(mode) {
   if (mode && !["off", "preview", "apply"].includes(mode))
@@ -18,7 +20,7 @@ function retentionWarning(mode) {
 
 function warn(message) {
   // Keep a mistyped variable on one line, including in GitHub Actions annotations.
-  const text = message.replaceAll("\r", " ").replaceAll("\n", " ");
+  const text = (message + " See " + guide).replaceAll("\r", " ").replaceAll("\n", " ");
   console.warn(process.env.GITHUB_ACTIONS === "true" ? "::warning::" + text.replaceAll("%", "%25") : "Warning: " + text);
 }
 
@@ -49,7 +51,7 @@ export function storage(env, send = fetch, sleep = pause) {
   const bucket = b => /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(b);
   check(account && token && bucket(dest), "Set Cloudflare credentials and a valid private backup bucket");
   const root = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account) + "/r2/buckets/";
-  async function request(b, path, body, binary = false, method = body ? "PUT" : "GET") {
+  async function request(b, path, body, binary = false, method = body ? "PUT" : "GET", optional = false) {
     const headers = { Authorization: "Bearer " + token, "Accept-Encoding": "identity" };
     if (body) headers["Content-Type"] = "application/octet-stream";
     const transport = binary && b !== dest && send === fetch ? rawObject : send;
@@ -63,6 +65,7 @@ export function storage(env, send = fetch, sleep = pause) {
           redirect: "error", signal: AbortSignal.timeout(120000) });
         if (r.ok) return binary ? { headers: r.headers, data: Buffer.from(await r.arrayBuffer()) } : await r.json();
         await r.body?.cancel();
+        if (optional && r.status === 404) return null;
         failure = new Error("R2 request failed for " + b + " (HTTP " + r.status + ")");
         if (![408, 429].includes(r.status) && r.status < 500) throw failure;
         const after = r.headers.get("retry-after");
@@ -75,8 +78,9 @@ export function storage(env, send = fetch, sleep = pause) {
             !["ETIMEDOUT", "ECONNRESET", "EAI_AGAIN"].includes(e.code)) throw e;
         failure = e;
       }
-      if (method === "DELETE") throw new TemporaryDeleteError("Could not delete " + path + ". " + failure.message, { cause: failure });
-      if (attempt >= 3 || delay > 120000) throw failure;
+      if (method === "DELETE") throw new TemporaryRequestError("Could not delete " + path + ". " + failure.message, { cause: failure });
+      if (attempt >= 3 || delay > 120000)
+        throw new TemporaryRequestError(failure.message, { cause: failure });
       await sleep(delay);
     }
   }
@@ -117,6 +121,19 @@ export function storage(env, send = fetch, sleep = pause) {
       "Set R2_BACKUP_BUCKETS to distinct source buckets, excluding the backup bucket");
     return sources;
   }
+  // One small record per database, outside the inventories and archived files.
+  // Only the first interruption and a subsequent successful apply need a write.
+  async function trackCleanup(base, stamp, interrupted) {
+    const path = objectPath(base + "cleanup-status.json");
+    const stored = await request(dest, path, undefined, true, "GET", true);
+    const state = stored ? JSON.parse(stored.data) : { since: null };
+    check(state && Object.keys(state).length === 1 && (state.since === null ||
+      (typeof state.since === "string" && inventoryTime(state.since) <= inventoryTime(stamp))), "Invalid cleanup status");
+    const since = state.since;
+    const next = interrupted ? since ?? stamp : null;
+    if (since !== next) await api(dest, path, Buffer.from(JSON.stringify({ since: next })));
+    return next && inventoryTime(stamp) - inventoryTime(next) >= week ? next : null;
+  }
   async function backup(db, stamp) {
     check(/^[a-zA-Z0-9_-]+$/.test(db) && /^\d{4}-\d\d-\d\dT\d{6}Z$/.test(stamp), "Invalid database name or timestamp");
     const sources = await preflight();
@@ -153,7 +170,8 @@ export function storage(env, send = fetch, sleep = pause) {
     const warning = retentionWarning(mode);
     if (warning) result.retention = { status: "skipped", warning };
     else if (mode && mode !== "off") {
-      result.retention = await retention({
+      let interrupted;
+      const plan = await retention({
         db, stamp, mode, list: prefix => list(dest, prefix),
         async read(key) {
           const { data } = await request(dest, objectPath(key), undefined, true);
@@ -164,13 +182,24 @@ export function storage(env, send = fetch, sleep = pause) {
           check(r.success === true, "R2 refused cleanup of " + key);
         },
       }).catch(error => {
-        // Never repeat a deletion after losing its response. Recheck all references next run.
-        if (error instanceof TemporaryDeleteError) return {
-          mode, status: "unfinished",
-          warning: "Cleanup unfinished. " + error.message + ". Cleanup will be planned again after the next successful backup.",
-        };
-        throw new Error("File backup saved at " + inventory + ". Retention failed. " + error.message, { cause: error });
+        // Inventory reads wrap transport errors with the affected key. Never
+        // downgrade a malformed inventory, missing object or permission failure.
+        if (!(error instanceof TemporaryRequestError || error.cause instanceof TemporaryRequestError))
+          throw new Error(`File backup saved at ${inventory}. Retention failed. ${error.message} See ${guide}`, { cause: error });
+        interrupted = error;
       });
+      if (mode === "apply") {
+        let since;
+        try { since = await trackCleanup(base, stamp, interrupted); }
+        catch (error) {
+          throw new Error(`File backup saved at ${inventory}. Cannot track cleanup. ${error.message} See ${guide}`, { cause: error });
+        }
+        if (since) throw new Error(`File backup saved at ${inventory}. Cleanup unfinished for at least 7 days (since ${since}). ${interrupted.message} See ${guide}`, { cause: interrupted });
+      }
+      result.retention = interrupted ? {
+        mode, status: "unfinished",
+        warning: "Cleanup unfinished. " + interrupted.message + ". Cleanup will be planned again after the next successful backup.",
+      } : plan;
     }
     return result;
   }

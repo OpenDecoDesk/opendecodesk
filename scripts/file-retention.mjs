@@ -4,7 +4,7 @@ const DAY = 86400000;
 const stampPattern = /^(\d{4}-\d\d-\d\d)T(\d\d)(\d\d)(\d\d)Z$/;
 const id = /^[a-f0-9]{64}$/;
 
-function time(stamp) {
+export function inventoryTime(stamp) {
   const match = stampPattern.exec(stamp);
   if (match) {
     const iso = match[1] + "T" + match.slice(2).join(":") + ".000Z";
@@ -17,7 +17,7 @@ function time(stamp) {
 export async function retention({ db, stamp, mode, list, read, remove }) {
   if (!["preview", "apply"].includes(mode) || !/^[a-zA-Z0-9_-]+$/.test(db))
     throw new Error("Invalid retention settings");
-  const cutoff = time(stamp) - 35 * DAY;
+  const cutoff = inventoryTime(stamp) - 35 * DAY;
   const base = db + "/files/", snapshots = base + "snapshots/", objects = base + "objects/";
   async function scan() {
     const rows = [];
@@ -25,7 +25,7 @@ export async function retention({ db, stamp, mode, list, read, remove }) {
       if (!row.key.startsWith(snapshots) || !row.key.endsWith(".json.gz") || !row.etag)
         throw new Error("Unrecognized inventory " + JSON.stringify(row.key));
       const date = row.key.slice(snapshots.length, -8);
-      rows.push({ key: row.key, date, ms: time(date), tag: row.etag });
+      rows.push({ key: row.key, date, ms: inventoryTime(date), tag: row.etag });
     }
     rows.sort((a, b) => a.ms - b.ms);
     if (rows.at(-1)?.date !== stamp || new Set(rows.map(r => r.key)).size !== rows.length)

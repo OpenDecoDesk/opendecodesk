@@ -8,9 +8,11 @@ const encoder = new TextEncoder();
 const bytes = s => encoder.encode(s);
 const encode = data => {
   const view = new Uint8Array(data);
-  let str = "";
-  for (let i = 0; i < view.length; i += 8192) str += String.fromCharCode(...view.subarray(i, i + 8192));
-  return btoa(str);
+  // Encode complete triples so only the last chunk can have padding.
+  const parts=[], chunk=3*4096;
+  for (let i=0;i<view.length;i+=chunk)
+    parts.push(btoa(String.fromCharCode(...view.subarray(i,i+chunk))));
+  return parts.join("");
 };
 const decode = s => {
   const raw=atob(s), out=new Uint8Array(raw.length);
@@ -27,6 +29,14 @@ const check = (yes, message) => { if (!yes) throw Object.assign(new Error(messag
 const rows = async (db, sql, ...args) => (await db.prepare(sql).bind(...args).all()).results;
 const now = () => new Date().toISOString();
 const MAX_BYTES = 16 * 1024 * 1024;
+const MAX_ATTACHMENT = 20 * 1024 * 1024; // design.js staff uploads
+// Each page uses a fresh AES key. Reserve a distinct nonce for one large
+// attachment. Its ID and digest are part of the signed, encrypted manifest.
+function attachmentParams(iv,id) {
+  const nonce=iv.slice();
+  nonce[0]^=1;
+  return {name:"AES-GCM",iv:nonce,additionalData:bytes("artwork/"+id)};
+}
 const pairOf = db => db.prepare("SELECT *,privateMaterial AS privateKey,publicMaterial AS publicKey FROM exchange_pair WHERE id=1").first();
 
 async function setupPair(db, desktop, body) {
@@ -63,7 +73,7 @@ async function setupPair(db, desktop, body) {
   await db.batch(statements);
 }
 
-async function seal(pair, data) {
+async function seal(pair, data, attachment) {
   const raw = bytes(JSON.stringify(data));
   check(raw.length <= MAX_BYTES, "Package too large. Reduce records per file and try again.");
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt"]);
@@ -72,7 +82,12 @@ async function seal(pair, data) {
   const wrapped = await crypto.subtle.encrypt(wrap, await load(pair.peer, wrap, "encrypt"), await crypto.subtle.exportKey("raw",key));
   const envelope = [VERSION, pair.workspace, pair.publicKey, encode(wrapped), encode(iv), encode(encrypted)];
   const signature = await crypto.subtle.sign(sign, await load(pair.privateKey, sign, "sign", true), bytes(JSON.stringify(envelope)));
-  return { envelope, signature: encode(signature) };
+  const file={envelope,signature:encode(signature)};
+  if (attachment) {
+    const cipher=await crypto.subtle.encrypt(attachmentParams(iv,attachment.id),key,attachment.buf);
+    file.artwork=encode(cipher);
+  }
+  return file;
 }
 
 async function open(pair, file, code) {
@@ -84,7 +99,14 @@ async function open(pair, file, code) {
     decode(signature), bytes(JSON.stringify(envelope))), "The signature does not match. Export a new file.");
   const raw = await crypto.subtle.decrypt(wrap, await load(pair.privateKey, wrap, "decrypt", true), decode(wrapped));
   const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(iv)}, key, decode(cipher))));
+  const data=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(iv)}, key, decode(cipher))));
+  const attachment=data.files.find(f=>f.binary);
+  if (attachment) {
+    check(typeof file.artwork==="string" && file.artwork.length<=4*Math.ceil((MAX_ATTACHMENT+16)/3),
+      "Missing or oversized artwork. Export the package again.");
+    attachment.content=new Uint8Array(await crypto.subtle.decrypt(attachmentParams(decode(iv),attachment.id),key,decode(file.artwork)));
+  }
+  return data;
 }
 
 // Explicit schema projections exclude local keys, access codes, vendor secrets and bank account IDs.
@@ -111,10 +133,11 @@ async function makePackage(env, pair, body) {
   check(Number.isSafeInteger(after) && after >= 0 && Number.isInteger(size) && size >= 1 && size <= 50, "Check the desktop position and choose 1–50 records.");
   const changes = await rows(db, "SELECT * FROM exchange_feed WHERE seq>? ORDER BY seq LIMIT ?", after, size + 1);
   check(changes.length, "No newer records at this position.");
-  // A staged attachment is a complete, replayable page. An order page
-  // never depends on another file being written in its own transaction.
-  const stage=changes.findIndex(c=>c.kind==="artwork");
-  const take=stage===0 ? 1 : stage>0 ? stage : size;
+  // Group consecutive artwork records within the same size budget. Keep
+  // their dependent orders on the next page so staging commits first.
+  const artworkOnly=changes[0].kind==="artwork";
+  const boundary=changes.findIndex(c=>(c.kind==="artwork")!==artworkOnly);
+  const take=boundary<0 ? size : Math.min(size,boundary);
   const more=changes.length>take;
   if (more) changes.length=take;
   const through = changes.at(-1).seq;
@@ -136,46 +159,60 @@ async function makePackage(env, pair, body) {
     (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`, JSON.stringify(products));
   data.shops = await rows(db, `SELECT ${shop} FROM orgs WHERE orgId IN (${links})`,
     JSON.stringify([...refs("shop"), ...products.map(p=>p[0]), ...data.orders.map(o=>o.orgId)]));
-  if (stage===0) {
-    data.files=await rows(db,`SELECT id,itemId,fileKey,${files} FROM order_item_files WHERE id=?`,changes[0].ref);
-    check(data.files.length===1,"A staged order attachment is unavailable. Restore the missing file before exporting.");
+  if (artworkOnly) {
+    data.files=await rows(db,`SELECT id,itemId,fileKey,${files},
+      (SELECT orderId FROM order_items WHERE id=f.itemId) AS orderId
+      FROM order_item_files f WHERE id IN (${links})`,JSON.stringify(refs("artwork")));
+    check(data.files.length===changes.length,"A staged order attachment is unavailable. Restore the missing file before exporting.");
   } else {
     data.files=await rows(db,`SELECT id,itemId,fileKey,${files},
       EXISTS(SELECT 1 FROM exchange_feed WHERE kind='artwork' AND ref=CAST(f.id AS TEXT)) AS staged
       FROM order_item_files f WHERE itemId IN (SELECT id FROM order_items${byOrder})`,ids);
   }
-  // Bound normal pages to 8 MiB of artwork but
-  // allow a single order to use the full envelope (including a 10 MiB upload).
-  const orderIndex=new Map();
-  changes.forEach((c,i)=>{ if (c.kind==="order") orderIndex.set(c.ref,i); });
-  const index=new Map(data.items.map(i=>[i.id,orderIndex.get(i.orderId)]));
-  data.files.sort((a,b)=>index.get(a.itemId)-index.get(b.itemId));
+  const positions=new Map(changes.map((c,i)=>[c.kind+"/"+c.ref,i]));
+  const orderIds=new Map(data.items.map(i=>[i.id,i.orderId]));
+  const position=f=>positions.get(artworkOnly ? "artwork/"+f.id : "order/"+orderIds.get(f.itemId));
+  data.files.sort((a,b)=>position(a)-position(b));
+  let attachment;
   let estimate=bytes(JSON.stringify(data)).length, total=0;
   if (estimate>MAX_BYTES-4096 && changes.length>1)
     return makePackage(env,pair,{after,size:Math.floor(changes.length/2)});
   for (const f of data.files) {
     if (f.staged) { delete f.fileKey; continue; }
     const obj = f.fileKey.startsWith("order-files/") && await env.DESIGNS?.get(f.fileKey);
-    const cut=stage===0 ? 0 : index.get(f.itemId);
-    check(obj, "An order attachment is unavailable. Restore the missing file before exporting.");
+    const cut=position(f);
+    const orderId=artworkOnly ? f.orderId : orderIds.get(f.itemId);
+    check(obj, "An order attachment is unavailable for order "+orderId+". Restore the missing file before exporting.");
     total+=obj.size;
-    estimate+=Math.ceil(obj.size/3)*4+128;
+    // Avoid base64 inside base64 for staff files over the storefront limit.
+    // Keep the encrypted bytes alongside the manifest in the same package.
+    const binary=obj.size>10*1024*1024;
+    if (binary && cut===0 && changes.length>1) {
+      await obj.body?.cancel();
+      return makePackage(env,pair,{after,size:1});
+    }
+    estimate+=(binary ? 0 : Math.ceil(obj.size/3)*4)+128;
     if (cut>0 && (total>8*1024*1024 || estimate>MAX_BYTES-4096)) {
       await obj.body?.cancel();
       return makePackage(env,pair,{after,size:cut});
     }
-    check(estimate<=MAX_BYTES-4096, "Artwork on order "+changes[cut].ref+" exceeds the single-order limit. Reduce its attachments before exporting.");
+    check(obj.size<=MAX_ATTACHMENT && estimate<=MAX_BYTES-4096,
+      "Artwork on order "+orderId+" exceeds the transfer limit. Check the original attachment.");
     // Consume each body before opening another storage connection.
     const buf = await obj.arrayBuffer();
     f.hash = await hex(buf);
-    f.content = encode(buf);
+    if (binary) {
+      check(!attachment,"Only one large staff attachment can travel per page.");
+      attachment={id:f.id,buf};
+      f.binary=true;
+    } else f.content=encode(buf);
     delete f.fileKey;
   }
   // If a selected row moved during the reads, do not issue a torn order.
   const again = await rows(db, "SELECT seq FROM exchange_feed WHERE seq>? AND seq<=? ORDER BY seq", after, through);
   check(again.length === changes.length, "Records changed during export. Try again.");
   data.totals = totals(data);
-  return { file: await seal(pair,data), summary: summary(data) };
+  return { file: await seal(pair,data,attachment), summary: summary(data) };
 }
 
 function totals(d) {
@@ -300,7 +337,7 @@ async function receive(env, pair, body, actor) {
   }
   for (const f of d.files) {
     check(env.DESIGNS && /^[a-z0-9]{1,10}$/.test(f.fileExt) &&
-      (report.artworkOnly ? d.changes[0].ref===String(f.id) : d.items.some(i=>i.id===f.itemId)),
+      (report.artworkOnly ? d.changes.some(c=>c.kind==="artwork" && c.ref===String(f.id)) : d.items.some(i=>i.id===f.itemId)),
       "Missing or damaged artwork. Check the design storage and export again.");
     if (await mapped("file",f.id)) continue;
     let key;
@@ -310,7 +347,7 @@ async function receive(env, pair, body, actor) {
       check(saved,"Restore the earlier artwork transfer before importing this order.");
       add("DELETE FROM exchange_links WHERE kind='artwork' AND remote=?",String(f.id));
     } else {
-      const data=decode(f.content);
+      const data=f.binary ? f.content : decode(f.content);
       check(await hex(data)===f.hash,"Damaged artwork. Export again.");
       key="order-files/hybrid/"+(await hex(bytes(f.id+"/"+f.hash))).slice(0,32)+"."+f.fileExt;
       uploads.push({key,data,name:f.fileName});

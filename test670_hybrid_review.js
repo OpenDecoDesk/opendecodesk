@@ -108,6 +108,63 @@ async function site(EDITION) {
     assert.equal((await sync()).summary.newPayments,1);
     assert.equal((await sync()).more,false);
   } finally {global.fetch=oldFetch;}
+  // Before pairing, staff could attach files up to 20 MiB. Include a
+  // standalone file, an extra file beside customer artwork, and small pairs.
+  let source=await site("web"), target=await site("desktop");
+  source.sql("INSERT INTO orgs(orgId,subdomain,name,createdAt,updatedAt) VALUES('s','s','Shop','t','t')");
+  function artwork(id,sizes) {
+    source.sql(`INSERT INTO orders(orderId,orgId,customerName,contact,placedAt) VALUES('${id}','s','Sam','','2026-05-02')`);
+    sizes.forEach((size,i)=>{
+      const path="order-files/"+id+i+".png";
+      source.sql(`INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('${id}','s','Tee','shirt',1,500,500);
+        INSERT INTO order_item_files(itemId,fileKey,fileName,fileExt,uploadedBy,createdAt)
+        VALUES((SELECT MAX(id) FROM order_items),'${path}','${id}${i}.png','png','${size===10?"customer":"admin"}','t')`);
+      source.files.set(path,new Uint8Array(size*1024*1024).fill(i+1));
+    });
+  }
+  for(let i=0;i<20;i++) artwork("SMALL"+i,[1/64,1/64]);
+  const enroll=async (src,dst)=>{
+    const req=await dst.call("pair",{confirm:true});
+    return src.call("pair",{...req,confirm:true});
+  };
+  let identity=await enroll(source,target);
+  let pos=0, pages=0;
+  async function page(size=25) {
+    const x=await source.call("export",{after:pos,size});
+    const args={file:x.file,code:identity.code,confirm:x.summary.packageId};
+    if (x.file.artwork) {
+      assert.ok(JSON.stringify(x.file).length<=30*1024*1024);
+      await assert.rejects(target.call("import",{...args,file:{...x.file,artwork:x.file.artwork.slice(4)}}));
+      assert.equal((await target.call("status")).cursor,pos);
+    }
+    pos=(await target.call("import",args)).cursor;
+    pages++;
+    return x.summary;
+  }
+  assert.equal((await page()).shops,1);
+  assert.equal((await page()).files,20);
+  assert.equal((await page()).orders,20);
+  assert.equal(target.one("SELECT COUNT(*) n FROM orders").n,20);
+  assert.equal(target.files.size,40);
+  console.log("20 two-file orders transferred in "+pages+" pages");
+  source=await site("web");
+  target=await site("desktop");
+  source.sql("INSERT INTO orgs(orgId,subdomain,name,createdAt,updatedAt) VALUES('s','s','Shop','t','t')");
+  artwork("STAFF20",[20]);
+  artwork("MIXED",[10,13]);
+  artwork("STAFF13",[13]);
+  identity=await enroll(source,target);
+  pos=0;
+  assert.equal((await page()).shops,1);
+  const path="order-files/MIXED1.png", valid=source.files.get(path);
+  source.files.set(path,{length:21*1024*1024});
+  await assert.rejects(source.call("export",{after:pos}),/order MIXED exceeds/);
+  source.files.set(path,valid);
+  assert.equal((await page()).artworkOnly,true);
+  assert.equal((await page(1)).orders,1);
+  assert.equal((await page()).orders,1);
+  assert.equal((await page()).more,false);
+  assert.deepEqual([...target.files.values()].filter(f=>f.length>1024*1024).map(f=>f.length/1024/1024).sort((a,b)=>a-b),[10,13,13,20]);
   const shop=await budgetShop({products:4});
   shop.d1._raw.exec("DELETE FROM ready_to_ship");
   const ask=(op,data)=>shop.admin({action:"hybridExchange",op,...data});

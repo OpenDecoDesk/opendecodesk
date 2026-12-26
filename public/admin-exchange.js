@@ -41,13 +41,13 @@ async function renderExchange_(app) {
   }
   async function read(input) {
     const file=input.files[0];
-    if (!file || file.size>22*1024*1024) throw new Error("Choose an exchange file up to 22 MB.");
+    if (!file || file.size>30*1024*1024) throw new Error("Choose an exchange file up to 30 MiB.");
     try { return JSON.parse(await file.text()); } catch (_) { throw new Error("Choose a valid OpenDecoDesk file."); }
   }
   function show(box,s) {
     box.replaceChildren();
     node("h2","Through position "+s.through,box);
-    if(s.artworkOnly) node("p","This file stores artwork for an upcoming order. Continue with the next position to receive the order.",box);
+    if(s.artworkOnly) node("p","This file stores artwork for upcoming orders. Continue with the next position to receive the order.",box);
     node("p",s.shops+" shops · "+s.products+" products · "+s.orders+" orders · "+s.payments+" payments and adjustments · "+s.files+" files",box);
     if(s.newOrders!=null) node("p",s.newOrders+" new orders, "+s.newPayments+" new ledger entries and "+s.newPayouts+" new transfers.",box);
     node("p","Package totals in USD include previously imported records. Do not add totals across files.",box);

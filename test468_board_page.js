@@ -697,7 +697,20 @@ const api = new Function(
   sql("UPDATE orders SET customerName='And again' WHERE orderId='N1'");
   runPolls(); await settle();
   ok("…and no longer, once they are spoken for", !waiting[0].blanksInStock && !text(card(note)).includes("Blanks are in stock"));
+  // A failed stock check clears even unchanged cards and withholds the snapshot.
+  tweak.getBoardOrders = (b, a) => { if (a.delta) a.inStock = [note]; };
+  sql("UPDATE orders SET customerName='Restocked' WHERE orderId='N1'");
+  runPolls(); await settle();
+  ok("the badge is back before the outage", text(card(note)).includes("Blanks are in stock"));
+  tweak.getBoardOrders = (b, a) => { if (a.delta) { a.inStock = []; a.snapshot = null; } };
+  sql("UPDATE orders SET customerName='Outage' WHERE orderId='N1'");
+  runPolls(); await settle();
+  ok("the outage clears stale badges without losing the card", card(note) && !text(card(note)).includes("Blanks are in stock"));
   delete tweak.getBoardOrders;
+  runPolls(); await settle();
+  ok("the next timer reads the board in full", !lastBoard().known && !lastBoard().delta);
+  runPolls(); await settle();
+  ok("normal polling resumes after recovery", !!lastBoard().known?.key);
   sql("INSERT INTO order_presence VALUES ('N1', 887, 'Kim', 'editing', ?)", [new Date(NOW).toISOString()]);
   sql("UPDATE orders SET customerName='With Kim' WHERE orderId='N2'");
   runPolls(); await settle();

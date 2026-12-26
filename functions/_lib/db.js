@@ -13694,13 +13694,13 @@ export async function blanksInStockIds(db) {
 // ordering them. `waits(o)` picks which of `orders` could be waiting: with none, nothing is read. Only a hint: a failure
 // leaves the orders as they were.
 export async function markBlanksInStock(db, orders, waits = o => o.needsBlanks !== false && !o.blankOrderedAt && !o.manufacturedAt
-  && !o.shippedAt && !o.deliveredAt && !o.completedAt && !o.voidedAt && !o.isTest && workCleared(o)) {
+  && !o.shippedAt && !o.deliveredAt && !o.completedAt && !o.voidedAt && !o.isTest && workCleared(o), onFailure) {
   const want = (orders || []).filter(o => o && waits(o));
   if (!want.length) return orders;
   try {
     const covered = new Set(await blanksInStockIds(db));
     for (const o of want) if (covered.has(o.orderId)) o.blanksInStock = true;
-  } catch (e) { console.error("blank stock check failed:", e); }
+  } catch (e) { console.error("blank stock check failed:", e); if (onFailure) onFailure(); }
   return orders;
 }
 
@@ -22670,8 +22670,13 @@ async function boardState_(db, since) {
     const current = await read();
     if (current) return current;
     // A new token starts above every gen still noted, so nothing noted for an earlier one is taken for its own.
-    await db.prepare(`INSERT OR IGNORE INTO board_state(id, token, gen, floor, mark, markAt)
-      SELECT 1, hex(randomblob(16)), g, g, g, ?1 FROM (SELECT MAX(COALESCE(MAX(gen), 0) + 1, ?1) AS g FROM board_changes)`).bind(Date.now()).run();
+    // Catalog edits can restart the hourly timer indefinitely. Retire the old token's
+    // notes here. If another reader won initialization, its floor protects its changes.
+    await db.batch([
+      db.prepare(`INSERT OR IGNORE INTO board_state(id, token, gen, floor, mark, markAt)
+        SELECT 1, hex(randomblob(16)), g, g, g, ?1 FROM (SELECT MAX(COALESCE(MAX(gen), 0) + 1, ?1) AS g FROM board_changes)`).bind(Date.now()),
+      db.prepare("DELETE FROM board_changes WHERE gen < (SELECT floor FROM board_state WHERE id = 1)"),
+    ]);
     return await read();
   } catch (e) {
     if (/no such table/i.test(String(e && e.message))) return null; // rolling deployment
@@ -22758,7 +22763,7 @@ export async function getBoardOrders(db, opts = {}) {
     const gen = await boardGen_(db, state);
     if (usable && opts.delta === true && known.whole === true) {
       const span = (ms) => new Date(ms - completedDays * 864e5).toISOString();
-      const { results } = await db.prepare(`SELECT orderId FROM board_changes WHERE gen >= ?
+      const { results } = await db.prepare(`SELECT DISTINCT orderId FROM board_changes WHERE gen >= ?
         ${aged ? "UNION SELECT orderId FROM orders WHERE completedAt >= ? AND completedAt < ?" : ""} LIMIT ${BOARD_CHANGES_MAX_ + 1}`)
         .bind(since, ...(aged ? [span(Number(known.ages) || 0), span(now)] : [])).all();
       if (results.length <= BOARD_CHANGES_MAX_) changed = results.map(r => r.orderId);

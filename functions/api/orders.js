@@ -2363,12 +2363,19 @@ async function handleOrdersPost_(context, listBefore = null) {
       o.column = boardColumnOf(view.definition, o) || (view.definition.catchAll ? BOARD_OTHER_COLUMN_ : "");
       if (!o.column && !["completed", "cancelled", "voided"].includes(o.step)) notOnViewIds.push(o.orderId);
     }
+    // Keep the cards usable on a stock outage, but never acknowledge the failed
+    // lookup as current. Without a snapshot the next poll retries the full board.
+    const retryStock = () => { got.snapshot = null; };
     if (got.delta) {
       let inStock;
-      if (got.stock) try { inStock = await blanksInStockIds(env.DB); } catch (e) { console.error("blank stock check failed:", e); }
+      if (got.stock) try { inStock = await blanksInStockIds(env.DB); } catch (e) {
+        console.error("blank stock check failed:", e);
+        inStock = [];   // also clear the badges on unchanged cards
+        retryStock();
+      }
       return jsonResponse({ status: "ok", delta: true, orders: got.orders, gone: got.gone, openBy: got.openBy, inStock, max: 1500, asOf: got.asOf, money, rules, snapshot: got.snapshot });
     }
-    await markBlanksInStock(env.DB, got.orders, o => o.step === "blanksToOrder");
+    await markBlanksInStock(env.DB, got.orders, o => o.step === "blanksToOrder", retryStock);
     return jsonResponse({ status: "ok", orders: got.orders, counts, more: got.more, max: 1500, asOf: got.asOf, money, closed, rules, snapshot: got.snapshot,
       ...(view ? { view: { id: view.id, key: view.key, name: view.name }, notOnView: notOnViewIds.length, notOnViewIds: notOnViewIds.slice(0, 200) } : {}) });
   }

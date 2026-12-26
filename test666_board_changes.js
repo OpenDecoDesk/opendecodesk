@@ -138,6 +138,20 @@ function board(db, opts) {
     assert.equal((await getBoardOrders(d2, { poll: true, delta: true, money: true, completedDays: 14, known })).orders.length, 300, JSON.stringify(known));
   ok("a made-up or out-of-date `known` gets every card", true);
 
+  // Another board polls three times while this one sleeps. Count orders, not generations.
+  const slow = board(d2, { completedDays: 14 });
+  await slow.poll();
+  for (let i = 0; i < 3; i++) {
+    s2(`UPDATE orders SET customerName='pass${i}' WHERE orderId IN (SELECT orderId FROM orders ORDER BY orderId LIMIT 100)`);
+    await b.poll();
+  }
+  const repeated = await slow.poll();
+  ok("300 notes for 100 orders still fit in a delta", repeated.delta && repeated.orders.length === 100);
+  await slow.check("multiple generations");
+  s2("UPDATE orders SET customerName='over' WHERE orderId IN (SELECT orderId FROM orders ORDER BY orderId LIMIT 101)");
+  ok("101 distinct orders require a full board", !(await slow.poll()).delta);
+  await b.poll();
+
   // A change made while the cards are being read is found by the next check.
   await b.poll();
   s2("UPDATE orders SET customerName='first' WHERE orderId='M1'");
@@ -191,6 +205,14 @@ function board(db, opts) {
   const before = other_.kinds.full;
   await other_.poll(); await other_.check("after a product changed");
   ok("…and the board that asks gets every card", other_.kinds.full === before + 1);
+  for (let i = 0; i < 4; i++) {
+    s2("UPDATE board_state SET markAt=markAt-1800000; UPDATE orders SET customerName='x'; UPDATE products SET name='New'");
+    await other_.poll();
+    assert.equal(notes(), 0, "a replacement token retires all earlier notes");
+    s2("UPDATE orders SET customerName='kept' WHERE orderId='M1'");
+    assert.equal((await other_.poll()).delta, true);
+    await other_.check("after catalog reset");
+  }
 
   // The database put back to an earlier copy: a board that read since then has a gen this database never gave out.
   {
@@ -206,6 +228,23 @@ function board(db, opts) {
     const fullReads = one.kinds.full;
     await one.poll(); await one.check("after a restore");
     ok("after a restore, a board that had read since the copy gets every card", one.kinds.full === fullReads + 1 && one.cards.get("A").customerName === "orig");
+  }
+
+  // Two readers both saw an absent token. The later initialization must keep
+  // a write that arrived after the first reader already got its cards.
+  {
+    s2("UPDATE products SET name='New token'");
+    const first = board(d2, {});
+    const batch = d2.batch;
+    d2.batch = async statements => {
+      d2.batch = batch;
+      await first.poll();
+      s2("UPDATE orders SET customerName='Between readers' WHERE orderId='M1'");
+      return batch(statements);
+    };
+    await getBoardOrders(d2, { poll: true });
+    assert.equal((await first.poll()).delta, true);
+    assert.equal(first.cards.get("M1").customerName, "Between readers");
   }
 
   // A check that brings only changes doesn't put off the hourly full read, or forget when a closed card's days run out.

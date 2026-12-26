@@ -298,10 +298,12 @@ About fifty tables (`schema.sql`). The main groups:
   test666 names a table without them. One order's change can take the blanks another was told are in stock, so those
   notes are worked out again with every set of changes. D1 includes trigger writes in `meta.changes`: use `RETURNING`
   if an exact count is needed.
-  Every card is also read after a new business day, a shop's change, when more than 100 orders changed, when a cancelled
+  Every card is also read after a new business day, a shop's change, when more than 100 distinct orders changed, when a cancelled
   or voided order ages out (a completed one is only taken off), when there is more than one page of open orders, at least hourly while polling, and on manual
   refresh. Access is checked on every request, and each answer has the current viewers by order. A full
-  read drops notes over an hour old (`dropOldBoardChanges_`). Reading selected orders before a
+  read periodically drops expired notes (`dropOldBoardChanges_`). Creating a replacement token also
+  removes the previous token's notes. A failed stock check clears the hints and forces a full retry
+  on the next poll. Reading selected orders before a
   move always fetches the current data. Before migration 0141 every read is full.
 - **Email campaigns** (migrations/0117) — `marketing_optouts` (one row per address that asked for no
   marketing email, and why: checkout, unsubscribe, reply or admin), `marketing_yes` (0138, who ticked the

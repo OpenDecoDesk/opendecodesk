@@ -12,7 +12,11 @@ const encode = data => {
   for (let i = 0; i < view.length; i += 8192) str += String.fromCharCode(...view.subarray(i, i + 8192));
   return btoa(str);
 };
-const decode = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const decode = s => {
+  const raw=atob(s), out=new Uint8Array(raw.length);
+  for (let i=0;i<raw.length;i++) out[i]=raw.charCodeAt(i);
+  return out;
+};
 const hex = async data => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
   b => b.toString(16).padStart(2, "0")).join("");
 const fingerprint = async key => (await hex(decode(key))).slice(0, 24);
@@ -22,7 +26,7 @@ const load = (key, alg, use, secret = false) => crypto.subtle.importKey(secret ?
 const check = (yes, message) => { if (!yes) throw Object.assign(new Error(message), { exchange: true }); };
 const rows = async (db, sql, ...args) => (await db.prepare(sql).bind(...args).all()).results;
 const now = () => new Date().toISOString();
-const MAX_BYTES = 12 * 1024 * 1024;
+const MAX_BYTES = 16 * 1024 * 1024;
 const pairOf = db => db.prepare("SELECT *,privateMaterial AS privateKey,publicMaterial AS publicKey FROM exchange_pair WHERE id=1").first();
 
 async function setupPair(db, desktop, body) {
@@ -33,6 +37,9 @@ async function setupPair(db, desktop, body) {
     check(request?.version === VERSION && /^[0-9a-f-]{36}$/.test(workspace) &&
       body.code === await fingerprint(request.publicKey), "Check the desktop pairing file and compare its code on the desktop.");
     await load(request.publicKey, wrap, "encrypt");
+    const pending = await db.prepare(`SELECT EXISTS(SELECT 1 FROM design_verifications WHERE status='pending')
+      OR EXISTS(SELECT 1 FROM estimates WHERE status IN ('draft','sent','changes','accepted')) AS blocked`).first();
+    check(!pending.blocked, "Finish pending design approvals and convert or cancel all open quotes before pairing. Customer proof and quote links are unavailable in hybrid mode.");
     const unsupported = await db.prepare(`SELECT EXISTS(SELECT 1 FROM gift_cards) OR EXISTS(SELECT 1 FROM ready_to_ship WHERE quantity>0)
       OR EXISTS(SELECT 1 FROM orders WHERE isTest=0 AND (net30=1 OR payOnDelivery=1))
       OR EXISTS(SELECT 1 FROM order_payments p JOIN orders o ON p.orderId=o.orderId WHERE o.isTest=0 AND (p.giftCardId IS NOT NULL OR p.method<>'card')) AS blocked`).first();
@@ -43,6 +50,8 @@ async function setupPair(db, desktop, body) {
   const secret = encode(await crypto.subtle.exportKey("pkcs8", keys.privateKey));
   const statements = [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,?,?,?,?,?,?)")
     .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, desktop ? null : encode(crypto.getRandomValues(new Uint8Array(32))))];
+  if (!desktop) statements.push(db.prepare(`INSERT INTO global_settings(key,value) VALUES('catalogVersion','1')
+    ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT)`));
   // Seeding and activating the change triggers are a single transaction.
   if (!desktop) for (const select of [
     "SELECT 'shop',orgId FROM orgs",
@@ -80,10 +89,15 @@ async function open(pair, file, code) {
 // Explicit schema projections exclude local keys, access codes, vendor secrets and bank account IDs.
 const shop = "orgId,name,createdAt,updatedAt";
 const product = "orgId,productId,type,name,sub,weightOz,personalizationPriceCents,personalizationOptions,pricingMode,flatPriceCents,sizePricingCents,taxable,noDesignNeeded,noBlankNeeded,colorGroupsJson,createdAt,updatedAt";
-const facts = "paid,paidAt,paidForWork,refundedAt,disputeStatus";
-const order = "orderId,orgId,customerName,contact,paymentMethod,subtotalCents,shippingCostCents,totalCents,shippingMethod,shippingAddress,totalWeightOz,discountCents,discountNote,placedAt,taxExempt,taxRateBps,discountTaxCents,taxMode,rushRequested,rushFeeCents,rushFeeTaxable,rushFeeTaxCents,shippingDiscountCents,largeOrderCents,deliveryDate,deliveryLabel,voidedAt,voidReason," + facts;
-const initial = "dueDate,manufacturedAt,blankOrderedAt,blankReceivedAt,digitizingCompleteAt,designApprovedAt,qaPackedAt,shippedAt,deliveredAt,completedAt,readyForPickupAt,trackingNumber,shippingPaidCents";
-const item = "orderId,orgId,productId,name,type,size,qty,unitPriceCents,personalized,persName,personalizationFeeCents,lineTotalCents,cancelDate,cancelReason,lateCancel,refundDate,refundCents,taxRateBps,taxCents,taxable,configJson,surchargeCents,customerOwned,fundraiserCents";
+// A line cancellation can recalculate discounts, tax and the order total.
+const recalculated = "subtotalCents,totalCents,discountCents,discountTaxCents,shippingDiscountCents";
+const facts = "voidedAt,voidReason,paid,paidAt,paidForWork,refundedAt,disputeStatus";
+const fixedOrder = "orderId,orgId,customerName,contact,paymentMethod,shippingCostCents,shippingAddress,placedAt,taxExempt,taxRateBps,taxMode,rushFeeCents,rushFeeTaxCents";
+const order = fixedOrder + "," + recalculated + "," + facts;
+const initial = "shippingMethod,totalWeightOz,deliveryDate,deliveryLabel,rushRequested,largeOrderCents,discountNote,rushFeeTaxable,dueDate,manufacturedAt,blankOrderedAt,blankReceivedAt,digitizingCompleteAt,designApprovedAt,qaPackedAt,shippedAt,deliveredAt,completedAt,readyForPickupAt,trackingNumber,shippingPaidCents";
+const cancellation = "cancelDate,cancelReason,lateCancel";
+const item = "orderId,orgId,productId,name,type,size,qty,unitPriceCents,personalized,persName,personalizationFeeCents,lineTotalCents,refundDate,refundCents,taxRateBps,taxCents,taxable,configJson,surchargeCents";
+const itemInitial = "customerOwned,fundraiserCents,"+cancellation;
 const payment = "orderId,amountCents,note,receivedAt,externalRef,method,reference,feeCents,kind,voidedAt,voidReason,shippingCents";
 const files = "fileName,fileExt,uploadedBy,createdAt";
 const fields = s => s.split(",");
@@ -107,7 +121,7 @@ async function makePackage(env, pair, body) {
   data.orders = await rows(db, "SELECT " + order + "," + initial + " FROM orders" + byOrder + " AND isTest=0", ids);
   // Filter dependent rows through the exported non-test headers as well.
   ids = JSON.stringify(data.orders.map(o=>o.orderId));
-  data.items = await rows(db, "SELECT id," + item + ",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt FROM order_items" + byOrder + " ORDER BY id", ids);
+  data.items = await rows(db, "SELECT id," + item + ","+itemInitial+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt FROM order_items" + byOrder + " ORDER BY id", ids);
   data.payments = await rows(db, "SELECT id," + payment + " FROM order_payments" + byOrder + " ORDER BY id", ids);
   data.payouts = await rows(db, `SELECT t.externalRef,t.transferDate,t.amountCents,t.deletedAt, a.type='stripe' AS outgoing FROM account_transfers t
     JOIN accounts a ON a.id=t.fromAccountId WHERE t.externalRef IN (${links})`, JSON.stringify(refs("payout")));
@@ -118,12 +132,27 @@ async function makePackage(env, pair, body) {
   data.shops = await rows(db, `SELECT ${shop} FROM orgs WHERE orgId IN (${links})`,
     JSON.stringify([...refs("shop"), ...products.map(p=>p[0]), ...data.orders.map(o=>o.orgId)]));
   data.files = await rows(db, `SELECT id,itemId,fileKey,${files} FROM order_item_files WHERE itemId IN (SELECT id FROM order_items${byOrder})`, ids);
-  let total = 0;
+  // Keep each order together. Bound normal pages to 8 MiB of artwork but
+  // allow a single order to use the full envelope (including a 10 MiB upload).
+  const orderIndex=new Map();
+  changes.forEach((c,i)=>{ if (c.kind==="order") orderIndex.set(c.ref,i); });
+  const index=new Map(data.items.map(i=>[i.id,orderIndex.get(i.orderId)]));
+  data.files.sort((a,b)=>index.get(a.itemId)-index.get(b.itemId));
+  let estimate=bytes(JSON.stringify(data)).length, total=0;
+  if (estimate>MAX_BYTES-4096 && changes.length>1)
+    return makePackage(env,pair,{after,size:Math.floor(changes.length/2)});
   for (const f of data.files) {
     const obj = f.fileKey.startsWith("order-files/") && await env.DESIGNS?.get(f.fileKey);
+    const cut=index.get(f.itemId);
     check(obj, "An order attachment is unavailable. Restore the missing file before exporting.");
-    total += obj.size;
-    check(total < MAX_BYTES * 0.7, "Too much artwork for one file. Reduce records per package.");
+    total+=obj.size;
+    estimate+=Math.ceil(obj.size/3)*4+128;
+    if (cut>0 && (total>8*1024*1024 || estimate>MAX_BYTES-4096)) {
+      await obj.body?.cancel();
+      return makePackage(env,pair,{after,size:cut});
+    }
+    check(estimate<=MAX_BYTES-4096, "Artwork on order "+changes[cut].ref+" exceeds the single-order limit. Reduce its attachments before exporting.");
+    // Consume each body before opening another storage connection.
     const buf = await obj.arrayBuffer();
     f.hash = await hex(buf);
     f.content = encode(buf);
@@ -222,7 +251,19 @@ async function receive(env, pair, body, actor) {
       report.newOrders++;
     } else {
       check(await mapped("order",o.orderId) === o.orderId && prior.orgId===local &&
-        same(order.replace(","+facts,""),prior,{...o,orgId:local}), "Order conflict on " + o.orderId + ". Review the original sale.");
+        same(fixedOrder,prior,{...o,orgId:local}), "Order conflict on " + o.orderId + ". Review the original sale.");
+      if (!same(recalculated,o,prior)) {
+        check(d.items.some(i=>i.orderId===o.orderId && i.cancelDate),"Order conflict on "+o.orderId+". Review the original sale.");
+        period(o.placedAt);
+        const cols=recalculated+",largeOrderCents,discountNote";
+        add("UPDATE orders SET "+assignments(cols)+" WHERE orderId=?",...values(cols,o),o.orderId);
+      }
+      if (prior.voidedAt!==o.voidedAt) {
+        check(!prior.voidedAt && o.voidedAt,"Cannot undo a void on "+o.orderId);
+        period(o.placedAt);
+        period(o.voidedAt);
+        warnings.push("Voided online — review work and inventory for "+o.orderId);
+      }
       existing.set(o.orderId,prior);
       if (!same(facts,o,prior)) add("UPDATE orders SET "+assignments(facts)+" WHERE orderId=?",...values(facts,o),o.orderId);
     }
@@ -232,8 +273,15 @@ async function receive(env, pair, body, actor) {
     if (existing.has(i.orderId)) {
       const prior = await db.prepare("SELECT * FROM order_items WHERE id=?").bind(await mapped("item",i.id) || -1).first();
       check(prior && same(item,prior,row), "Line conflict on " + i.orderId + ". No import was made.");
+      if (prior.cancelDate!==i.cancelDate) {
+        check(!prior.cancelDate && i.cancelDate, "Cannot undo a cancellation on "+i.orderId);
+        period(existing.get(i.orderId).placedAt);
+        period(i.cancelDate);
+        add("UPDATE order_items SET "+assignments(cancellation)+" WHERE id=?",...values(cancellation,i),prior.id);
+        warnings.push("Line cancelled online — review work and inventory for "+i.orderId);
+      }
     } else {
-      insert("order_items",item+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt",row);
+      insert("order_items",item+","+itemInitial+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt",row);
       add("INSERT INTO exchange_links(kind,remote,local,revision) SELECT 'item',?,MAX(id),? FROM order_items",String(i.id),d.through);
     }
   }
@@ -429,7 +477,14 @@ export async function transport(env,file) {
   check(Math.abs(Date.now()-data.sent)<300000,"Check the clocks on both installations.");
   const applied=await acceptReturn(env.DB,pair,data);
   const next=await env.DB.prepare("SELECT 1 FROM exchange_feed WHERE seq>? LIMIT 1").bind(data.receipt).first();
-  const page=next ? await makePackage(env,pair,{after:data.receipt,size:25}) : {};
+  let page={};
+  if (next) try {
+    page=await makePackage(env,pair,{after:data.receipt,size:25});
+  } catch (e) {
+    // Only the authenticated device can see order-specific export errors.
+    const error=e.exchange ? e.message : "The web export failed. Check web storage and try again.";
+    return {proof:await channel(pair,"reply",{nonce:file.iv,cursor:applied.cursor,error})};
+  }
   return {file:page.file,proof:await channel(pair,"reply",{nonce:file.iv,cursor:applied.cursor,id:page.summary?.packageId || ""})};
 }
 
@@ -449,6 +504,7 @@ async function sync(env,pair,actor) {
     const reply=await res.json();
     const proof=await channel(pair,"reply",reply.proof,true);
     check(proof.nonce===file.iv && proof.cursor>=back.through && !!proof.id===!!reply.file,"Invalid reply.");
+    check(!proof.error,proof.error);
     const result=reply.file ? await receive(env,pair,{file:reply.file,op:"sync",expected:proof.id},actor) : {};
     await db.prepare("UPDATE exchange_pair SET acknowledged=MAX(acknowledged,?),lastSync=? WHERE id=1").bind(proof.cursor,now()).run();
     return {...result,more:!!(back.more || result.summary?.more || result.summary)};

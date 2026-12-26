@@ -32,7 +32,7 @@
 import { classifyHost } from "../_lib/hostConfig.js";
 import { getCatalogData, getCatalogShop } from "../_lib/catalogCache.js";
 import { jsonResponse } from "../_lib/http.js";
-import { getReadyToShipByOrg, exchangeSide, getBlankReadyByOrg, getDraftCatalogShop, verifyPreviewToken, pickTimeZone, localDayEndInstant, timeZoneShortName, readShopAccess, shopUnlocked_, carrierShippingProblem } from "../_lib/db.js";
+import { getReadyToShipByOrg, getBlankReadyByOrg, getDraftCatalogShop, verifyPreviewToken, pickTimeZone, localDayEndInstant, timeZoneShortName, readShopAccess, shopUnlocked_, carrierShippingProblem } from "../_lib/db.js";
 
 // ---- The shop page's stock, kept 30 seconds ----
 // Every view of a shop page needs the shop's finished stock (getReadyToShipByOrg), which of its digital products have
@@ -492,12 +492,10 @@ export async function onRequestGet(context){
     }
   }
 
-  // Last-good catalogs remain browsable during a D1 outage. With unknown
-  // ownership, offer no payment methods. Order submission checks D1 separately.
-  const side = typeof exchangeSide === "function" && env.DB ? await exchangeSide(env.DB).catch(() => null) : "";
-  const splitShop = side === "web" || side === null;
+  // The last good catalog also remembers its checkout policy during a D1 outage.
+  const splitShop = catalogData.hybridWeb === true;
   const enabledPayments = computeEnabledPayments(org, catalogData.globalSettings, !!env.STRIPE_SECRET_KEY)
-    .filter(method => !splitShop || (side === "web" && method === "Card"));
+    .filter(method => !splitShop || method === "Card");
   const fundraiserText = fundraiserShopText_(org.fundraiser);
 
   // The shop's stock block — finished stock, the digital products' files and the blanks' free stock — kept up to 30

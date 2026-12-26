@@ -7,6 +7,7 @@ Experimental. Test with disposable installations before using real sales. Leave 
 * Use one web installation and one desktop workspace. Pairing includes **all shops and their entire non-test history**. Use card-only, made-to-order USD shops. Configure Stripe checkout and webhooks first. Existing gift cards, ready stock, payment on delivery, Net 30 orders and non-card payment history can block pairing. Do not promise inventory or reserve capacity across installations.
 * Back up **both** databases and file stores. Protect those backups like credentials. They include the device keys. Test recovery separately. Pairing changes ownership and has no undo button.
 * Set the same time zone on both installations. On desktop, check the active Stripe balance and default bank account for payouts. Start with no overlapping online sales. Local work stays in place. Conflicting order IDs and closed periods block import.
+* Finish pending design approvals and convert or cancel every open quote, including drafts. Pairing checks for these records. Hybrid mode disables customer proof, revision upload and quote links. Arrange any future approvals directly with the customer.
 * Finish or document outstanding jobs before cutover. Existing online order milestones seed new desktop orders. Review blank mappings, costs, artwork, work in progress and opening inventory on desktop. This exchange does not migrate an existing production system, expenses, accounting settings or a customer mailing list.
 
 ## First transfer
@@ -16,6 +17,12 @@ Experimental. Test with disposable installations before using real sales. Leave 
 3. Choose **Prepare export** from position 0 and download the encrypted `.oddexchange` file. Each page includes up to 50 changed records plus related records. A download alone never advances the confirmed position.
 4. On desktop choose the file, enter the web code, preview and review the totals. **Import and record receipt** posts the page. Reload to see new shops. Repeat from the last desktop position until caught up. Never restore a backup to apply an exchange.
 5. Compare the desktop books against processor activity, including fees, refunds, disputes and transfers. Receipts show snapshot totals. A changed order can include older payments again. Never add receipt totals together. Review corrections before continuing production. Issue online refunds through Stripe. Wait for the webhook and import before treating a refund as posted.
+
+## After cutover
+
+* Void abandoned online orders or cancel lines on the web. The usual role, payment, checkout and confirmation checks still apply. Desktop imports the cancellation and flags it for review. Check work in progress, reserved stock and supplier orders before proceeding. A cancellation does not issue a card refund.
+* Manage parcel weight, method, delivery details and production milestones on desktop. Later online payments leave these changes intact.
+* The web morning email still reports new orders, security and system issues, owner notices and pricing alerts. Tracking, supplier checks and recurring expenses belong on desktop.
 
 ## Choose how to continue
 
@@ -27,7 +34,7 @@ Experimental. Test with disposable installations before using real sales. Leave 
 
 ## Recovery and limits
 
-* On missing artwork restore the original web object. Reduce records per page for large files. A single order exceeding the package limit (12 MiB before encryption, roughly 8 MiB of raw artwork) blocks that page. Keep the original data and resolve the size issue before continuing.
+* On missing artwork restore the original web object. Manual and automatic exports split large pages between orders. A single 10 MiB upload fits. If one order has multiple attachments that together exceed 16 MiB after encoding and before encryption, preserve the originals and reduce the attachments before continuing.
 * If a file is rejected, check the pairing, version, last positions and accounting periods. Never change dates or delete ledger entries just to pass validation. Review conflicts with the bookkeeper. A failed batch leaves the desktop receipt position unchanged. Interrupted file writes may leave unreferenced objects.
 * After restoring either installation, pause exchange and reconcile the last receipts and both positions before resuming. Do not run two restored copies of one device. **Revoke device** on the web permanently blocks pulls, returns and new exports for that pairing. It cannot recall downloaded files. Replacing a lost device requires a planned recovery and a fresh cutover.
 * A hosted pilot, measured Cloudflare usage, live Stripe reconciliation and recovery drills remain prerequisites for production rollout.

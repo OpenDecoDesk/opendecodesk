@@ -41,7 +41,7 @@ async function renderExchange_(app) {
   }
   async function read(input) {
     const file=input.files[0];
-    if (!file || file.size>18*1024*1024) throw new Error("Choose an exchange file up to 18 MB.");
+    if (!file || file.size>22*1024*1024) throw new Error("Choose an exchange file up to 22 MB.");
     try { return JSON.parse(await file.text()); } catch (_) { throw new Error("Choose a valid OpenDecoDesk file."); }
   }
   function show(box,s) {
@@ -67,7 +67,7 @@ async function renderExchange_(app) {
     node("p","The web owns storefronts, online order details and card transactions. Desktop owns local sales, production, inventory and the books. Optional returns share receipts, production status and tracking with the web.");
     if(!state.paired) {
       node("h2",desktop?"1. Prepare the desktop":"2. Connect the online shops");
-      node("p","Back up both installations first. Pairing changes who can edit records. There is no automatic undo. Use card-only, made-to-order shops with matching business time zones and no shared gift cards.");
+      node("p","Back up both installations first. Pairing changes who can edit records. There is no automatic undo. Use card-only, made-to-order shops with matching business time zones and no shared gift cards. Finish pending proofs and close quotes first. Customer proof and quote links will be disabled.");
       const request=!desktop && field("Desktop pairing file","file");
       const code=!desktop && field("Code shown on the desktop","text");
       const confirm=field("I have backups and approve the ownership change.","checkbox");

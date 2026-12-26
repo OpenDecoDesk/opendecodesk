@@ -2075,6 +2075,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status:"error", message:"Configure Stripe checkout and webhooks and enable card payments on every open shop before pairing." }, 400);
     try {
       const result = await exchange(env, body, adminActor(request));
+      if (body.op === "pair") invalidateCatalogVersionCache();
       if (body.op !== "status" && body.op !== "preview")
         audit({ orgId: null, orderId: null, action: "hybrid." + body.op, detail: { packageId: result.summary?.packageId, through: result.summary?.through } });
       return jsonResponse({ status: "ok", ...result });

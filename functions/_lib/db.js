@@ -18576,16 +18576,21 @@ function snapshotHeadSubdomain_(h) {
 // snapshot's json (SQLite's JSON functions, in the query), so no shop's products are read — not even a snapshot
 // from before migrations/0101 that still holds them. Shops in orgId order, so two shops with one subdomain resolve
 // as the whole-install build resolves them (the later one).
-async function publishedSubdomainMap_(db) {
+async function publishedSubdomainMap_(db, ownership) {
   const all = (sql) => db.prepare(sql).all().then(r => r.results || []);
   const [orgRows, heads] = await Promise.all([
-    all("SELECT orgId, subdomain FROM orgs ORDER BY orgId"),
+    all("SELECT orgId, subdomain, (SELECT side FROM exchange_pair WHERE id=1) AS splitSide FROM orgs ORDER BY orgId")
+      .catch(e => {
+        if (!/no such table: (?:main\.)?exchange_pair/i.test(String(e.message))) throw e;
+        return all("SELECT orgId, subdomain FROM orgs ORDER BY orgId");
+      }),
     all(`SELECT orgId, json_type(json, '$.org') AS orgType,
         CASE WHEN json_type(json, '$.org') IN ('object', 'array') THEN NULL ELSE json_extract(json, '$.org') END AS orgScalar,
         json_type(json, '$.org.subdomain') AS subdomainType, json_extract(json, '$.org.subdomain') AS subdomain,
         json_type(json, '$.products') AS productsType, json_type(json, '$.parts') AS partsType, json_extract(json, '$.parts') AS parts
       FROM catalog_snapshots WHERE json_valid(json)`).catch(() => []),   // before 0076: none
   ]);
+  if (ownership) ownership.web = orgRows[0]?.splitSide === "web";
   const headOf = new Map(heads.map(h => [h.orgId, h]));
   const map = {};
   for (const row of orgRows) map[(snapshotHeadSubdomain_(headOf.get(row.orgId)) || row).subdomain] = row.orgId;
@@ -18594,8 +18599,9 @@ async function publishedSubdomainMap_(db) {
 // The catalog's meta part (catalogCache.js): everything getPublicCatalogData answers except the shops themselves.
 // The same fields in the same order, without `orgs` — the shop addresses and the settings, and no shop's products.
 export async function getPublicCatalogMeta(db) {
-  const [subdomainMap, site] = await Promise.all([publishedSubdomainMap_(db), catalogSiteParts_(db)]);
-  return { status: "ok", subdomainMap, ...site, version: "d1" };
+  const ownership = {};
+  const [subdomainMap, site] = await Promise.all([publishedSubdomainMap_(db,ownership), catalogSiteParts_(db)]);
+  return { status: "ok", subdomainMap, ...site, ...(ownership.web ? {hybridWeb:true} : {}), version: "d1" };
 }
 // One shop as published (catalogCache.js caches each apart): the same object getPublicCatalogData gives for it,
 // built from that shop's rows alone. null = no such shop (as the whole-install build, which only has the orgs rows'

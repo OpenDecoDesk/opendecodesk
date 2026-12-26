@@ -1,4 +1,7 @@
-const allowed = new Set(["resendEmail","resendDownloads","resetDownloads","revokeDownloads","getOrderForReorder",
+// The original action still enforces the user's permissions, password proof,
+// payment balance and checkout-session expiry before a web cancellation.
+const allowed = new Set(["voidOrder","bulkVoidOrders","getStaleUnpaidOrders","cancelLineItem","bulkCancelLineItems",
+  "priceDecoration","getDiscountRules","resendEmail","resendDownloads","resetDownloads","revokeDownloads","getOrderForReorder",
   "getReceiptEmailState","backfillStripeFees","saveBoardView","deleteBoardView","setBoardViewRoles","resetBoardView"]);
 const blocked = new Set(["saveSetupWizard","updateGiftCardSettings","updateTermsSettings","buyGiftCard","checkGiftCard","confirmNet30Order","checkNet30","updateAccountingSettings","updateMachineSettings",
   "updateCapacitySettings","saveVendorConnection","linkVendorConnectionBlanks","deleteVendorConnection","createTestTransaction"]);

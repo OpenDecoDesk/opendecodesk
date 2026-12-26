@@ -1,0 +1,103 @@
+// Regression cases for paired web and desktop installations. Real SQL and crypto.
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const {createD1}=require("./testlib/d1-shim");
+const {budgetShop}=require("./testlib/budget-shop");
+const {exchange,transport}=require("./functions/_lib/exchange.js");
+const {desktopOwns}=require("./functions/_lib/exchangePolicy.js");
+const {ACTION_PERM}=require("./functions/_lib/permissions.js");
+const {voidOrder, getPublicCatalogMeta}=require("./functions/_lib/db.js");
+const {runDailyDigest}=require("./functions/api/daily-digest.js");
+async function site(EDITION) {
+  const DB=await createD1(), files=new Map();
+  DB.execFile(fs.readFileSync("schema.sql","utf8"));
+  const env={DB,EDITION,DESIGNS:{
+    async get(key){ const data=files.get(key); return data && {size:data.length,arrayBuffer:async()=>data}; },
+    async put(key,data){files.set(key,data);}
+  }};
+  return {env,files,sql:s=>DB._raw.exec(s),one:s=>DB.q(s)[0],call:(op,args={})=>exchange(env,{op,...args},"Owner")};
+}
+(async()=>{
+  for (const a of ["voidOrder","bulkVoidOrders","getStaleUnpaidOrders","cancelLineItem","bulkCancelLineItems","priceDecoration","getDiscountRules"])
+    assert.equal(desktopOwns(a,ACTION_PERM[a]),false,a);
+  for (const a of ["editOrder","createEstimate","sendDesignVerification","recordRefund"])
+    assert.equal(desktopOwns(a,ACTION_PERM[a]),true,a);
+  const local=await site("desktop"), web=await site("web");
+  const desktop=await local.call("pair",{confirm:true});
+  const pair=()=>web.call("pair",{...desktop,confirm:true});
+  web.sql(`INSERT INTO orgs(orgId,subdomain,name,createdAt,updatedAt) VALUES('club','club','Store','t','t');
+    INSERT INTO orders(orderId,orgId,customerName,contact,placedAt) VALUES('A','club','Alex','','2026-04-01');
+    INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('A','club','Tee','shirt',1,500,500);
+    INSERT INTO design_verifications(token,orderId,orgId,customerEmail,sentAt) VALUES('proof','A','club','a@example.org','t');`);
+  await assert.rejects(pair(),/pending design approvals/);
+  web.sql(`UPDATE design_verifications SET status='approved';
+    INSERT INTO customers(createdAt,updatedAt) VALUES('t','t');
+    INSERT INTO estimates(number,orgId,customerId,status,createdAt,updatedAt) VALUES('Q','club',1,'sent','t','t');`);
+  await assert.rejects(pair(),/open quotes/);
+  assert.equal((await web.call("status")).paired,false);
+  web.sql("UPDATE estimates SET status='cancelled'");
+  const online=await pair();
+  assert.equal((await getPublicCatalogMeta(web.env.DB)).hybridWeb,true);
+  const first=await web.call("export",{after:0});
+  await local.call("import",{file:first.file,code:online.code,confirm:first.summary.packageId});
+  local.sql("UPDATE orders SET totalWeightOz=41,shippingMethod='Parcel',deliveryLabel='Pickup',rushRequested=1,largeOrderCents=50");
+  await local.call("connect",{url:"https://admin.example.org",minutes:5});
+  const oldFetch=global.fetch, sync=()=>local.call("sync");
+  global.fetch=async(_,opts)=>Response.json(await transport(web.env,JSON.parse(opts.body).file));
+  try {
+    web.sql("UPDATE orders SET paid=1,paidForWork=1");
+    await sync();
+    assert.deepEqual(local.one("SELECT paid,totalWeightOz,shippingMethod,deliveryLabel,largeOrderCents FROM orders"),
+      {paid:1,totalWeightOz:41,shippingMethod:"Parcel",deliveryLabel:"Pickup",largeOrderCents:50});
+    await voidOrder(web.env.DB,"A","Abandoned checkout");
+    await sync();
+    assert.equal(local.one("SELECT voidReason FROM orders").voidReason,"Abandoned checkout");
+    for(const n of [1,2,3,4]) {
+      web.sql(`INSERT INTO orders(orderId,orgId,customerName,contact,placedAt) VALUES('B${n}','club','Alex','','2026-04-01');
+        INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('B${n}','club','Tee','shirt',1,500,500);
+        INSERT INTO order_item_files(itemId,fileKey,fileName,fileExt,uploadedBy,createdAt)
+          VALUES(${n+1},'order-files/sample${n}.png','sample.png','png','customer','t');`);
+      web.files.set("order-files/sample"+n+".png",new Uint8Array((n===4?10:3)*1024*1024));
+    }
+    assert.equal((await sync()).summary.newOrders,2);
+    assert.equal((await sync()).summary.newOrders,1);
+    const key="order-files/sample4.png", big=web.files.get(key);
+    web.files.delete(key);
+    await assert.rejects(sync(),/attachment is unavailable/);
+    web.files.set(key,big);
+    assert.equal((await sync()).summary.newOrders,1);
+    assert.equal((await sync()).more,false);
+    assert.equal(local.files.size,4);
+    assert.ok([...local.files.values()].some(b=>b.length===big.length));
+  } finally {global.fetch=oldFetch;}
+  const shop=await budgetShop({products:4});
+  shop.d1._raw.exec("DELETE FROM ready_to_ship");
+  const ask=(op,data)=>shop.admin({action:"hybridExchange",op,...data});
+  const receiver=await site("desktop"), request=await receiver.call("pair",{confirm:true});
+  const paired=await ask("pair",{...request,confirm:true});
+  assert.equal(paired.status,200);
+  const order=shop.order(1,{paymentMethod:"Card",items:[shop.line(0)]});
+  assert.equal((await shop.shop(order)).status,200);
+  const transfer=async after=>{
+    const {body}=await ask("export",{after});
+    return receiver.call("import",{file:body.file,code:paired.body.code,confirm:body.summary.packageId});
+  };
+  const before=await transfer(0);
+  const sheetRow=shop.d1.q("SELECT id FROM order_items")[0].id;
+  const cancel=await shop.admin({action:"cancelLineItem",sheetRow,org:"club",reason:"Customer request"});
+  assert.equal(cancel.status,200,cancel.body.message);
+  const result=await transfer(before.cursor);
+  assert.match(result.summary.warnings[0],/cancelled online/);
+  assert.equal(receiver.one("SELECT discountTaxCents FROM orders").discountTaxCents,shop.d1.q("SELECT discountTaxCents FROM orders")[0].discountTaxCents);
+  assert.equal(receiver.one("SELECT cancelReason FROM order_items").cancelReason,"Customer request");
+  const {recordSystemIssue}=await import("./functions/_lib/db.js");
+  await recordSystemIssue(shop.env.DB,"test","Review web mail failure");
+  const sent=shop.mail.length;
+  const response=await runDailyDigest(shop.env,"scheduled");
+  const summary=await response.json();
+  assert.equal(summary.sent,true,JSON.stringify(summary));
+  assert.equal(summary.orders,1);
+  assert.ok(shop.mail.length>sent);
+  assert.match(JSON.stringify(shop.mail.slice(sent)),/Review web mail failure/);
+  console.log("Paired cutover, artwork paging, local edits, cancellation, void and web notices: true");
+})().catch(e=>{console.error(String(e).slice(0,400),e.stack?.split("\n").filter(l=>l.includes("test670")));process.exitCode=1;});

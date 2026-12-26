@@ -336,8 +336,8 @@ function scheduleHybrid_(delay=1000) {
       const result=await call("sync");
       if(result.summary?.warnings?.length) showToast("Check the latest Hybrid exchange receipt for items to review.",true);
       next=result.more ? 3000 : state.minutes*60000;
-    } catch (_) {
-      showToast("Hybrid exchange paused. Retrying in five minutes. Open Settings → Hybrid exchange for manual transfer.",true);
+    } catch (e) {
+      showToast("Hybrid exchange paused. "+e.message+" Retrying in five minutes.",true);
       next=300000;
     } finally {
       hybridRunning_=false;
@@ -382,7 +382,13 @@ function adminLevel_(fn){
   return ADMIN_LEVEL_RANK_[l] != null ? l : "none";
 }
 // adminCan_(fn, level): may the signed-in user use this function at least at this level (default read)?
-function adminCan_(fn, level){ return ADMIN_LEVEL_RANK_[adminLevel_(fn)] >= (ADMIN_LEVEL_RANK_[level || "read"] || 1); }
+function adminCan_(fn, level){
+  // Full order details still permits the original void/cancel workflow.
+  // Editing prices, payments and production remains disabled on the web.
+  if (fn==="orders.details" && level==="full" && typeof splitEdition_!=="undefined" && splitEdition_==="web")
+    return !adminPerms || adminPerms[fn]==="full";
+  return ADMIN_LEVEL_RANK_[adminLevel_(fn)] >= (ADMIN_LEVEL_RANK_[level || "read"] || 1);
+}
 // Whether this user is sent what blanks cost (orders.js blankCostsFor_ / stripCosts_): costs.view, or Edit on Blanks. Read on
 // Blanks alone is stock and details only, so the Blanks screens leave the money out rather than show $0.00 or NaN.
 function adminSeesBlankCosts_(){ return adminCan_("costs.view") || adminCan_("inventory.blanks", "edit"); }

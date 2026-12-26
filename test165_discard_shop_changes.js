@@ -35,7 +35,10 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
 
   let r = await call({ action: "previewDiscardShopChanges", org: "acme" });
   ok("a shop never published has nothing to go back to", r.status === 409 && /hasn't been published/.test(r.body.message));
+  await lib.createProduct(d1, "acme", { productId:"shared", type:"cap", name:"Shared cap", pricingMode:"flat", flatPrice:12, visible:true });
+  d1._raw.exec("UPDATE products SET globalSource='acme',globalFamily='family' WHERE productId='shared'");
   await call({ action: "publish", org: "acme" });
+  d1._raw.exec("UPDATE products SET name='Shared rename' WHERE productId='shared'");
   r = await call({ action: "previewDiscardShopChanges", org: "acme" });
   ok("just published: nothing to discard", r.status === 200 && !r.body.plan.anything);
 
@@ -72,12 +75,16 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   // The question is the shared confirm window (confirmModal_): read what it says, then answer Discard changes.
   let asked = null, okLabel = "", cancelLabel = "";
   autoConfirm(w, (m) => { asked = m; const box = d.querySelector(".confirm-modal"); okLabel = text(box.querySelector("#cmOk")); cancelLabel = text(box.querySelector("#cmCancel")); return true; });
+  const messages = [];
+  w.showToast = message => messages.push(message);
   d.querySelector(".shop-bar-discard").click();
   await until(() => asked !== null);
   const win = (asked || "").replace(/\s+/g, " ");
   ok("its window says what goes back, what's deleted and what's only hidden", /Shop settings/.test(win) && /Cap \(new\)|Cap goes back/.test(win) && /New tee was added since and is deleted/.test(win) && /Used tee .*hidden/.test(win));
   ok("…in the shared question window: Keep my changes / Discard changes, and it says it can't be undone", okLabel === "Discard changes" && cancelLabel === "Keep my changes" && /^Discard unpublished changes — Acme/.test(win) && /This can't be undone/.test(win));
   await until(() => !d.querySelector(".confirm-modal") && /#catalog\/orgs\/acme\/products$/.test(w.location.hash));
+  ok("the global note keeps the exclusions and result counts", /Publish this shop/.test(win) && /blank links, designs and option prices/.test(win) &&
+    messages.some(m => /1 new product deleted, 1 hidden/.test(m) && /Publish this shop/.test(m)));
   const prods = d1.q("SELECT productId, name, flatPriceCents, visible FROM products WHERE orgId='acme' ORDER BY productId");
   ok("Discard puts the cap back as published (name and price)", prods.find(p => p.productId === "cap").name === "Cap" && prods.find(p => p.productId === "cap").flatPriceCents === 1500);
   ok("…and the shop's settings", d1.q("SELECT name FROM orgs WHERE orgId='acme'")[0].name === "Acme");
@@ -87,7 +94,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("it's audited with the deleted rows", d1.q("SELECT detail FROM audit_log WHERE action='catalog.changes_discarded'").some(a => /New tee/.test(a.detail)));
   const st = (await call({ action: "getPublishState" })).body;
   const acme = st.publishState.acme;
-  ok("only the hidden product is still unpublished", acme && acme.state === "changed" && acme.changedProducts.join() === "used" && !acme.shopChanged);
+  ok("the shared rename and hidden product still need publishing", acme && acme.state === "changed" && acme.changedProducts.sort().join() === "shared,used" && !acme.shopChanged);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

@@ -1,7 +1,7 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { isDesktopEdition } from "./hostConfig.js";
-import { seedImportedShop, orderAmounts, getMoneyDefaults, monthOf, termsZone_ } from "./db.js";
+import { orderAmounts, getMoneyDefaults, monthOf, termsZone_ } from "./db.js";
 
 const VERSION = 1;
 const encoder = new TextEncoder();
@@ -278,17 +278,10 @@ async function receive(env, pair, body, actor) {
     if (!prior) {
       insert("orgs",shop+",subdomain",{...s,orgId:id,subdomain:id});
       link("shop",s.orgId,id);
-      statements.push(...seedImportedShop(db,id));
     } else add("UPDATE orgs SET name=?,updatedAt=? WHERE orgId=?",s.name,s.updatedAt,id);
   }
-  // Imported shops get desktop globals too. Never let an incoming web ID
-  // replace a desktop global and silently inherit its files or blank links.
-  const localGlobals = new Set((await rows(db,`SELECT productId FROM products p
-    WHERE globalSource IS NOT NULL AND globalSource=orgId
-      AND NOT EXISTS(SELECT 1 FROM exchange_links WHERE kind='shop' AND local=p.orgId)`)).map(p=>p.productId));
   const mutable = fields(product).slice(2).join(",");
   for (const p of d.products) {
-    check(!localGlobals.has(p.productId),"A desktop global product already uses the web product ID " + p.productId + ".");
     const globalSource = p.globalSource ? shops.get(p.globalSource) : null;
     check(!p.globalSource || (globalSource && p.globalFamily), "Missing source shop for global product " + p.productId);
     add(`INSERT INTO products(${product}) VALUES(${placeholders(product)}) ON CONFLICT(orgId,productId) DO UPDATE SET ${fields(mutable).map(k=>k+"=excluded."+k).join(",")}`,

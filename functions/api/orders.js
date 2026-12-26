@@ -7489,6 +7489,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Design links are saved after the main form. Account for additions before creating copies.
     const pendingArtwork = b => !!(b.configurable || b.locations?.length || b.fixedTransfers?.length ||
       b.mockupGraphics?.length || b.toDesigns?.length || Object.keys(b.personalizationOptionDesigns || {}).length);
+    const importedShop = async () => isDesktopEdition(env) && !!await env.DB.prepare(
+      "SELECT 1 FROM exchange_links WHERE kind='shop' AND local=?").bind(body.org).first();
     if (body.action === "listProducts") {
       if (body.globalPreview) {
         const impact = await globalProductPreview(env.DB, body.org, body.globalPreview, !!body.globalProduct, !!body.visible, !!body.pendingArt);
@@ -7496,6 +7498,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
       // shipSurcharge (migrations/0132): dollars per piece the server adds to these prices, so the Local sale window shows what it charges.
       const [products, surchargeCents] = await Promise.all([getProductsByOrg(env.DB, body.org, false), getShipSurchargeCents(env.DB)]);
+      if (await importedShop()) for (const product of products) product.sharingManagedOnline = true;
       return jsonResponse({ status: "ok", products: stripCosts_(products, "catalog.products", "products"), shipSurcharge: surchargeCents / 100 });
     }
 
@@ -7911,7 +7914,9 @@ async function handleOrdersPost_(context, listBefore = null) {
         if (Number(body.sortOrder) === Number(body.seen.sortOrder)) body.sortOrder = beforeProduct.sortOrder;
       }
       let mode, pendingArt;
-      if (body.globalProduct || beforeProduct?.globalProduct) {
+      // Imported global products can still save local production details.
+      // An explicit request to change sharing must pass the local-shop preview.
+      if (body.globalProduct || (beforeProduct?.globalProduct && (body.globalProduct !== undefined || !await importedShop()))) {
         mode = body.globalProduct === true ? "share" : body.globalMode;
         if (mode === "share" && body.digital !== undefined && !!body.digital !== !!beforeProduct?.digital)
           return jsonResponse({ status: "error", message: "Save the product as digital or physical before sharing. For a global product, stop sharing first." }, 409);

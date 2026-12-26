@@ -122,6 +122,9 @@ const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
       assert.equal(body.globalMode, mode === "share" ? undefined : mode);
       assert.equal(body.globalConfirmation, "confirmed");
     }
+    w.renderProductForm(app, "shop1", { ...product, sharingManagedOnline: true });
+    assert.equal(app.querySelector("#prodFormGlobal"), null);
+    assert.match(app.textContent, /Manage product sharing in the online shop/);
     console.log("Global confirmation, escaped shop names, cancellation and both local choices:", true);
   } catch (e) {
     console.log("test73 crashed:", false);

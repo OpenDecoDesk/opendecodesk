@@ -2330,18 +2330,16 @@ const LOCAL_ART_SQL_ = `(p.designId IS NOT NULL OR p.configurable=1 OR p.locatio
   OR p.fixedTransfersJson<>'[]' OR p.mockupGraphicsJson<>'[]' OR p.personalizationOptionDesigns<>'{}'
   OR EXISTS (SELECT 1 FROM product_designs d WHERE d.orgId=p.orgId AND d.productId=p.productId)
   OR EXISTS (SELECT 1 FROM product_graphic_images i WHERE i.orgId=p.orgId AND i.productId=p.productId))`;
-// The exchange imports web-owned products on their own feed pages. Only
-// desktop-owned globals should be seeded while creating an imported shop.
-export function seedImportedShop(db, orgId) {
-  return globalCopies_(db, orgId, undefined, false, true);
-}
-function globalCopies_(db, orgId, productId, pendingArt = false, imported = false) {
+// Hybrid imports own a separate catalog. Scope previews, future shops and
+// all writes to the same local shops, even when product IDs overlap.
+const localShopSql_ = column => `NOT EXISTS (SELECT 1 FROM exchange_links e WHERE e.kind='shop' AND e.local=${column})`;
+function globalCopies_(db, orgId, productId, pendingArt = false) {
   const fields = [...SHARED_PRODUCT_FIELDS_, "digital", "digitalDeliveryJson", "configurable", "globalSource", "globalFamily", "createdAt", "visible", "sortOrder"];
   const source = fields.map(k => k === "visible" ? (pendingArt ? "0" : `CASE WHEN ${LOCAL_ART_SQL_} THEN 0 ELSE p.visible END`) : "p." + k);
   const seed = productId === undefined;
-  const where = seed ? "o.orgId=? AND p.globalSource IS NOT NULL AND p.globalSource=p.orgId" +
-    (imported ? " AND NOT EXISTS(SELECT 1 FROM exchange_links WHERE kind='shop' AND local=p.orgId)" : "")
-    : "p.orgId=? AND p.productId=? AND o.orgId<>p.orgId";
+  const where = `${localShopSql_("o.orgId")} AND ${localShopSql_("p.orgId")} AND ` +
+    (seed ? "o.orgId=? AND p.globalSource IS NOT NULL AND p.globalSource=p.orgId"
+      : "p.orgId=? AND p.productId=? AND o.orgId<>p.orgId");
   const conflict = seed ? "" : " ON CONFLICT(orgId,productId) DO UPDATE SET " +
     [...SHARED_PRODUCT_FIELDS_, "globalSource"].map(k => k + "=excluded." + k).join(",") +
     " WHERE products.globalFamily=excluded.globalFamily";
@@ -2372,9 +2370,11 @@ export async function globalProductPreview(db, org, id, enabled, visible, pendin
       OR EXISTS (SELECT 1 FROM catalog_snapshot_parts a, json_each(a.json) j
         WHERE a.orgId=o.orgId AND j.value->>'productId'=?1 AND j.value->>'visible'=1) END AS live
     FROM orgs o LEFT JOIN products p ON p.orgId=o.orgId AND p.productId=?1
-    LEFT JOIN catalog_snapshots s ON s.orgId=o.orgId ORDER BY o.name COLLATE NOCASE,o.orgId`).bind(id,org).all();
+    LEFT JOIN catalog_snapshots s ON s.orgId=o.orgId
+    WHERE ${localShopSql_("o.orgId")} ORDER BY o.name COLLATE NOCASE,o.orgId`).bind(id,org).all();
   const here = results.find(r => r.orgId === org);
-  if (!here || here.visible == null) return { error: "Reload the product before saving." };
+  if (!here) return { error: "Manage sharing for imported products in the online shop." };
+  if (here.visible == null) return { error: "Reload the product before saving." };
   const others = results.filter(r => r.orgId !== org && r.visible != null);
   const conflict = others.find(r => !here.globalFamily || here.globalFamily !== r.globalFamily || here.globalSource !== r.globalSource);
   if (conflict) return { error: "A different product already uses this ID in " + conflict.name + ". It won’t be overwritten." };
@@ -2399,11 +2399,13 @@ async function changeGlobalProduct_(db, org, id, mode, pendingArt) {
   }
   if (mode !== "keep" && mode !== "hide") throw new Error("Invalid global product choice.");
   await db.prepare(`UPDATE products SET globalSource=NULL,visible=CASE WHEN ?='hide' AND orgId<>? THEN 0 ELSE visible END,
-    updatedAt=? WHERE productId=? AND globalSource IS NOT NULL`).bind(mode, org, new Date().toISOString(), id).run();
+    updatedAt=? WHERE productId=? AND globalSource IS NOT NULL AND ${localShopSql_("products.orgId")}`).bind(mode, org, new Date().toISOString(), id).run();
 }
 
 
 export async function updateProduct(db, orgId, p, mode, pendingArt) {
+  if (mode && await db.prepare("SELECT 1 FROM exchange_links WHERE kind='shop' AND local=?").bind(orgId).first())
+    throw new Error("Manage sharing for imported products in the online shop.");
   await writeTogether_(db, async d => {
     await writeProduct_(d, orgId, p);
     if (mode) await changeGlobalProduct_(d, orgId, p.productId, mode, pendingArt);

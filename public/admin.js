@@ -4298,15 +4298,15 @@ async function shopBarDiscard_(orgId){
   plan.added.forEach(a => parts.push(a.sharedCopy ? a.name + " will be hidden in this shop" : a.history ? `${a.name} was added since — it's already on an order, so it's hidden, not deleted`
     : `${a.name} was added since and is deleted (with its blank links, designs and mockups)`));
   const title = `Discard unpublished changes — ${name}`;
-  const text = shared ? shared + "\n\n" + parts.map(x => "• " + x).join("\n") : `Puts the shop back the way it was last published${when ? ` (${when})` : ""} — what shoppers see now. This can't be undone.\n\n`
-    + parts.map(x => "• " + x).join("\n")
+  const text = `Restores shop-specific settings and products to the last published version${when ? ` (${when})` : ""} — what shoppers see now. This can't be undone.\n\n`
+    + (shared ? shared + "\n\n" : "") + parts.map(x => "• " + x).join("\n")
     + "\n\nGraphics, transfers, decoration locations, blank links, designs and option prices aren't part of a publish (they're always live), so they're left as they are.";
   let r = null;
   const a = await confirmModal_({ title, text, message: title + "\n\n" + text, confirmLabel: "Discard changes", cancelLabel: "Keep my changes", danger: true,
     submit: async () => { try { r = await hoopApi_({ action: "discardShopChanges", org: orgId }); return ""; } catch (e) { return e.message || "Something went wrong."; } } });
   if (!a.ok || !r) return;
   takePublishState_(r.publishState);
-  showToast(shared || `${name} is back to its published version` + (r.deleted.length ? ` — ${r.deleted.length} new product${r.deleted.length === 1 ? "" : "s"} deleted` : "") + (r.hidden.length ? `, ${r.hidden.length} hidden` : "") + ".");
+  showToast((shared ? `Discarded local changes for ${name}` : `${name} is back to its published version`) + (r.deleted.length ? ` — ${r.deleted.length} new product${r.deleted.length === 1 ? "" : "s"} deleted` : "") + (r.hidden.length ? `, ${r.hidden.length} hidden` : "") + "." + (shared ? " " + shared : ""));
   window._prodFormDirty = false;
   const gone = r.deleted.find(d => location.hash.includes("/products/" + encodeURIComponent(d.productId)));
   if (gone) location.hash = "#catalog/orgs/" + encodeURIComponent(orgId) + "/products"; else adminRoute();
@@ -18342,11 +18342,11 @@ function renderProductForm(app, orgId, product){
           <input type="checkbox" id="prodFormVisible" ${product && product.visible ? "checked" : ""}>
           Visible on the storefront${product ? "" : ` <span style="font-weight:400;color:#666;">(a new product starts hidden — tick it once it's ready)</span>`}
         </label>
-        ${isEdit ? `<label class="checkbox-row">
+        ${isEdit && product.sharingManagedOnline ? `<div class="admin-note">Manage product sharing in the online shop.</div>` : isEdit ? `<label class="checkbox-row">
           <input type="checkbox" id="prodFormGlobal" ${product.globalProduct ? "checked" : ""}>
           Global product
         </label>
-        <div class="admin-note">Share details, prices and images across current and future shops. Each shop controls visibility, sort order, artwork and fulfillment. New copies include blank links and download files. Copies needing artwork start hidden. Stop sharing before switching between physical and digital.</div>` : ""}
+        <div class="admin-note">Share details, prices and images across current and future shops managed here. Imported shops are separate. Each shop controls visibility, sort order, artwork and fulfillment. New copies include blank links and download files. Copies needing artwork start hidden. Stop sharing before switching between physical and digital.</div>` : ""}
         <label>Sort order (lower shows first)
           <input type="number" step="1" id="prodFormSortOrder" value="${escapeHtml(product && product.sortOrder != null ? product.sortOrder : 0)}">
         </label>
@@ -19245,7 +19245,7 @@ async function confirmGlobalProduct_(body, from, errEl){
   let mode = "keep";
   const ok = await askConfirm_("Change this product across all shops?", {
     title: sharing ? "Save product across all shops?" : "Stop sharing this product?",
-    text: "This change affects all shops, including shops where the product is hidden. " +
+    text: "This change affects all shops managed here, including shops where the product is hidden. " +
       (sharing ? (impact.relink ? "This will replace independent copies’ shared details with this shop’s details." :
         "Shared details and prices will update everywhere. New shops will also get this product.") :
         "This shop will keep the product and your edits. Other shops will stop receiving updates.") +

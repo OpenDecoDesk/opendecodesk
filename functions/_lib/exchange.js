@@ -111,7 +111,7 @@ async function open(pair, file, code) {
 
 // Explicit schema projections exclude local keys, access codes, vendor secrets and bank account IDs.
 const shop = "orgId,name,createdAt,updatedAt";
-const product = "orgId,productId,type,name,sub,weightOz,personalizationPriceCents,personalizationOptions,pricingMode,flatPriceCents,sizePricingCents,taxable,noDesignNeeded,noBlankNeeded,colorGroupsJson,createdAt,updatedAt";
+const product = "orgId,productId,type,name,sub,weightOz,personalizationPriceCents,personalizationOptions,pricingMode,flatPriceCents,sizePricingCents,taxable,noDesignNeeded,noBlankNeeded,colorGroupsJson,createdAt,updatedAt,globalSource,globalFamily";
 // A line cancellation can recalculate discounts, tax and the order total.
 const recalculated = "subtotalCents,totalCents,discountCents,discountTaxCents,shippingDiscountCents";
 const facts = "voidedAt,voidReason,paid,paidAt,paidForWork,refundedAt,disputeStatus";
@@ -158,7 +158,7 @@ async function makePackage(env, pair, body) {
   data.products = await rows(db, `SELECT ${product} FROM products WHERE (orgId,productId) IN
     (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`, JSON.stringify(products));
   data.shops = await rows(db, `SELECT ${shop} FROM orgs WHERE orgId IN (${links})`,
-    JSON.stringify([...refs("shop"), ...products.map(p=>p[0]), ...data.orders.map(o=>o.orgId)]));
+    JSON.stringify([...refs("shop"), ...products.map(p=>p[0]), ...data.products.map(p=>p.globalSource).filter(Boolean), ...data.orders.map(o=>o.orgId)]));
   if (artworkOnly) {
     data.files=await rows(db,`SELECT id,itemId,fileKey,${files},
       (SELECT orderId FROM order_items WHERE id=f.itemId) AS orderId
@@ -282,8 +282,10 @@ async function receive(env, pair, body, actor) {
   }
   const mutable = fields(product).slice(2).join(",");
   for (const p of d.products) {
+    const globalSource = p.globalSource ? shops.get(p.globalSource) : null;
+    check(!p.globalSource || (globalSource && p.globalFamily), "Missing source shop for global product " + p.productId);
     add(`INSERT INTO products(${product}) VALUES(${placeholders(product)}) ON CONFLICT(orgId,productId) DO UPDATE SET ${fields(mutable).map(k=>k+"=excluded."+k).join(",")}`,
-      ...values(product,{...p,orgId:shops.get(p.orgId)}));
+      ...values(product,{...p,orgId:shops.get(p.orgId),globalSource,globalFamily:p.globalFamily ?? null}));
   }
   const existing = new Map();
   report.newOrders = 0;

@@ -100,6 +100,19 @@ async function install(desktop) {
     assert.equal(synced.summary.newOrders,0);
     assert.equal(local.db.q("SELECT paid FROM orders")[0].paid,1);
   } finally { global.fetch=originalFetch; }
+  // A stale desktop form cannot make an imported product global.
+  online.db._raw.exec("INSERT INTO products(orgId,productId,type,name,pricingMode,flatPriceCents,createdAt,updatedAt) VALUES('club','tee','shirt','Online tee','flat',1500,'t','t')");
+  const batch=await online.api({action:"hybridExchange",op:"export",after:local.db.q("SELECT cursor FROM exchange_pair")[0].cursor});
+  await local.api({action:"hybridExchange",op:"import",file:batch.file,confirm:batch.summary.packageId});
+  const org=local.db.q("SELECT local FROM exchange_links WHERE kind='shop' AND remote='club'")[0].local;
+  const listed=await local.api({action:"listProducts",org});
+  assert.equal(listed.products[0].sharingManagedOnline,true);
+  const preview=await local.api({action:"listProducts",org,globalPreview:"tee",globalProduct:true,visible:true});
+  assert.match(preview.impact.error,/online shop/);
+  const blocked=await local.send({action:"updateProduct",org,productId:"tee",name:"Online tee",type:"shirt",
+    pricingMode:"flat",flatPrice:15,visible:true,globalProduct:true,globalConfirmation:"stale"});
+  assert.equal(blocked.status,409,JSON.stringify(blocked.body));
+  assert.match(blocked.body.message,/online shop/);
   local.close(); online.close();
   console.log("Admin-only web to desktop exchange, receipt, replay and board: true");
 })().catch(e=>{console.error(e);process.exitCode=1});

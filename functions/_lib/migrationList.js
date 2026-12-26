@@ -145,4 +145,5 @@ export const MIGRATIONS = [
   "0141_board_changes.sql",
   "0142_hybrid_exchange.sql",
   "0143_exchange_artwork.sql",
+  "0144_global_products.sql",
 ];

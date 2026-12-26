@@ -5,7 +5,7 @@ const { createD1 } = require("./testlib/d1-shim");
 const { exchange, transport } = require("./functions/_lib/exchange.js");
 const { desktopOwns } = require("./functions/_lib/exchangePolicy.js");
 const { ACTION_PERM } = require("./functions/_lib/permissions.js");
-const { exchangeSide, getAccountantExport } = require("./functions/_lib/db.js");
+const { exchangeSide, getAccountantExport, createOrg, createProduct, updateProduct, globalProductPreview, getProductsByOrg } = require("./functions/_lib/db.js");
 const call = (env,op,body={}) => exchange(env,{op,...body},"Admin");
 const sql = (env,s) => env.DB._raw.exec(s);
 const one = (env,s) => env.DB.q(s)[0];
@@ -41,6 +41,10 @@ async function site(EDITION) {
     INSERT INTO account_transfers(transferDate,fromAccountId,toAccountId,amountCents,externalRef,createdAt,updatedAt)
       VALUES('2026-03-12',5,1,961,'po_sample','t','t');`);
   await assert.rejects(call(local,"pair"),/confirm/);
+  sql(local,`INSERT INTO products(orgId,productId,type,name,createdAt,updatedAt,globalSource,globalFamily)
+    VALUES('shop','patch','shirt','Local patch','t','t','shop','desktop-family')`);
+  sql(web,"UPDATE products SET globalSource='shop',globalFamily='web-family' WHERE productId='tee'");
+  await createProduct(web.DB,"shop",{productId:"plain",name:"Plain",type:"shirt",pricingMode:"flat",flatPrice:10,visible:true});
   const desktop = await call(local,"pair",{confirm:true});
   const options = {request:desktop.request,code:desktop.code,confirm:true};
   await assert.rejects(call(web,"pair",{...options,code:"different"}),/compare/);
@@ -80,6 +84,28 @@ async function site(EDITION) {
   assert.equal((await call(local,"status")).receipts.length,1);
   assert.equal(local.objects.size,1);
   assert.equal(one(local,"SELECT COUNT(*) n FROM orgs").n,2);
+  const mappedShop = one(local,"SELECT local FROM exchange_links WHERE kind='shop' AND remote='shop'").local;
+  assert.notEqual(mappedShop,"shop");
+  assert.equal(one(local,"SELECT globalSource FROM products WHERE productId='tee'").globalSource,mappedShop);
+  assert.equal(one(local,"SELECT globalFamily FROM products WHERE productId='tee'").globalFamily,"web-family");
+  assert.equal(one(local,"SELECT COUNT(*) n FROM products WHERE productId='patch' AND globalFamily='desktop-family'").n,1);
+  const get = async (org,id) => (await getProductsByOrg(local.DB,org)).find(p=>p.productId===id);
+  assert.match((await globalProductPreview(local.DB,mappedShop,"plain",true,true)).error,/online shop/);
+  await assert.rejects(updateProduct(local.DB,mappedShop,await get(mappedShop,"plain"),"share"),/online shop/);
+  await createOrg(local.DB,{orgId:"other",subdomain:"other",name:"Other",ready:true});
+  assert.equal(await get("other","tee"),undefined);
+  assert.equal((await get("other","patch")).globalProduct,true);
+  await updateProduct(local.DB,"shop",{...await get("shop","patch"),name:"Edited patch",pricingMode:"flat",flatPrice:12},"share");
+  assert.equal((await get("other","patch")).name,"Edited patch");
+  assert.equal(await get(mappedShop,"patch"),undefined);
+  // A desktop shop can use the same ID as an unrelated web product.
+  const tee={productId:"tee",name:"Desktop tee",type:"shirt",pricingMode:"flat",flatPrice:15,visible:true};
+  await createProduct(local.DB,"shop",tee);
+  const impact=await globalProductPreview(local.DB,"shop","tee",true,true);
+  assert.deepEqual(impact.draft,["Other (other)","Store (shop)"]);
+  assert.ok(!impact.confirmation.includes(mappedShop));
+  await updateProduct(local.DB,"shop",tee,"share");
+  assert.equal((await get("other","tee")).name,tee.name);
   assert.equal(one(local,"SELECT COUNT(*) n FROM order_payments").n,1);
   assert.equal(one(local,"SELECT amountCents FROM account_transfers").amountCents,961);
   for(const s of ["UPDATE orders SET totalCents=2 WHERE orderId='A'","DELETE FROM order_items","UPDATE order_payments SET amountCents=1",
@@ -99,7 +125,14 @@ async function site(EDITION) {
   assert.equal(adjust.summary.newPayments,1);
   assert.equal(adjust.summary.warnings.length,2);
   await apply(gap);
-  assert.equal(one(local,"SELECT name FROM products").name,"Updated");
+  assert.equal((await get(mappedShop,"tee")).name,"Updated");
+  assert.equal((await get(mappedShop,"plain")).name,"Updated");
+  assert.equal(await get("shop","plain"),undefined);
+  assert.equal((await get("shop","tee")).name,tee.name);
+  await updateProduct(local.DB,"shop",tee,"hide");
+  assert.equal((await get("other","tee")).visible,false);
+  assert.equal((await get(mappedShop,"tee")).globalProduct,true);
+  assert.equal((await get(mappedShop,"tee")).visible,true);
   assert.equal(one(local,"SELECT manufacturedAt FROM orders WHERE orderId='A'").manufacturedAt,"2026-03-14");
   assert.equal(one(local,"SELECT customerName FROM orders WHERE orderId='LOCAL'").customerName,"Changed");
   assert.equal(one(local,"SELECT SUM(amountCents-feeCents) n FROM order_payments").n,758);

@@ -4286,7 +4286,8 @@ async function shopBarDiscard_(orgId){
   const name = ((adminOrgs || []).find(o => o.orgId === orgId) || {}).name || orgId;
   let plan;
   try { plan = (await hoopApi_({ action: "previewDiscardShopChanges", org: orgId })).plan; } catch (e) { showToast("Couldn't check what discarding would change: " + e.message, true); return; }
-  if (!plan.anything) { showToast("Nothing to discard — the shop is as it was published."); return; }
+  const shared = plan.publishOnly?.length ? "Publish this shop to show shared product changes. Discard only restores shop-specific settings for global products." : "";
+  if (!plan.anything) { showToast(shared || "Nothing to discard — the shop is as it was published."); return; }
   const when = plan.publishedAt ? adminDateTime_(plan.publishedAt) : "";
   // The shared question window (confirmModal_): one line per thing that changes, as plain text.
   const fields = (f) => f.length ? ` (${f.slice(0, 6).join(", ")}${f.length > 6 ? ` +${f.length - 6}` : ""})` : "";
@@ -4294,18 +4295,18 @@ async function shopBarDiscard_(orgId){
   if (plan.shopChanged) parts.push(`Shop settings go back${fields(plan.shopFields)}`);
   plan.restore.forEach(r => parts.push(`${r.name} goes back as published${fields(r.fields)}`));
   plan.missing.forEach(r => parts.push(`${r.name} is put back`));
-  plan.added.forEach(a => parts.push(a.history ? `${a.name} was added since — it's already on an order, so it's hidden, not deleted`
+  plan.added.forEach(a => parts.push(a.sharedCopy ? a.name + " will be hidden in this shop" : a.history ? `${a.name} was added since — it's already on an order, so it's hidden, not deleted`
     : `${a.name} was added since and is deleted (with its blank links, designs and mockups)`));
   const title = `Discard unpublished changes — ${name}`;
-  const text = `Puts the shop back the way it was last published${when ? ` (${when})` : ""} — what shoppers see now. This can't be undone.\n\n`
-    + parts.map(x => "• " + x).join("\n")
+  const text = `Restores shop-specific settings and products to the last published version${when ? ` (${when})` : ""} — what shoppers see now. This can't be undone.\n\n`
+    + (shared ? shared + "\n\n" : "") + parts.map(x => "• " + x).join("\n")
     + "\n\nGraphics, transfers, decoration locations, blank links, designs and option prices aren't part of a publish (they're always live), so they're left as they are.";
   let r = null;
   const a = await confirmModal_({ title, text, message: title + "\n\n" + text, confirmLabel: "Discard changes", cancelLabel: "Keep my changes", danger: true,
     submit: async () => { try { r = await hoopApi_({ action: "discardShopChanges", org: orgId }); return ""; } catch (e) { return e.message || "Something went wrong."; } } });
   if (!a.ok || !r) return;
   takePublishState_(r.publishState);
-  showToast(`${name} is back to its published version` + (r.deleted.length ? ` — ${r.deleted.length} new product${r.deleted.length === 1 ? "" : "s"} deleted` : "") + (r.hidden.length ? `, ${r.hidden.length} hidden` : "") + ".");
+  showToast((shared ? `Discarded local changes for ${name}` : `${name} is back to its published version`) + (r.deleted.length ? ` — ${r.deleted.length} new product${r.deleted.length === 1 ? "" : "s"} deleted` : "") + (r.hidden.length ? `, ${r.hidden.length} hidden` : "") + "." + (shared ? " " + shared : ""));
   window._prodFormDirty = false;
   const gone = r.deleted.find(d => location.hash.includes("/products/" + encodeURIComponent(d.productId)));
   if (gone) location.hash = "#catalog/orgs/" + encodeURIComponent(orgId) + "/products"; else adminRoute();
@@ -5381,6 +5382,7 @@ async function renderPackageSizes(app){
     btn.textContent = "Saving…";
     const err = await saveBoxPresets(result);
     if(err){ errEl.textContent = "Not saved: " + err; btn.disabled = false; btn.textContent = "Save"; return; }
+    if (body.globalConfirmation) window._adminProductRegistry = {};
     window._prodFormDirty = false;   // saved: leaving no longer asks
     showToast("Package sizes saved.");
     keepView_(() => renderPackageSizes(app));
@@ -17591,7 +17593,7 @@ function renderProductListTable(orgId, products){
       ${canPick ? `<td data-label="Pick"><input type="checkbox" class="prod-pick" data-product="${escapeHtml(p.productId)}" aria-label="Pick ${escapeHtml(p.name)}${p.versionLabel ? " (" + escapeHtml(p.versionLabel) + ")" : ""}"${picks.has(p.productId) ? " checked" : ""} style="width:18px;height:18px;"></td>` : ""}
       <td data-label="Order" style="white-space:nowrap;">${k ? "" : `${arrow(p, -1, !productCanMove_(list, i, -1))} ${arrow(p, 1, !productCanMove_(list, i, 1))}`}</td>
       <td data-label="ID">${escapeHtml(p.productId)}</td>
-      <td data-label="Name" class="stack-title">${k ? `<span style="color:var(--ink-soft);">↳ </span>` : ""}<button type="button" class="list-name-link" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-admin-action="goProductEdit_" title="Edit this product">${escapeHtml(p.name)}</button>${p.versionGroup && p.versionLabel ? ` <span class="prod-version-label" style="font-weight:400;font-size:12px;color:var(--ink-soft);">· ${escapeHtml(p.versionLabel)}</span>` : ""}${k && p.type !== list[i].members[0].type ? ` <span class="prod-version-cat" style="font-weight:400;font-size:12px;color:var(--ink-soft);">· in ${escapeHtml(categoryPlural_(p.type))}</span>` : ""}<span class="prod-issue-badge" data-product="${escapeHtml(p.productId)}"></span>
+      <td data-label="Name" class="stack-title">${k ? `<span style="color:var(--ink-soft);">↳ </span>` : ""}<button type="button" class="list-name-link" data-org="${escapeHtml(orgId)}" data-product="${escapeHtml(p.productId)}" data-admin-action="goProductEdit_" title="Edit this product">${escapeHtml(p.name)}</button>${p.globalProduct ? ` <span class="global-badge" title="Shared across all shops">GLOBAL</span>` : ""}${p.versionGroup && p.versionLabel ? ` <span class="prod-version-label" style="font-weight:400;font-size:12px;color:var(--ink-soft);">· ${escapeHtml(p.versionLabel)}</span>` : ""}${k && p.type !== list[i].members[0].type ? ` <span class="prod-version-cat" style="font-weight:400;font-size:12px;color:var(--ink-soft);">· in ${escapeHtml(categoryPlural_(p.type))}</span>` : ""}<span class="prod-issue-badge" data-product="${escapeHtml(p.productId)}"></span>
         <div class="prod-issues" data-product="${escapeHtml(p.productId)}" style="font-weight:400;"></div>
         <div class="prod-ready" data-product="${escapeHtml(p.productId)}" style="font-weight:400;font-size:12px;color:#1e40af;"></div>
         <div class="prod-pricing" data-product="${escapeHtml(p.productId)}" style="font-weight:400;font-size:12px;"></div></td>
@@ -18340,6 +18342,11 @@ function renderProductForm(app, orgId, product){
           <input type="checkbox" id="prodFormVisible" ${product && product.visible ? "checked" : ""}>
           Visible on the storefront${product ? "" : ` <span style="font-weight:400;color:#666;">(a new product starts hidden — tick it once it's ready)</span>`}
         </label>
+        ${isEdit && product.sharingManagedOnline ? `<div class="admin-note">Manage product sharing in the online shop.</div>` : isEdit ? `<label class="checkbox-row">
+          <input type="checkbox" id="prodFormGlobal" ${product.globalProduct ? "checked" : ""}>
+          Global product
+        </label>
+        <div class="admin-note">Share details, prices and images across current and future shops managed here. Imported shops are separate. Each shop controls visibility, sort order, artwork and fulfillment. New copies include blank links and download files. Copies needing artwork start hidden. Stop sharing before switching between physical and digital.</div>` : ""}
         <label>Sort order (lower shows first)
           <input type="number" step="1" id="prodFormSortOrder" value="${escapeHtml(product && product.sortOrder != null ? product.sortOrder : 0)}">
         </label>
@@ -19221,6 +19228,49 @@ function productDecorationRefresh_(){
   ensureDecorationUi_().then(() => productDecorationHelper_()).catch(() => {});
 }
 
+async function confirmGlobalProduct_(body, from, errEl){
+  const box = document.getElementById("prodFormGlobal");
+  if (!box || (!box.checked && !from?.globalProduct)) return true;
+  body.globalProduct = box.checked;
+  const { impact } = await adminApi_({ action: "listProducts", org: body.org, globalPreview: body.productId,
+    globalProduct: box.checked, visible: body.visible, pendingArt: !!(body.configurable || body.locations?.length ||
+      body.fixedTransfers?.length || body.mockupGraphics?.length || Object.keys(body.personalizationOptionDesigns || {}).length ||
+      (window._productDesignCtx?.product?.productId === body.productId && window._productDesignCtx.rows?.length)) });
+  if (!impact || impact.error || impact.active !== !!from?.globalProduct) {
+    errEl.textContent = impact?.error || "The product changed. Reload it before saving.";
+    return false;
+  }
+  const list = names => names.length ? "\n• " + names.join("\n• ") : " None";
+  const sharing = body.globalProduct;
+  let mode = "keep";
+  const ok = await askConfirm_("Change this product across all shops?", {
+    title: sharing ? "Save product across all shops?" : "Stop sharing this product?",
+    text: "This change affects all shops managed here, including shops where the product is hidden. " +
+      (sharing ? (impact.relink ? "This will replace independent copies’ shared details with this shop’s details." :
+        "Shared details and prices will update everywhere. New shops will also get this product.") :
+        "This shop will keep the product and your edits. Other shops will stop receiving updates.") +
+      (sharing && impact.needsArt ? " New copies start hidden until you set up artwork and make them visible." : "") +
+      (sharing ? " Check each shop’s artwork and fulfillment settings before taking orders. New copies include this product’s download files." : "") +
+      "\n\nVisible on storefronts now:" + list(impact.live) +
+      (sharing ? "\n\nMarked visible after saving:" + list(impact.draft) : "") +
+      "\n\nPublish each previously published shop to show its changes. Changes to unpublished shops take effect immediately.",
+    more: sharing ? "" : `<fieldset style="margin-top:12px"><legend>In all other shops</legend>
+      <label class="checkbox-row"><input type="radio" name="globalMode" value="keep" checked>Keep independent copies with their current visibility</label>
+      <label class="checkbox-row"><input type="radio" name="globalMode" value="hide">Hide copies and keep their history</label></fieldset>`,
+    opened(ov) {
+      ov.querySelectorAll('input[name="globalMode"]').forEach(r => r.onchange = () => {
+        mode = r.value;
+      });
+    },
+    danger: true, cancelLabel: "Cancel", confirmLabel: sharing ? "Save across all shops" : "Stop sharing"
+  });
+  if (!ok) return false;
+  body.globalConfirmation = impact.confirmation;
+  if (!sharing) body.globalMode = mode;
+  return true;
+}
+
+
 async function submitProductForm(orgId, isEdit){
   const errEl = document.getElementById("prodFormError");
   errEl.textContent = "";
@@ -19297,6 +19347,7 @@ async function submitProductForm(orgId, isEdit){
     // A session that ended (24 hours, or signed out elsewhere) asks to sign in and sends this same save again;
     // the form is left exactly as it is meanwhile, and if nobody signs in.
     const from = isEdit && window._prodSeen && window._prodSeen.productId === body.productId ? window._prodSeen : null;
+    if (isEdit && !await confirmGlobalProduct_(body, from, errEl)) return;
     const designs = from && window._productDesignCtx && window._productDesignCtx.product.productId === body.productId ? window._productDesignCtx.seen : null;
     let sent = {};
     const { pick } = await saveSeen_(async (was) => { sent = await adminSave_(was ? { ...body, saveId: window._prodSaveId, seen: was, ...(designs ? { seenDesigns: designs, toDesigns: window._productDesignCtx.rows } : {}) } : body); return sent.data; }, from, window._prodSaveId);

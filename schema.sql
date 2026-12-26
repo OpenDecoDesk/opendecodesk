@@ -2326,7 +2326,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_customer_history ON orders(customerId, isT
 -- The orders whose cards may have changed, so an open board reads those instead of every card.
 -- board_state: one row while a board is in use. `token` stands for everything that can change any card (products
 -- and their designs, blank links, stand-ins and four settings): a change to one of those deletes the row, and every board reads in full.
--- `gen` counts board reads that found changes. Triggers note each changed order once per gen, so an order written
+-- `gen` goes up when a board read finds changes. Triggers note each changed order once per gen, so an order written
 -- many times between two reads costs one row, and nothing is noted until a board has asked. `floor` is the oldest gen
 -- still kept; `mark` is the gen at the last clean-up, and `markAt` when that was (db.js dropOldBoardChanges_).
 CREATE TABLE IF NOT EXISTS board_state (

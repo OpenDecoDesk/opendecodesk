@@ -698,6 +698,46 @@ const api = new Function(
   runPolls(); await settle();
   ok("…and no longer, once they are spoken for", !waiting[0].blanksInStock && !text(card(note)).includes("Blanks are in stock"));
   delete tweak.getBoardOrders;
+  sql("INSERT INTO order_presence VALUES ('N1', 887, 'Kim', 'editing', ?)", [new Date(NOW).toISOString()]);
+  sql("UPDATE orders SET customerName='With Kim' WHERE orderId='N2'");
+  runPolls(); await settle();
+  ok("changes elsewhere bring who has the other orders open", text(card("N1")).includes("Kim is editing"));
+  sql("DELETE FROM order_presence WHERE userId=887");
+  // More open orders than a page holds, after a change: the next check asks for the page afresh.
+  tweak.getBoardOrders = (b, a) => { a.max = 2; };
+  d.getElementById("bdRefresh").click(); await settle();
+  sql("UPDATE orders SET customerName='Over the page' WHERE orderId='N1'");
+  runPolls(); await settle();
+  runPolls(); await settle();
+  ok("more open orders than one page: the next check reads the page whole", !lastBoard().known);
+  tweak.getBoardOrders = (b, a) => { a.max = 1500; };
+  d.getElementById("bdRefresh").click(); await settle();
+  delete tweak.getBoardOrders;
+  // One card asked for, its answer late; meanwhile someone else changes the order and the whole board is read.
+  {
+    const usual = w.fetch;
+    const lateRead = async (times) => {
+      let held = 0; const release = [];
+      w.fetch = async (u, init) => {
+        const b = init && typeof init.body === "string" ? JSON.parse(init.body) : {}, r = await usual(u, init);
+        if (b.action === "getBoardOrders" && b.ids && held < times) { held++; const j = await r.json(); await new Promise(go => release.push(go)); return { ...r, ok: r.ok, status: r.status, json: async () => j, text: async () => JSON.stringify(j) }; }
+        return r;
+      };
+      const done = w.__board.refresh([["club", "N1"]]);
+      for (let i = 0; i < times; i++) {
+        await waitFor(() => release.length > i);
+        sql("UPDATE orders SET customerName=? WHERE orderId='N1'", ["Newer " + i]);
+        d.getElementById("bdRefresh").click(); await settle();
+        release[i]();
+      }
+      await done; await settle(); w.fetch = usual;
+    };
+    await lateRead(1);
+    ok("a late answer for one card doesn't put back what the board has read since", w.__board.order("club", "N1").customerName === "Newer 0");
+    await lateRead(3);
+    runPolls(); await settle();
+    ok("…and if that keeps happening, the next check reads every card", !lastBoard().known && w.__board.order("club", "N1").customerName === "Newer 2");
+  }
   sql("UPDATE orders SET customerName=? WHERE orderId='N1'", [originalName]);
   d.getElementById("bdRefresh").click(); await settle();
   ok("manual refresh requests fresh cards unconditionally", !lastBoard().known && w.__board.order("club", "N1").customerName === originalName);

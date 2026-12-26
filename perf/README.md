@@ -11,7 +11,8 @@ Miniflare D1. No live deployment or existing database is used.
 The output is one JSON object per case. Board cases have 5,000 older completed orders, one
 shop and 50, 100 or 360 open orders with one to four items each. `full`, `poll` and `afterEdit`
 are rows read for the All steps view on initial load, unchanged check and refresh after changing
-one order. The shift uses 360 open orders with four items each. Customer cases use the resulting
+one order, with every card read (a page from before migration 0141 still asks this way). `changedOnly` is the same change as
+the page now asks for it: that order's card alone (`cards`). The shift uses 360 open orders with four items each. Customer cases use the resulting
 5,360 orders distributed across 1,000 customers. The second set adds 50 names without orders at
 the start of the list. The page shows 50 records and the search picker shows nine. Measurements
 include the Worker route, session checks and background work. Hosted results can differ.

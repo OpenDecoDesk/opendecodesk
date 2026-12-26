@@ -372,6 +372,22 @@ const newDb = async () => {
     (await call({ ...dueScope, known: duePage.snapshot, dueThrough: "2026-03-03" })).body.orders.some(o => o.orderId === "SOON1"));
   ok("reads before a move ignore a poll token", (await call({ ...conditional, ids: ["RUN1"] })).body.orders.length === 1);
   NOW += 61 * MIN;
+  {
+    // The changes alone, as the board asks for them (migrations/0141): the row is the one a full read gives.
+    const one = "RUN1", before = d1.q(`SELECT blankOrderedAt, blankReceivedAt, customerName FROM orders WHERE orderId='${one}'`)[0];
+    const lines = d1.q(`SELECT id, blankOrderedAt, blankReceivedAt FROM order_items WHERE orderId='${one}'`);
+    const from = (await call(poll)).body;
+    d1._raw.exec(`UPDATE orders SET customerName='Changed', blankOrderedAt=NULL, blankReceivedAt=NULL WHERE orderId='${one}'; UPDATE order_items SET blankOrderedAt=NULL, blankReceivedAt=NULL WHERE orderId='${one}'`);
+    const part = (await call({ ...poll, known: from.snapshot, delta: true })).body, whole = (await call(poll)).body;
+    const wholeOne = whole.orders.find(o => o.orderId === one);
+    ok("only the changed order's card, as a full read has it, its shop's name and rules too", part.delta === true && ids(part).join() === one && !part.gone.length &&
+      same({ ...part.orders[0] }, wholeOne) && !!part.orders[0].orgName && same(part.rules[wholeOne.orgId], whole.rules[wholeOne.orgId]));
+    ok("…with every order whose blanks are in stock, as its card now waits for blanks", wholeOne.step === "blanksToOrder" && Array.isArray(part.inStock) &&
+      part.inStock.includes(one) === !!wholeOne.blanksInStock);
+    const put = (t, w, r) => d1._raw.run(`UPDATE ${t} SET blankOrderedAt=?, blankReceivedAt=? WHERE ${w}`, [r.blankOrderedAt, r.blankReceivedAt]);
+    put("orders", `orderId='${one}'`, before); for (const l of lines) put("order_items", "id=" + l.id, l);
+    d1._raw.run(`UPDATE orders SET customerName=? WHERE orderId='${one}'`, [before.customerName]);
+  }
   ok("a completed card ages out without a database write", !(await call(conditional)).body.orders.some(o => o.orderId === "DONEIN"));
   NOW -= 61 * MIN;
   const refuse = async (body, status, message) => { const x = await call(Object.assign({ action: "getBoardOrders" }, body)); return x.status === status && x.body.message === message && !x.body.orders; };

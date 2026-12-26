@@ -103,7 +103,7 @@ const { getBoardOrders, touchOrderPresence, setTrackingNumbers, approvePendingDe
   const end = Date.now() + 60000;
   const closedAt = new Date(end - 86400000).toISOString();
   await db.prepare("UPDATE orders SET completedAt=? WHERE orderId='A'").bind(closedAt).run();
-  assert.equal((await load({ completedDays: 1 })).snapshot.until, end);
+  assert.equal((await load({ completedDays: 1 })).snapshot.ages, end);
   await db.prepare("UPDATE orders SET completedAt=NULL, voidedAt=? WHERE orderId='A'").bind(closedAt).run();
   assert.equal((await load({ cancelledDays: 1 })).snapshot.until, end);
   // Rolling deploy: the old database has no snapshot table or triggers.

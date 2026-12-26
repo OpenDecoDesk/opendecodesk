@@ -22748,15 +22748,24 @@ export async function getBoardOrders(db, opts = {}) {
       cancelledDays, opts.viewId, presence]));
     const now = Date.now();
     const usable = known.key === key && Number.isFinite(known.until) && now < known.until && since >= Number(state.floor) && since <= Number(state.gen);
-    if (usable && !Number(state.changed) && known.blanks === state.blanks)
+    // A completed card's days on the board can run out with nothing written: `ages` is when the next one's do.
+    const aged = known.ages != null && !(now < known.ages);
+    if (usable && !Number(state.changed) && !aged && known.blanks === state.blanks)
       return { unchanged: true, asOf: new Date(now).toISOString(), openBy: active };
     const gen = await boardGen_(db, state);
     if (usable && opts.delta === true && known.whole === true) {
-      const { results } = await db.prepare(`SELECT DISTINCT orderId FROM board_changes WHERE gen >= ? LIMIT ${BOARD_CHANGES_MAX_ + 1}`).bind(since).all();
+      const span = (ms) => new Date(ms - completedDays * 864e5).toISOString();
+      const { results } = await db.prepare(`SELECT orderId FROM board_changes WHERE gen >= ?
+        ${aged ? "UNION SELECT orderId FROM orders WHERE completedAt >= ? AND completedAt < ?" : ""} LIMIT ${BOARD_CHANGES_MAX_ + 1}`)
+        .bind(since, ...(aged ? [span(Number(known.ages) || 0), span(now)] : [])).all();
       if (results.length <= BOARD_CHANGES_MAX_) changed = results.map(r => r.orderId);
     }
     if (!changed) await dropOldBoardChanges_(db, state, now);
-    stamp.snapshot = { key, gen, blanks: state.blanks, until: changed ? known.until : now + BOARD_FULL_MS_, whole: true };
+    stamp.snapshot = { key, gen, blanks: state.blanks, until: changed ? known.until : now + BOARD_FULL_MS_, ages: changed && !aged ? known.ages : null, whole: true };
+    if (changed && aged && completedDays) {
+      const next = await db.prepare("SELECT MIN(completedAt) AS at FROM orders WHERE completedAt >= ?").bind(new Date(now - completedDays * 864e5).toISOString()).first();
+      if (next && next.at) stamp.snapshot.ages = (Date.parse(next.at) + completedDays * 864e5) || 0;
+    }
   }
   const [stage, nb, dg, og, pod, n30] = await Promise.all([stageSql_(db), noBlankLine_(db), digitalLine_(db), ownGarmentSql_(db),
     hasPayOnDeliveryColumn_(db), hasNet30Column_(db)]);
@@ -22780,11 +22789,13 @@ export async function getBoardOrders(db, opts = {}) {
   const byId = (list) => read("+o.isTest = 0 AND o.orderId IN (SELECT value FROM json_each(?))", [JSON.stringify(list)]);
   const read = (where, binds, tail = "") => db.prepare(`SELECT ${cols} FROM orders o WHERE ${where}${shop} ${tail}`).bind(...binds, ...shopBind).all().then(r => r.results || []);
   let open = [], more = false, rows;
-  // Closed cards can leave a rolling window without any write to the database.
+  // Closed cards can leave a rolling window without any write to the database: a completed one is then taken off
+  // (`ages`), a cancelled or voided one has every card read (`until`).
   const expire = (r) => {
-    const end = r.voidedAt || r.completedAt || r.lastCancelAt;
-    const windowDays = !r.voidedAt && r.completedAt ? completedDays : cancelledDays;
-    stamp.snapshot.until = Math.min(stamp.snapshot.until, (Date.parse(end) + windowDays * 864e5) || 0);
+    const snap = stamp.snapshot, done = !r.voidedAt && r.completedAt;
+    const end = (Date.parse(r.voidedAt || r.completedAt || r.lastCancelAt) + (done ? completedDays : cancelledDays) * 864e5) || 0;
+    if (done) snap.ages = snap.ages == null ? end : Math.min(snap.ages, end);
+    else snap.until = Math.min(snap.until, end);
   };
   try {
     if (ids) rows = await byId(ids);

@@ -14537,10 +14537,11 @@ function selfUpdateRunHtml_(run){
 }
 function selfUpdateHtml_(s){
   const run = s.run && s.run.phase !== "cancelled" && s.run.phase !== "closed" ? s.run : null;
-  const head = `<h3 class="admin-h3" style="margin-top:14px;">Update now</h3>
+  const needsR2Notice = s.available && !s.run?.backup && !run?.next && !["up_to_date", "dev", "desktop"].includes(s.blocker);
+  const head = `<h3 class="admin-h3" style="margin-top:14px;">Update now</h3>` + (needsR2Notice ? `
     <p class="admin-note">Update now requires Cloudflare R2 for the database backup. Cloudflare may ask for a payment method.
     Without R2 you can still run the shop, but uploads and nightly R2 backups are unavailable.
-    <a href="https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/install-one-click.md#manual-updates-without-r2" target="_blank" rel="noopener noreferrer">Back up D1 and update manually</a>.</p>`;
+    <a href="https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/install-one-click.md#manual-updates-without-r2" target="_blank" rel="noopener noreferrer">Back up D1 and update manually</a>.</p>` : "");
   if (s.blocker === "dev") return head + `<div class="admin-note">A development build has no release to update from: update it by hand.</div>`;
   if (s.blocker === "no_cloudflare") return head + `<div class="admin-note">To update from this page, connect your Cloudflare account first (<a href="#getstarted/d:cloudflare">Settings → Setup questions → Connect Cloudflare</a>): the update saves a database backup there and keeps its GitHub token with your site's other keys.</div>`;
   const busy = run && (run.next || run.phase === "conflicts" || run.phase === "deploying");
@@ -14557,9 +14558,10 @@ function selfUpdateHtml_(s){
   } else {
     body = `<div class="admin-note">Connected to <a href="https://github.com/${escapeHtml(s.copy.repo)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.copy.repo)}</a> (branch ${escapeHtml(s.copy.branch)}, token ending ${escapeHtml(s.copy.last4)}). <button type="button" class="admin-btn admin-btn-secondary" id="suDisconnect" style="padding:2px 9px;font-size:13px;">Disconnect</button></div>`;
     body += `<p class="admin-note">Nightly backups are configured separately.
-      <a href="https://github.com/${escapeHtml(s.copy.repo)}/actions/workflows/backup-monitor.yml" target="_blank" rel="noopener noreferrer">Check backup dates and storage in Actions</a>
-      · <a href="https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#backup-health-and-storage" target="_blank" rel="noopener noreferrer">Set up backup alerts</a></p>`;
-    if (s.available && !busy) body += `<div class="admin-note" style="margin-top:6px;"><strong>Update now</strong> first makes a Time Travel restore point and saves a full export of the database in the R2 bucket <code>${escapeHtml(s.bucket)}</code> (making the bucket if needed; R2 must be switched on for your Cloudflare account). Then it commits version ${escapeHtml(s.available)} into your copy, leaving <code>wrangler.toml</code> and any file you changed alone unless you say so, and Cloudflare builds and deploys it. Read the <a href="https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v${escapeHtml(s.available)}" target="_blank" rel="noopener noreferrer">release notes</a> first.</div>
+      <a href="https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/operations.md#backup-health-and-storage" target="_blank" rel="noopener noreferrer">Set up backup alerts</a> first.
+      Once the monitor workflow is installed in your copy, you can
+      <a href="https://github.com/${escapeHtml(s.copy.repo)}/actions/workflows/backup-monitor.yml" target="_blank" rel="noopener noreferrer">check backup dates and storage in Actions</a>.</p>`;
+    if (s.available && !busy) body += `<div class="admin-note" style="margin-top:6px;"><strong>Update now</strong> first makes a Time Travel restore point and saves a full export of the database in the R2 bucket <code>${escapeHtml(s.bucket)}</code> (creating the bucket if needed). Then it commits version ${escapeHtml(s.available)} into your copy, leaving <code>wrangler.toml</code> and any file you changed alone unless you say so, and Cloudflare builds and deploys it. Read the <a href="https://github.com/OpenDecoDesk/opendecodesk/releases/tag/web-v${escapeHtml(s.available)}" target="_blank" rel="noopener noreferrer">release notes</a> first.</div>
       <button type="button" class="admin-btn" id="suStart" style="margin-top:6px;">Update to ${escapeHtml(s.available)} now</button>`;
     else if (!s.available && !busy) body += `<div class="admin-note" style="margin-top:6px;">${s.blocker === "up_to_date" ? "No newer version is known: the check runs once a day (Check for updates above must be on)." : ""}</div>`;
   }

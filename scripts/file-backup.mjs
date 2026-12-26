@@ -52,21 +52,26 @@ export function storage(env, send = fetch, sleep = pause) {
   check(account && token && bucket(dest), "Set Cloudflare credentials and a valid private backup bucket");
   const root = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account) + "/r2/buckets/";
   async function request(b, path, body, binary = false, method = body ? "PUT" : "GET", optional = false) {
+    const transport = binary && b !== dest && send === fetch ? rawObject : send;
+    return cloudflareRequest(root + b + "/" + path, {
+      method, body, binary, optional, transport, path, label: "R2 request failed for " + b,
+    });
+  }
+  async function cloudflareRequest(url, { method, body, binary, optional, transport = send, path, label, timeout = 120000 }) {
     const headers = { Authorization: "Bearer " + token, "Accept-Encoding": "identity" };
     if (body) headers["Content-Type"] = "application/octet-stream";
-    const transport = binary && b !== dest && send === fetch ? rawObject : send;
     // Retry reads and repeatable archive uploads. Replan cleanup on the next run after a failed deletion.
     for (let attempt = 0; ; attempt++) {
       if (send === fetch) await sleep(300);
       let delay = 1000 * 2 ** attempt;
       let failure;
       try {
-        const r = await transport(root + b + "/" + path, { method, headers, body,
-          redirect: "error", signal: AbortSignal.timeout(120000) });
+        const r = await transport(url, { method, headers, body,
+          redirect: "error", signal: AbortSignal.timeout(timeout) });
         if (r.ok) return binary ? { headers: r.headers, data: Buffer.from(await r.arrayBuffer()) } : await r.json();
         await r.body?.cancel();
         if (optional && r.status === 404) return null;
-        failure = new Error("R2 request failed for " + b + " (HTTP " + r.status + ")");
+        failure = new Error(label + " (HTTP " + r.status + ")");
         if (![408, 429].includes(r.status) && r.status < 500) throw failure;
         const after = r.headers.get("retry-after");
         if (after) {
@@ -254,8 +259,9 @@ export function storage(env, send = fetch, sleep = pause) {
       async verifyDatabase(id) {
         const uri = "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(account) +
           "/d1/database/" + encodeURIComponent(id);
-        const res = await send(uri, { headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(30000) });
-        const data = res.ok && await res.json();
+        const data = await cloudflareRequest(uri, {
+          method: "GET", label: "D1 database identity check failed", timeout: 30000,
+        });
         check(data.success && data.result?.uuid === id && data.result.name === db, "D1 database ID and name could not be verified.");
       },
       async inventory(stamp) {

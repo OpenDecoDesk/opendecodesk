@@ -494,8 +494,9 @@ export async function onRequestGet(context){
 
   // The last good catalog also remembers its checkout policy during a D1 outage.
   const splitShop = catalogData.hybridWeb === true;
-  const enabledPayments = computeEnabledPayments(org, catalogData.globalSettings, !!env.STRIPE_SECRET_KEY)
-    .filter(method => !splitShop || method === "Card");
+  const enabledPayments = computeEnabledPayments(org, catalogData.globalSettings,
+    !!env.STRIPE_SECRET_KEY && (!splitShop || !!env.STRIPE_WEBHOOK_SECRET));
+  if (splitShop) enabledPayments.push("Pay later");
   const fundraiserText = fundraiserShopText_(org.fundraiser);
 
   // The shop's stock block — finished stock, the digital products' files and the blanks' free stock — kept up to 30

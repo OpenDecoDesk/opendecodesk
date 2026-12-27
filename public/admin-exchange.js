@@ -80,10 +80,11 @@ async function renderExchange_(app) {
     const state=await ask("status"), desktop=state.side==="desktop";
     title.textContent+=" · "+(desktop?"Desktop":"Web");
     status.textContent=state.paired ? "Hybrid enabled. "+(desktop?"Last imported position "+state.cursor+".":"All online shops are included.") : "Standalone installation";
-    node("p","The web owns storefronts, online order details and card transactions. Desktop owns local sales, production, inventory and the books. Optional returns share receipts, production status and tracking with the web.");
+    node("p","The web owns storefronts, online order details and card transactions. Desktop owns local sales, production, inventory and the books. Optional returns share paid status for desktop collections, production status and tracking with the web.");
     if(!state.paired) {
       node("h2",desktop?"1. Prepare the desktop":"2. Connect the online shops");
-      node("p","Back up both installations first. Pairing changes who can edit records. There is no automatic undo. Use card-only, made-to-order shops with matching business time zones and no shared gift cards. Finish pending proofs and close quotes first. Customer proof and quote links will be disabled.");
+      node("p","Back up both installations first. Pairing changes who can edit records. There is no automatic undo. Use made-to-order shops with matching business time zones and no shared gift cards. Finish pending proofs and close quotes first. Customer proof and quote links will be disabled.");
+      node("p","Stripe is optional. Card checkout needs both the Stripe key and webhook. Pay later, check, Venmo and Zelle orders arrive unpaid. Verify funds and record payments on desktop. Venmo and Zelle do not confirm payments automatically.");
       const request=!desktop && field("Desktop pairing file","file");
       const code=!desktop && field("Code shown on the desktop","text");
       const confirm=field("I have backups and approve the ownership change.","checkbox");

@@ -33,6 +33,17 @@ async function migrate(connected) {
   w.run(data);
   d.run("INSERT INTO gift_cards(code,last4,initialCents,balanceCents,createdAt) VALUES('LOCAL','0000',500,500,'t'); UPDATE accounts SET name='Till' WHERE id=4");
   w.run("UPDATE gift_cards SET sourceOrderId='SALE1'; UPDATE order_payments SET id=id+40; UPDATE gift_card_ledger SET paymentId=paymentId+40");
+  // A test sale spent real stored value. Preserve that liability change and
+  // the original quote without creating a desktop order or payment for it.
+  w.run(`INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,isTest)
+      VALUES('TEST-SALE','shop','Example','','2026-03-04',1);
+    INSERT INTO order_payments(orderId,amountCents,method,giftCardId,receivedAt)
+      VALUES('TEST-SALE',100,'other',1,'2026-03-04');
+    INSERT INTO gift_card_ledger(cardId,kind,deltaCents,at,orderId,paymentId)
+      VALUES(1,'redeem',-100,'2026-03-04','TEST-SALE',last_insert_rowid());
+    UPDATE gift_cards SET initialCents=1100;
+    UPDATE gift_card_ledger SET deltaCents=1100 WHERE kind='issue';
+    UPDATE estimates SET orderId='TEST-SALE'`);
   const a=await w.call("assess");
   for(const key of ["deliveryOrders","termsOrders","openQuotes","pendingProofs","giftCards","outstandingCards","giftPayments"])
     assert.equal(a.counts[key],1,key);
@@ -44,9 +55,24 @@ async function migrate(connected) {
   w.run("INSERT INTO checkout_sessions VALUES('POD','cs_test',1500,'2026-01-01','2099-01-01')");
   await assert.rejects(w.call("stage",args),/active card checkout/);
   w.run("UPDATE checkout_sessions SET expiresAt='2000-01-02'");
+  w.run("INSERT INTO ready_to_ship(orgId,productId,quantity,updatedAt) VALUES('gone','x',2,'t')");
+  const bad=await w.call("plan",args);
+  const issues=(await d.call("preview",{file:bad.file,code:bad.code})).summary.conflicts;
+  assert.ok(issues.includes("Review stock for gone / x"));
+  assert.ok((await w.call("assess")).conflicts.includes("Review stock for gone / x"));
+  await assert.rejects(w.call("stage",args),/Review stock for gone/);
+  assert.equal(w.one("SELECT COUNT(*) n FROM exchange_stage").n,0);
+  w.run("DELETE FROM ready_to_ship WHERE orgId='gone'");
+  d.run("INSERT INTO customers(name,email,company,createdAt,updatedAt) VALUES('Different','sample@example.com','Other','t','t')");
   const plan=await w.call("plan",args);
   const preview={file:plan.file,code:plan.code};
-  assert.equal((await d.call("preview",preview)).summary.planning,true);
+  const readiness=(await d.call("preview",preview)).summary;
+  assert.equal(readiness.planning,true);
+  assert.ok(readiness.conflicts.some(c=>c.includes("Customer email conflict for source customer #1")));
+  d.run("UPDATE customers SET name='Test'");
+  assert.ok((await d.call("preview",preview)).summary.conflicts.some(c=>c.includes("Customer email conflict")));
+  d.run("UPDATE customers SET company=''");
+  assert.ok(!(await d.call("preview",preview)).summary.conflicts.some(c=>c.includes("Customer email conflict")));
   await assert.rejects(d.call("import",preview),/preview only/);
   assert.equal((await w.call("status")).paired,false);
   await w.call("stage",args);
@@ -56,6 +82,8 @@ async function migrate(connected) {
   assert.ok(source.staged);
   assert.equal(await exchangeSide(w.DB),"");
   assert.throws(()=>w.run("UPDATE orders SET paid=1"),/migration in progress/);
+  for(const sql of ["INSERT INTO customers(createdAt,updatedAt) VALUES('t','t')","UPDATE customers SET name='Changed'","DELETE FROM customers"])
+    assert.throws(()=>w.run(sql),/migration in progress/);
   const first=await w.call("export",{after:0});
   await assert.rejects(w.call("cancelStage",{confirm:true}),/already been issued/);
   const file={file:first.file,code:source.code,confirm:first.summary.packageId};
@@ -106,6 +134,11 @@ async function migrate(connected) {
   assert.equal(d.one("SELECT qtyDelta FROM finished_goods_movements").qtyDelta,5);
   assert.equal(d.one("SELECT fromStock FROM order_items WHERE orderId='POD'").fromStock,1);
   assert.equal(d.one("SELECT token FROM estimates").token,null);
+  assert.equal(d.one("SELECT orderId FROM estimates").orderId,null);
+  assert.equal(d.one("SELECT COUNT(*) n FROM orders WHERE orderId='TEST-SALE'").n,0);
+  assert.equal(d.one("SELECT COUNT(*) n FROM order_payments WHERE orderId='TEST-SALE'").n,0);
+  assert.deepEqual(d.one("SELECT paymentId,orderId,cardId FROM gift_card_ledger WHERE deltaCents=-100"),{paymentId:null,orderId:"",cardId:2});
+  assert.equal(d.one("SELECT SUM(deltaCents) n FROM gift_card_ledger").n,800);
   assert.equal(d.one("SELECT name FROM estimate_items").name,"Tee");
   assert.notEqual(d.one("SELECT token FROM design_verifications").token,"secret-proof");
   assert.equal(d.one("SELECT status FROM design_verifications").status,"pending");

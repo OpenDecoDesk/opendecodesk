@@ -1,7 +1,7 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { isDesktopEdition } from "./hostConfig.js";
-import {assessment,reconcile,beforeSales,afterSales,migrationPage,importMigration,importProofs,termsFields,stockFields} from "./exchangeMigration.js";
+import {assessment,sourceConflicts,guardStage,reconcile,beforeSales,afterSales,migrationPage,importMigration,importProofs,termsFields,stockFields} from "./exchangeMigration.js";
 import { soldGiftCard_, giftCardTakeBackStmts_, getTerms, reserveHybridStock, getFinishedSetAside, redeemGiftCard, isMonthClosed, orderMonth, orderAmounts, accountIdForMethod, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
 
 const VERSION = 1;
@@ -63,9 +63,8 @@ async function setupPair(db, desktop, body) {
       check(request.migration===4,"Update desktop and prepare a new migration file.");
       check(planning || body.followUp===true,"Confirm manual follow-up for open quotes and proofs.");
       if(!planning) {
-        const session=await db.prepare(`SELECT s.orderId FROM checkout_sessions s JOIN orders o USING(orderId)
-          WHERE o.paid=0 AND o.voidedAt IS NULL AND o.isTest=0 AND datetime(s.expiresAt)>datetime('now') LIMIT 1`).first();
-        check(!session,"Wait for active card checkout on order "+session?.orderId+" before pausing sales.");
+        const conflicts=await sourceConflicts(db);
+        check(!conflicts.length,"Migration cannot start. "+conflicts.join(". "));
       }
     } else {
       // Show one example per blocker across all shops. Never expose a gift card
@@ -106,6 +105,7 @@ async function setupPair(db, desktop, body) {
     .bind(JSON.stringify({workspace,side:"web",privateKey:secret,publicKey,peer:request.publicKey,channel:channelKey,
       cursor:0,acknowledged:0,stock:!!body.stock,gifts:!!body.gifts}),now())] : [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,?,?,?,?,?,?)")
     .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, channelKey)];
+  if(stage) statements.push(guardStage(db));
   if (!desktop) statements.push(db.prepare(`INSERT INTO global_settings(key,value) VALUES('catalogVersion','1')
     ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT)`));
   // Freeze the set of manual entries at cutover. A later web write must never

@@ -126,6 +126,7 @@ async function renderExchange_(app) {
         const summary=await ask("assess");
         analysis.replaceChildren();
         node("h3","Business time zone — "+summary.zone,analysis);
+        for(const problem of summary.conflicts || []) node("p",problem,analysis);
         metrics(analysis,summary.counts);
         node("h3","Financial and inventory totals",analysis);
         metrics(analysis,summary.totals);

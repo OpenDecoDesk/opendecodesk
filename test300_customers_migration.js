@@ -303,7 +303,12 @@ function checkRules(d1, built) {
       db.q("PRAGMA index_list(orders)").filter(i => i.name === "idx_orders_customer")[0].unique === 0));
   const customerIndexes = (db) => JSON.stringify(db.q("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'customers' AND sql IS NOT NULL ORDER BY name").map(r => r.name));
   ok("customers have that one index and no other, in both", customerIndexes(empty) === '["idx_customers_email"]' && customerIndexes(fresh) === customerIndexes(empty));
-  ok("neither database has a trigger on customers", [empty, fresh].every(db => db.q("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'customers'").length === 0));
+  const customerTriggers = db => db.q("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='customers' ORDER BY name");
+  ok("0108 alone adds no customer triggers", customerTriggers(empty).length === 0);
+  const expected = ["delete","insert","update"].map(op=>"exchange_pause_customers_"+op);
+  ok("fresh and fully migrated databases have only the same three migration pause triggers",
+    JSON.stringify(customerTriggers(fresh).map(t=>t.name)) === JSON.stringify(expected) &&
+    JSON.stringify(customerTriggers(fresh)) === JSON.stringify(customerTriggers(latest)));
 
   // ---------------------------------------------------------------- the rules, on each kind of database
   checkRules(d1, "after the migration ran on a database with orders");

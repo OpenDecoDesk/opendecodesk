@@ -52,6 +52,37 @@ export async function reconcile(db,local=false) {
     (SELECT COUNT(*) FROM estimates e WHERE 1 ${local?"AND "+linked("quote","e.id"):""}) AS quotes,
     (SELECT COUNT(*) FROM design_verifications v JOIN sales USING(orderId)) AS proofs`).first();
 }
+// Reuse the same checks for analysis, the encrypted report and the write
+// transaction. An invalid reference must never leave a shop locked for export.
+const customerScope=`SELECT customerId FROM estimates UNION SELECT customerId FROM orders
+  WHERE isTest=0 AND (net30=1 OR net30HeldAt IS NOT NULL)`;
+const sourceProblems=`
+  SELECT 'Review stock for '||r.orgId||' / '||r.productId AS problem FROM ready_to_ship r
+    LEFT JOIN orgs g ON g.orgId=r.orgId WHERE r.quantity<>0 AND (r.quantity<0 OR g.orgId IS NULL)
+  UNION ALL SELECT 'Review missing dependencies on quote '||e.number FROM estimates e
+    LEFT JOIN customers c ON c.id=e.customerId LEFT JOIN orgs g ON g.orgId=e.orgId
+    LEFT JOIN orders o ON o.orderId=e.orderId
+    WHERE c.id IS NULL OR g.orgId IS NULL OR (e.orderId IS NOT NULL AND o.orderId IS NULL)
+  UNION ALL SELECT 'Review gift ledger record #'||l.id FROM gift_card_ledger l
+    LEFT JOIN gift_cards g ON g.id=l.cardId LEFT JOIN order_payments p ON p.id=l.paymentId
+    LEFT JOIN orders o ON o.orderId=p.orderId
+    WHERE g.id IS NULL OR (l.paymentId IS NOT NULL AND o.orderId IS NULL)
+  UNION ALL SELECT 'Review missing gift card on order '||p.orderId FROM order_payments p
+    JOIN orders o USING(orderId) LEFT JOIN gift_cards g ON g.id=p.giftCardId
+    WHERE o.isTest=0 AND p.giftCardId IS NOT NULL AND g.id IS NULL
+  UNION ALL SELECT 'Review missing shop or lines for '||o.orderId FROM orders o
+    LEFT JOIN orgs g ON g.orgId=o.orgId WHERE o.isTest=0 AND
+      (g.orgId IS NULL OR NOT EXISTS(SELECT 1 FROM order_items i WHERE i.orderId=o.orderId))
+  UNION ALL SELECT 'Wait for active card checkout on order '||s.orderId FROM checkout_sessions s
+    JOIN orders o USING(orderId) WHERE o.paid=0 AND o.voidedAt IS NULL AND o.isTest=0 AND datetime(s.expiresAt)>datetime('now')`;
+export async function sourceConflicts(db) {
+  return (await rows(db,sourceProblems+" LIMIT 25")).map(r=>r.problem);
+}
+export function guardStage(db) {
+  // The NOT NULL constraint rolls back the pause if a concurrent edit
+  // introduced a new conflict between validation and the write batch.
+  return db.prepare(`UPDATE exchange_stage SET exported=NULL WHERE id=1 AND EXISTS(${sourceProblems})`);
+}
 export async function assessment(db) {
   const counts=await db.prepare(`SELECT
     (SELECT COUNT(*) FROM orgs) shops,(SELECT COUNT(*) FROM products) products,
@@ -65,12 +96,12 @@ export async function assessment(db) {
     (SELECT COUNT(*) FROM order_item_files) attachments,
     (SELECT COUNT(*) FROM checkout_sessions JOIN orders USING(orderId) WHERE isTest=0 AND paid=0 AND voidedAt IS NULL AND datetime(expiresAt)>datetime('now')) activeCheckouts,
     (SELECT COUNT(*) FROM closed_periods) closedMonths`).first();
-  return {counts,totals:await reconcile(db),zone:await termsZone_(db),terms:await getTerms(db)};
+  return {counts,conflicts:await sourceConflicts(db),totals:await reconcile(db),zone:await termsZone_(db),terms:await getTerms(db)};
 }
 
 export const beforeSales=[
   "SELECT 'manifest','1'",
-  "SELECT 'customer',id FROM customers WHERE id IN (SELECT customerId FROM estimates UNION SELECT customerId FROM orders WHERE isTest=0 AND (net30=1 OR net30HeldAt IS NOT NULL))",
+  `SELECT 'customer',id FROM customers WHERE id IN (${customerScope})`,
   "SELECT 'gift',id FROM gift_cards"
 ];
 export const afterSales=[
@@ -91,9 +122,29 @@ export async function migrationPage(db,refs,ids) {
     ledger:await pick("ledger","gift_card_ledger",ledger),
     proofs:refs("order").length ? await rows(db,`SELECT ${proof} FROM design_verifications WHERE orderId IN (${list}) ORDER BY rowid`,ids) : []
   };
+  // Test orders and their payments never travel. Retain the independent
+  // quote and liability history, without dangling desktop IDs.
+  if(m.quotes.length || m.ledger.length) {
+    const testIds=new Set((await rows(db,`SELECT orderId FROM orders WHERE isTest=1 AND orderId IN (${list})`,
+      JSON.stringify([...m.quotes,...m.ledger].map(r=>r.orderId)))).map(o=>o.orderId));
+    const testPayments=new Set((await rows(db,`SELECT p.id FROM order_payments p JOIN orders o USING(orderId)
+      WHERE o.isTest=1 AND p.id IN (${list})`,JSON.stringify(m.ledger.map(r=>r.paymentId)))).map(p=>p.id));
+    for(const q of m.quotes) if(testIds.has(q.orderId)) {
+      q.orderId=null;
+      q.testLink=true;
+    }
+    for(const l of m.ledger) {
+      if(testIds.has(l.orderId)) l.orderId="";
+      if(testPayments.has(l.paymentId)) {
+        l.paymentId=null;
+        l.testLink=true;
+      }
+    }
+  }
   if(refs("manifest").length) {
     m.audit=await assessment(db);
     const a=m.audit;
+    a.customers=await rows(db,`SELECT id,name,company,email FROM customers WHERE email<>'' AND id IN (${customerScope})`);
     a.ids=(await rows(db,"SELECT orderId FROM orders WHERE isTest=0")).map(o=>o.orderId);
     a.external=(await rows(db,`SELECT p.externalRef FROM order_payments p JOIN orders o USING(orderId)
       WHERE o.isTest=0 AND p.externalRef<>'' AND p.externalRef NOT LIKE 'gcpay:%'`)).map(p=>p.externalRef);
@@ -122,7 +173,12 @@ export async function importMigration(ctx) {
   const {db,m,add,insert,link,mapped,report,warnings,body,period}=ctx;
   const a=m.audit;
   if(a) {
-    const conflicts=[];
+    const conflicts=[...(a.conflicts || [])];
+    const mismatches=await rows(db,`SELECT json_extract(j.value,'$.id') id FROM json_each(?) j
+      JOIN customers c ON c.email=json_extract(j.value,'$.email') AND c.mergedIntoId IS NULL
+      WHERE c.name<>json_extract(j.value,'$.name') OR c.company<>json_extract(j.value,'$.company')`,
+      JSON.stringify(a.customers||[]));
+    for(const c of mismatches) conflicts.push("Customer email conflict for source customer #"+c.id+". Review both profiles.");
     async function collision(sql,items,label) {
       const hits=await rows(db,sql,JSON.stringify(items));
       if(hits.length) conflicts.push(label+" ("+hits.length+"). Review "+hits.slice(0,5).map(r=>r.id).join(", ")+".");
@@ -134,7 +190,6 @@ export async function importMigration(ctx) {
     await collision(`SELECT externalRef id FROM account_transfers WHERE externalRef IN (${list})`,a.payoutRefs,"Overlapping payouts");
     await collision(`SELECT id FROM gift_cards WHERE code IN (${list})`,a.giftCodes,"Overlapping gift cards");
     if(a.months.some(m=>!/^\d{4}-\d{2}$/.test(m))) conflicts.push("Review invalid accounting dates on the web.");
-    if(a.counts.activeCheckouts) conflicts.push("Wait for active card checkouts to finish.");
     if(a.zone!==await termsZone_(db)) conflicts.push("Match the web business time zone ("+a.zone+") on desktop.");
     if(a.counts.termsOrders && a.terms.startsAt!==(await getTerms(db)).startsAt)
       conflicts.push("Set desktop terms to start at "+a.terms.startsAt+" to preserve due dates.");
@@ -190,6 +245,7 @@ export async function importMigration(ctx) {
   for(const q of m.quotes) {
     const orgId=await mapped("shop",q.orgId),customerId=await mapped("customer",q.customerId);
     check(orgId&&customerId&&(!q.orderId||await mapped("order",q.orderId)),"Review missing dependencies on quote "+q.number);
+    if(q.testLink) warnings.push("Quote "+q.number+" retained without its test order link.");
     insert("estimates",quote,{...q,orgId,customerId});
     remember("quote",q.id,"estimates");
     for(const l of m.lines.filter(l=>l.estimateId===q.id)) {
@@ -202,6 +258,7 @@ export async function importMigration(ctx) {
   for(const r of m.ledger) {
     const cardId=await mapped("gift",r.cardId),paymentId=r.paymentId==null?null:await mapped("payment",r.paymentId);
     check(cardId&&(r.paymentId==null||paymentId),"Review gift ledger record #"+r.id+" and its payment.");
+    if(r.testLink) warnings.push("Gift ledger record #"+r.id+" retained without its test payment link.");
     period(r.at);
     insert("gift_card_ledger",ledger,{...r,cardId,paymentId});
   }

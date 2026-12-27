@@ -2074,10 +2074,16 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "hybridExchange") {
     const denied = await requireAdmin(env, host, body.key, request, "Only an administrator can exchange records.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (body.op === "pair" && !isDesktopEdition(env) && (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET ||
-        catalogData.globalSettings?.enabledPayments?.card === false ||
-        Object.values(catalogData.orgs || {}).some(o => o.ready && o.enabledPayments?.card === false)))
-      return jsonResponse({ status:"error", message:"Configure Stripe checkout and webhooks and enable card payments on every open shop before pairing." }, 400);
+    if (body.op === "pair" && !isDesktopEdition(env)) {
+      const steps = [];
+      if (!env.STRIPE_SECRET_KEY) steps.push("Configure Stripe checkout (STRIPE_SECRET_KEY).");
+      if (!env.STRIPE_WEBHOOK_SECRET) steps.push("Configure Stripe webhooks (STRIPE_WEBHOOK_SECRET).");
+      if (catalogData.globalSettings?.enabledPayments?.card === false) steps.push("Enable card payments in Global settings.");
+      const shops = Object.entries(catalogData.orgs || {}).filter(([,o]) => o.ready && o.enabledPayments?.card === false)
+        .map(([id,o]) => o.name || id);
+      if (shops.length) steps.push("Enable card payments for " + shops.join(", ") + ".");
+      if (steps.length) return jsonResponse({ status:"error", message:"Before pairing, complete the following steps. " + steps.join(" ") }, 400);
+    }
     try {
       const result = await exchange(env, body, adminActor(request));
       if (body.op === "pair") invalidateCatalogVersionCache();

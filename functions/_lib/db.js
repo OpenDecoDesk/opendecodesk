@@ -4636,8 +4636,11 @@ export async function confirmNet30Hold(db, orderId, { hash = null } = {}) {
 export async function refuseNet30Hold(db, orderId) {
   let r;
   try {
+    // A paired sale's checkout choice is immutable across imports.
+    const keepMethod = await exchangeSide(db) === "desktop" &&
+      await db.prepare("SELECT 1 FROM exchange_links WHERE kind='collection' AND local=?").bind(orderId).first();
     r = await db.prepare(`UPDATE orders SET net30HeldAt = NULL, net30ConfirmHash = '', net30ConfirmSentAt = NULL, poNumber = '', poTypedAt = NULL,
-        paymentMethod = CASE WHEN paymentMethod = 'Net 30' THEN '' ELSE paymentMethod END
+        paymentMethod = CASE WHEN paymentMethod = 'Net 30' AND ${keepMethod ? 0 : 1} THEN '' ELSE paymentMethod END
       WHERE orderId = ? AND net30HeldAt IS NOT NULL AND net30 = 0`).bind(String(orderId || "")).run();
   } catch (e) { if (noNet30HoldYet_(e)) return { error: NET30_HOLD_NOT_READY_ }; throw e; }
   return tookRow_(r) ? { ok: true } : { already: true };

@@ -33,7 +33,7 @@ const {createD1}=require("./testlib/d1-shim");
   shop.d1._raw.exec("DELETE FROM ready_to_ship");
   const online=await pair();
   assert.equal(online.status,200,online.body.message);
-  const card=shop.order(1,{paymentMethod:"Card",items:[shop.line(0)]});
+  const card=shop.order(1,{paymentMethod:"Card",paid:true,paidAt:"today",items:[shop.line(0)]});
   const order=await shop.shop(card);
   assert.equal(order.status,200,order.body.message);
   const {orderId}=card;
@@ -49,7 +49,16 @@ const {createD1}=require("./testlib/d1-shim");
     assert.equal(preview.summary.totals.sales,amount);
     return local("import",{...data,confirm:preview.summary.packageId});
   }
+  const pending=await shop.stripeEvent("checkout.session.completed",{id:"cs_"+orderId,payment_status:"unpaid",
+    amount_total:amount,payment_intent:"pi_"+orderId,metadata:{orderId,orgId:"club"}});
+  assert.equal(pending.status,200);
+  assert.equal(shop.d1.q("SELECT paid FROM orders WHERE orderId=?",orderId)[0].paid,0);
+  assert.equal(shop.d1.q("SELECT * FROM order_payments WHERE orderId=?",orderId).length,0);
+  // A stale paid flag without a processor receipt must never settle the desktop order.
+  shop.d1._raw.run("UPDATE orders SET paid=1,paidForWork=1 WHERE orderId=?",[orderId]);
   const first=await transfer(0);
+  assert.equal(DB.q("SELECT paidForWork FROM orders")[0].paidForWork,0);
+  shop.d1._raw.run("UPDATE orders SET paid=0,paidForWork=0 WHERE orderId=?",[orderId]);
   assert.equal(DB.q("SELECT paid FROM orders")[0].paid,0);
   const paid=await shop.stripeEvent("checkout.session.completed",{id:"cs_"+orderId,payment_status:"paid",
     amount_total:amount,payment_intent:"pi_"+orderId,metadata:{orderId,orgId:"club"}});

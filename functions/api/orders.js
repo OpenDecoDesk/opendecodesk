@@ -2084,8 +2084,25 @@ async function handleOrdersPost_(context, listBefore = null) {
         audit({ orgId: null, orderId: null, action: "hybrid." + body.op, detail: { packageId: result.summary?.packageId, through: result.summary?.through } });
       return jsonResponse({ status: "ok", ...result });
     } catch (error) {
-      return jsonResponse({ status: "error", message: error.exchange ? error.message :
-        "Exchange failed. Check the file, installation version and pairing, then check the latest receipt before retrying." }, 400);
+      if (error?.exchange) return jsonResponse({ status:"error", message:error.message }, 400);
+      // Only report known operations and error categories. SQL errors can include customer data.
+      const step = new Map([
+        ["assess","Migration analysis"], ["plan","Migration report"], ["stage","Starting migration"],
+        ["inspectFiles","Attachment check"], ["pair","Pairing"], ["status","Reading exchange status"],
+        ["preview","File preview"], ["export","Web export"], ["import","Desktop import"],
+        ["return","Desktop receipt export"], ["accept","Applying the desktop receipt"], ["sync","Automatic exchange"]
+      ]).get(body.op) || "Exchange";
+      const detail = String(error?.message || "");
+      const reason = /too many terms in compound SELECT|too many SQL variables/i.test(detail)
+        ? "A query exceeded the database limit. Update this installation before retrying."
+        : /no such (table|column)|has no column named/i.test(detail)
+        ? "The database is missing a required update. Check migrations on this installation."
+        : /D1_ERROR|SQLITE_|constraint failed/i.test(detail)
+        ? "The database could not complete this step. Check the installation’s database status."
+        : "Check the installation versions and pairing.";
+      const next = ["assess","plan","preview","inspectFiles"].includes(body.op) ? " No changes were made."
+        : " Refresh exchange status and check the latest receipt before retrying.";
+      return jsonResponse({status:"error", message:step+" failed. "+reason+next},400);
     }
   }
   // Read-only board polling should not pay for another query.
@@ -2095,7 +2112,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     ? (listBefore?.splitSide ?? await exchangeSide(env.DB)) : "";
   if (splitSide === "web" && needsOwner)
     return forbidden_("Managed on the paired desktop. Open the desktop app to work with these records.");
-  if (splitSide === "web" && !body.action && (!["Card","Venmo","Zelle","Check","Pay later"].includes(body.paymentMethod) || giftCardsOf_(body).cards?.length))
+  if (splitSide === "web" && !body.action && (!["Card","Venmo","Zelle","Check","Pay later","Net 30"].includes(body.paymentMethod) || giftCardsOf_(body).cards?.length))
     return forbidden_("Choose an available payment method or Pay later.");
 
   // Features: the switches arrive with the cached catalog (no extra read). Anything but an explicit
@@ -12591,7 +12608,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if(!exchangeGift) return forbidden_("This shop does not accept gift card requests.");
   }
   if (splitSide === "web" && paymentMethod !== "Pay later") {
-    const key = paymentMethod.toLowerCase();
+    const key = paymentMethod === "Net 30" ? "net30" : paymentMethod.toLowerCase();
     if (catalogData.globalSettings?.enabledPayments?.[key] === false || orgRow.enabledPayments?.[key] === false ||
         (key === "card" && (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET)))
       return forbidden_("That payment method is unavailable. Refresh the shop or choose Pay later.");
@@ -12647,6 +12664,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const checkoutToken = splitSide === "web" && paymentMethod !== "Card" ? undefined : await signOrderToken(env, orderId);
     // A code used on it: the same discount, total and what's still owed the first answer gave.
     const withCode = prior.discountCode ? { discount: prior.discountAmount, discountCode: prior.discountCode, discountCodes: prior.discountCodes || [], total: prior.effectiveTotal, owed: prior.balanceDue } : {};
+    if (prior.net30HeldAt) Object.assign(withCode, { net30: true, net30Held: true });
     // Gift cards already spent on it: what is still to pay is the first answer's too (the card step is skipped when nothing is).
     if (Number(prior.amountReceived) > 0 && !prior.discountCode) Object.assign(withCode, { owed: prior.balanceDue, paid: !!prior.paid });
     try { withCode.emailOn = typeof emailCanSend === "function" ? await emailCanSend(env) : true; } catch (_) { withCode.emailOn = true; }   // as the first answer
@@ -12937,7 +12955,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     const po = poNumberOf_(body.poNumber);
     if (po.error) return jsonResponse({ status: "error", message: po.error }, 400);
     if (!(await net30ShopOn_(orgRow)) || !(await net30HoldReady(env.DB))) return jsonResponse({ status: "error", message: NET30_NOT_AVAILABLE_MSG_ }, 400);
-    net30Hold = { customer: await net30CustomerFor_(env.DB, contact) };
+    // The paired desktop alone reviews credit. Never send an online approval link.
+    net30Hold = { customer: splitSide === "web" ? null : await net30CustomerFor_(env.DB, contact) };
     order.paymentMethod = "Net 30";
     order.net30Held = true;
     if (po.value) order.poNumber = po.value;

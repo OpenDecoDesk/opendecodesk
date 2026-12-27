@@ -32,10 +32,10 @@ const { countD1, startWorker } = require("./testlib/query-count");
   const methods = async () => (await ok(shop.shop(undefined,{path:"/api/catalog",method:"GET"}))).catalog.enabledPayments;
   assert.deepEqual(await methods(),["Venmo","Zelle","Check","Pay later"]);
   const make = paymentMethod => shop.order(1,{paymentMethod,items:[shop.line(0)]});
-  for (const method of ["Card","Net 30","Cash","unknown"]) assert.equal((await shop.shop(make(method))).status,403);
+  for (const method of ["Card","Cash","unknown"]) assert.equal((await shop.shop(make(method))).status,403);
   const ids = {};
   for (const method of ["Venmo","Zelle","Check","Pay later"]) {
-    const order = make(method);
+    const order = {...make(method),paid:true,paidForWork:true,paidAt:"today",net30:true,payOnDelivery:true};
     ids[method] = order.orderId;
     const result = await ok(shop.shop(order));
     assert.ok(!result.checkoutToken);
@@ -63,9 +63,13 @@ const { countD1, startWorker } = require("./testlib/query-count");
     assert.equal((await local("import",data)).duplicate,true);
     return r.cursor;
   };
+  // A web status alone is not a receipt, even on first import.
+  d1._raw.run("UPDATE orders SET paid=1,paidAt='2026-01-01',paidForWork=1 WHERE orderId=?",[orderId]);
   const cursor=await transfer(0);
   const get = id => DB.q("SELECT * FROM orders WHERE orderId=?",id)[0];
   assert.equal(get(orderId).paid,0);
+  assert.ok(!get(orderId).paidAt && !get(orderId).paidForWork);
+  d1._raw.run("UPDATE orders SET paid=0,paidAt=NULL,paidForWork=0 WHERE orderId=?",[orderId]);
   assert.equal(get(orderId).paymentMethod,"Venmo");
   assert.equal(DB.q("SELECT * FROM order_payments").length,0);
   assert.throws(()=>DB._raw.run("UPDATE orders SET paid=1 WHERE orderId=?",[card.orderId]),/online shop/);
@@ -138,6 +142,8 @@ const { countD1, startWorker } = require("./testlib/query-count");
     WHEN NEW.paid=1 BEGIN SELECT RAISE(ABORT,'Simulated payment refresh failure'); END;`);
   const failed=await send({action:"hybridExchange",op:"import",file:changed.file,confirm:changed.summary.packageId});
   assert.notEqual(failed.status,200);
+  assert.match(failed.body.message,/Desktop import failed.*latest receipt/);
+  assert.doesNotMatch(failed.body.message,/Simulated payment refresh failure/);
   assert.equal((await local("status")).cursor,repaired);
   assert.equal(get(id).paid,0);
   assert.ok(get(id).totalCents>Math.round(partial.amount*100));
@@ -155,8 +161,57 @@ const { countD1, startWorker } = require("./testlib/query-count");
   await web("accept",{file:(await local("return",{after:(await web("status")).cursor})).file});
   assert.equal(d1.q("SELECT paid FROM orders WHERE orderId=?",id)[0].paid,1);
   assert.equal(d1.q("SELECT * FROM order_payments").length,0);
-  d1._raw.exec(`UPDATE orgs SET enabledPayments='{"venmo":false,"card":false}' WHERE orgId='club'`);
+  d1._raw.exec('DELETE FROM rate_limits');
+  // Desktop approval, rejection and payment while held are separate decisions.
+  const catalog = async () => (await ok(shop.shop(undefined,{path:"/api/catalog",method:"GET"}))).catalog;
+  assert.equal((await catalog()).net30Offered,true);
+  assert.equal((await catalog()).hybridWeb,true);
+  const held=[];
+  const onlineOrder = id => d1.q("SELECT * FROM orders WHERE orderId=?",id)[0];
+  for (const poNumber of ["PO-12","PO-13",""]) {
+    const body={...make("Net 30"),poNumber,paid:true,paidForWork:true,net30:true,poAcceptedAt:"today",payOnDelivery:true};
+    held.push(body.orderId);
+    for(let n=0;n<2;n++){
+      const saved=await ok(shop.shop(body));
+      assert.equal(saved.net30Held,true);
+      assert.ok(!saved.checkoutToken);
+    }
+    const row=onlineOrder(body.orderId);
+    assert.ok(row.net30HeldAt && !row.net30ConfirmHash);
+    assert.ok(!row.paid && !row.paidForWork && !row.net30 && !row.poAcceptedAt && !row.payOnDelivery);
+  }
+  const [approved,refused,early]=held;
+  for(const action of ["confirmNet30Hold","refuseNet30Hold","confirmNet30Order"])
+    assert.equal((await shop.admin({action,orderId:approved})).status,403);
+  const syncTerms=async()=>{
+    const pkg=await web("export",{after:(await local("status")).cursor});
+    await local("import",{file:pkg.file,confirm:pkg.summary.packageId});
+  };
+  await syncTerms();
+  for (const id of held) assert.ok(get(id).net30HeldAt && !get(id).paid && !get(id).net30);
+  assert.equal(get(approved).poNumber,"PO-12");
+  await shop.db.setGlobalSettings(DB,{enabledPayments:{net30:true}});
+  await ok(send({action:"confirmNet30Hold",orderId:approved}));
+  await ok(send({action:"acceptOrderPo",orderId:approved,seenPo:"PO-12"}));
+  assert.ok(get(approved).net30 && get(approved).poAcceptedAt && !get(approved).paid);
+  await ok(send({action:"refuseNet30Hold",orderId:refused}));
+  assert.ok(!get(refused).net30HeldAt && !get(refused).paid && !get(refused).poNumber);
+  for(const id of [early,approved]){
+    await ok(send({...pay,orderId:id,method:"check",amount:get(id).totalCents/100,requestId:"terms-"+id}));
+    assert.ok(get(id).paid && !get(id).net30HeldAt);
+    assert.equal(onlineOrder(id).paid,0);
+  }
+  await web("accept",{file:(await local("return",{after:(await web("status")).cursor})).file});
+  for(const id of [early,approved]) assert.equal(onlineOrder(id).paid,1);
+  assert.equal(onlineOrder(refused).paid,0);
+  assert.equal(d1.q("SELECT * FROM order_payments").length,0);
+  d1._raw.exec("UPDATE orders SET customerName=customerName WHERE paymentMethod='Net 30'");
+  await syncTerms();
+  assert.ok(get(approved).paid && get(approved).poAcceptedAt && !get(refused).net30HeldAt);
+  d1._raw.exec(`UPDATE orgs SET enabledPayments='{"venmo":false,"card":false,"net30":false}' WHERE orgId='club'`);
   await shop.db.publishShop(d1,"club","test");
+  assert.equal((await catalog()).net30Offered,false);
+  assert.equal((await shop.shop(make("Net 30"))).status,403);
   await shop.db.setGlobalSettings(d1,{enabledPayments:{zelle:false}});
   assert.deepEqual(await methods(),["Check","Pay later"]);
   for (const method of ["Venmo","Zelle","Card"]) assert.equal((await shop.shop(make(method))).status,403);

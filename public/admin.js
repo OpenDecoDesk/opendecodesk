@@ -6289,6 +6289,8 @@ function showNet30Hold_(o, orgId, canEdit){
   const orderId = o.orderId;
   const sent = o.net30ConfirmSentAt
     ? `A confirm link was emailed to the address on the customer's record ${escapeHtml(adminDateTime_(o.net30ConfirmSentAt))}; it works for 7 days. It hasn't been used yet.`
+    : typeof splitEdition_ !== "undefined" && splitEdition_ === "desktop" && o.source === "web"
+    ? "Review this request on desktop. Verify the customer using contact details you already trust. Confirming terms leaves the order unpaid."
     : "No confirm link was emailed: email isn't set up, the link couldn't be sent, or this email isn't on a customer record allowed Net 30. Check with the customer (by a phone number or address you already have, not one from this order) before you confirm.";
   const facts = [
     `<div><strong>Awaiting confirmation</strong> — asked for Net 30 at checkout ${escapeHtml(adminDateTime_(o.net30HeldAt))} with ${escapeHtml(o.contact || "no email")}.</div>`,

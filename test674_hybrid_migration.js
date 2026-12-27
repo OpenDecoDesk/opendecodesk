@@ -186,7 +186,7 @@ async function migrate(connected) {
       VALUES('${id}','shop','Customer','','2026-04-01',1000,1000,'Card',1);
       INSERT INTO order_items(orderId,orgId,productId,name,type,qty,unitPriceCents,lineTotalCents)
       VALUES('${id}','shop','tee','Tee','shirt',2,500,1000);
-      INSERT INTO order_payments(orderId,amountCents,method,receivedAt) VALUES('${id}',1000,'card','2026-04-01');`);
+      INSERT INTO order_payments(orderId,amountCents,method,receivedAt,externalRef) VALUES('${id}',1000,'card','2026-04-01','pi_${id}');`);
   }
   await transfer();
   assert.equal(d.one("SELECT SUM(fromStock) n FROM order_items WHERE orderId LIKE 'SALE%'").n,1);

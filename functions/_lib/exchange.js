@@ -217,8 +217,10 @@ async function makePackage(env, pair, body) {
   const byOrder = " WHERE orderId IN (" + links + ")";
   data.requests = await rows(db,"SELECT requestId,orderId,message,createdAt FROM exchange_requests WHERE requestId IN ("+links+")", JSON.stringify(refs("request")));
   const extended=pair.staged || !!await db.prepare("SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='web'").first();
-  if(extended) data.v4=true;
-  data.orders = await rows(db, "SELECT " + (extended ? termsFields+",customerId," : "") + order + "," + initial + "," + collectionColumn + " FROM orders" + byOrder + " AND isTest=0", ids);
+  data.orders = await rows(db, "SELECT " + termsFields + "," + (extended ? "customerId," : "") + order + "," + initial + "," + collectionColumn + " FROM orders" + byOrder + " AND isTest=0", ids);
+  // Quick pairs also need the PO and pending hold.
+  if (extended || data.orders.some(o => o.paymentMethod === "Net 30" && o.desktopCollection)) data.v4=true;
+  else for (const o of data.orders) for (const field of fields(termsFields)) delete o[field];
   // Filter dependent rows through the exported non-test headers as well.
   ids = JSON.stringify(data.orders.map(o=>o.orderId));
   if(extended && !pair.staged) data.giftRequests=await rows(db,
@@ -244,7 +246,7 @@ async function makePackage(env, pair, body) {
     JOIN accounts a ON a.id=t.fromAccountId WHERE t.externalRef IN (${links})`, JSON.stringify(refs("payout")));
   const products = refs("product").map(s => JSON.parse(s));
   for (const i of data.items) if (i.productId) products.push([i.orgId,i.productId]);
-  data.products = await rows(db, `SELECT ${product}${extended?",configurable":""} FROM products WHERE (orgId,productId) IN
+  data.products = await rows(db, `SELECT ${product}${data.v4?",configurable":""} FROM products WHERE (orgId,productId) IN
     (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`, JSON.stringify(products));
   data.shops = await rows(db, `SELECT ${shop} FROM orgs WHERE orgId IN (${links})`,
     JSON.stringify([...refs("shop"), ...products.map(p=>p[0]), ...data.products.map(p=>p.globalSource).filter(Boolean), ...data.orders.map(o=>o.orgId)]));
@@ -394,15 +396,23 @@ async function receive(env, pair, body, actor) {
   report.newPayments = 0;
   report.newPayouts = 0;
   const historicalOrders = new Set(d.payments.filter(p=>p.historical).map(p=>p.orderId));
+  const cardReceipts = new Set(d.payments.filter(p => p.method === "card" && p.kind === "payment" &&
+    p.externalRef && p.amountCents > 0 && !p.voidedAt).map(p => p.orderId));
   const collections = new Set(), refreshCollections = new Set();
   for (const o of d.orders) {
     const local = shops.get(o.orgId);
     if (o.desktopCollection) {
-      check((d.v4 && (o.net30 || o.payOnDelivery || o.net30HeldAt || o.paymentMethod==="Cash")) || historicalOrders.has(o.orderId) || ["Venmo","Zelle","Check","Pay later"].includes(o.paymentMethod), "Unexpected collection method on " + o.orderId);
+      check((d.v4 && (o.net30 || o.payOnDelivery || o.net30HeldAt || o.paymentMethod==="Cash" || o.paymentMethod==="Net 30")) || historicalOrders.has(o.orderId) || ["Venmo","Zelle","Check","Pay later"].includes(o.paymentMethod), "Unexpected collection method on " + o.orderId);
       collections.add(o.orderId);
     }
     check(local && d.items.some(i=>i.orderId===o.orderId), "Missing shop or lines for " + o.orderId);
     const prior = await db.prepare("SELECT *, " + collectionColumn + " FROM orders WHERE orderId=?").bind(o.orderId).first();
+    // Neither a returned desktop status nor an unconfirmed card checkout is a receipt.
+    // Existing collection orders retain their desktop flags in the update path below.
+    if (!d.migration && !historicalOrders.has(o.orderId) &&
+        (o.desktopCollection || (o.paymentMethod === "Card" && !cardReceipts.has(o.orderId)))) {
+      Object.assign(o,{paid:0,paidAt:null,paidForWork:0});
+    }
     if (!prior) {
       period(o.placedAt);
       for (const date of [o.shippedAt,o.completedAt]) if (date) period(date);

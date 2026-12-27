@@ -53,7 +53,9 @@ async function install(desktop) {
   online.db._raw.exec(`
     INSERT INTO orgs(orgId,subdomain,name,createdAt,updatedAt) VALUES('club','club','Club','t','t');
     INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,totalCents,subtotalCents) VALUES('WEB1','club','Pat','','2026-03-18',500,500);
-    INSERT INTO order_items(orderId,orgId,name,type,lineTotalCents,unitPriceCents) VALUES('WEB1','club','Scarf','shirt',500,500);`);
+    INSERT INTO order_items(orderId,orgId,name,type,lineTotalCents,unitPriceCents) VALUES('WEB1','club','Scarf','shirt',500,500);
+    INSERT INTO order_payments(orderId,amountCents,method,receivedAt,accountId) VALUES('WEB1',100,'cash','2026-03-18',4);
+    INSERT INTO checkout_sessions VALUES('WEB1','cs_web',400,'t','t');`);
   await local.click("Prepare pairing file");
   assert.match(local.app.textContent,/Confirm the ownership/);
   local.input("checkbox").checked=true;
@@ -92,6 +94,8 @@ async function install(desktop) {
   local.input("text").value=online.code();
   await local.click("Preview import");
   assert.match(local.app.textContent,/1 new orders/);
+  assert.match(local.app.textContent,/1 historical non-card/);
+  assert.match(local.app.textContent,/cash → Cash on hand/);
   await local.click("Import and record receipt");
   assert.match(local.app.textContent,/position 2/);
   local.select(pkg);

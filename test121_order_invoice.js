@@ -421,4 +421,23 @@ const plain = (html) => String(html || "").replace(/<[^>]+>/g, " ").replace(/&am
   await settle(() => /Balance due/.test(txt()));
   console.log("with tax on top the page shows a Sales tax line in the totals, not 'Includes':", /Subtotal \$50\.00 Sales tax \(6% CO\) \$3\.00 Total \$53\.00/.test(txt()) && !/Includes sales tax/.test(txt()));
   console.log("the local sale form has an 'Email the customer an invoice' box, wired to send one after recording:", /id="lsInvoice"/.test(adminJs) && /sendInvoice: wantsInvoice/.test(adminJs) && /sendInvoice_\(orgId, data\.orderId/.test(adminJs));
+  // An old link remains readable after pairing. Only status comes back from desktop.
+  const assert = require("node:assert/strict");
+  d1._raw.run("INSERT INTO order_payments(orderId,amountCents,method,receivedAt) VALUES(?,1000,'venmo','2026-03-18')",[E1]);
+  d1._raw.run("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial) VALUES(1,'web','w','x','y')");
+  d1._raw.run("INSERT INTO exchange_links(kind,remote,local,revision) VALUES('collection',?,?,0)",[E1,E1]);
+  assert.equal((await invPost({token:TE1,action:"setDelivery",deliveryOptionId:"pickup"})).status,409);
+  for (const paid of [0,1,0]) {
+    d1._raw.run("UPDATE orders SET paid=? WHERE orderId=?",[paid,E1]);
+    v = (await invGet(TE1)).body.invoice;
+    assert.deepEqual(v.payments,[]);
+    assert.equal(v.received,null);
+    assert.equal(v.balanceDue,paid ? 0 : null);
+    dom = await page("?invoice=" + TE1); w = dom.window; doc = w.document;
+    await settle(() => /Paid in full|shop verifies/.test(txt()));
+    assert.match(txt(),paid ? /Paid in full/ : /shop verifies payments directly/);
+    assert.doesNotMatch(txt(),/Paid so far|Balance due|Pay .* by card|Zelle|payable to|We received/);
+    assert.equal(doc.querySelector("#invPayCard,#invPayVenmo,input[name=invDelivery]"),null);
+    w.close();
+  }
 })().catch(e => { console.error(e); console.log("test121 ran to the end without crashing: false"); process.exitCode = 1; });

@@ -899,7 +899,7 @@ function invDraw_(){
   // guaranteed — at the top and again by the pay buttons. Once it's paid in full there's nothing to warn about.
   const longDay = (day) => { const d = new Date(String(day) + "T12:00:00Z"); return isNaN(d) ? String(day || "") : d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }); };
   let rushHtml = "", rushShort = "";
-  if (v.rushRequested && v.rushPayBy && !(v.paid && !v.rushFeePending)) {
+  if (!v.desktopCollection && v.rushRequested && v.rushPayBy && !(v.paid && !v.rushFeePending)) {
     const pay = longDay(v.rushPayBy), need = v.neededBy ? longDay(v.neededBy) : "";
     if (v.rushPayByPassed) {
       rushHtml = `<div class="inv-rush passed" role="alert"><b class="t">⚡ Rush order — the payment date has passed</b>
@@ -959,6 +959,8 @@ function invDraw_(){
   let payHtml;
   if (v.paid) {
     payHtml = `<div class="inv-banner inv-ok" role="status"><b>Paid in full — thank you!</b>${v.received > 0 ? " We received " + invMoney_(v.received) + "." : ""}</div>`;
+  } else if (v.desktopCollection) {
+    payHtml = `<div class="inv-banner inv-wait" role="status">The shop verifies payments directly. If you’ve already paid, please don’t pay again. Contact the shop to confirm your balance.</div>`;
   } else {
     const due = invMoney_(v.balanceDue), wait = invNeedsChoice_();
     const how = [];
@@ -1009,12 +1011,12 @@ function invDraw_(){
         <tr class="inv-total"><td>Total</td><td class="num">${invMoney_(v.total)}</td></tr>
         ${giftRows}
         ${otherReceived > 0 ? `<tr><td>Paid so far</td><td class="num">−${invMoney_(otherReceived)}</td></tr>` : ""}
-        ${v.paid ? "" : `<tr class="inv-due"><td>Balance due</td><td class="num">${invMoney_(v.balanceDue)}</td></tr>`}
+        ${v.paid || v.desktopCollection ? "" : `<tr class="inv-due"><td>Balance due</td><td class="num">${invMoney_(v.balanceDue)}</td></tr>`}
       </tbody></table>
       ${taxNote}
       ${deliveryHtml}
       ${termsHtml}
-      <h2>${v.paid ? "Payment" : "Pay"}</h2>
+      <h2>${v.paid || v.desktopCollection ? "Payment" : "Pay"}</h2>
       ${payHtml}
     </div>`;
   invWire_();

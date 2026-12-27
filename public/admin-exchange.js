@@ -64,6 +64,8 @@ async function renderExchange_(app) {
     node("h2","Through position "+s.through,box);
     if(s.artworkOnly) node("p","This file stores artwork for upcoming orders. Continue with the next position to receive the order.",box);
     node("p",s.shops+" shops · "+s.products+" products · "+s.orders+" orders · "+s.payments+" payments and adjustments · "+s.files+" files",box);
+    if(s.historicalPayments) node("p",s.historicalPayments+" historical non-card entries in this snapshot, including any refunds and voids. Check account assignments on desktop.",box);
+    for(const mapping of s.accountMappings || []) node("p",mapping,box);
     if(s.newOrders!=null) node("p",s.newOrders+" new orders, "+s.newPayments+" new ledger entries and "+s.newPayouts+" new transfers.",box);
     node("p","Package totals in USD include previously imported records. Do not add totals across files.",box);
     const table=node("table",null,box);
@@ -84,7 +86,7 @@ async function renderExchange_(app) {
     if(!state.paired) {
       node("h2",desktop?"1. Prepare the desktop":"2. Connect the online shops");
       node("p","Back up both installations first. Pairing changes who can edit records. There is no automatic undo. Use made-to-order shops with matching business time zones and no shared gift cards. Finish pending proofs and close quotes first. Customer proof and quote links will be disabled.");
-      node("p","Stripe is optional. Card checkout needs both the Stripe key and webhook. Pay later, check, Venmo and Zelle orders arrive unpaid. Verify funds and record payments on desktop. Venmo and Zelle do not confirm payments automatically.");
+      node("p","Stripe is optional. Card checkout needs both the Stripe key and webhook. New Pay later, check, Venmo and Zelle orders arrive unpaid. Verify funds and record payments on desktop. Venmo and Zelle do not confirm payments automatically. Existing manual payments import once. Do not enter them again.");
       const request=!desktop && field("Desktop pairing file","file");
       const code=!desktop && field("Code shown on the desktop","text");
       const confirm=field("I have backups and approve the ownership change.","checkbox");

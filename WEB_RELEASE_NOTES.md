@@ -1,21 +1,25 @@
-# OpenDecoDesk web 2026.12.27.02
+# OpenDecoDesk web 2026.12.27.03
 
-What's new since 2026.12.27.01.
+What's new since 2026.12.27.02.
 
-## Hybrid payment history
+## Moving an existing business to hybrid exchange
 
-- **Shops with earlier Venmo, Zelle, check or cash payments can now pair.** Those payments import to the desktop once,
-  with their refunds and voids. Don't enter them again. Check the account assignments in the preview.
-- When pairing is stopped, it now says why, with an example record. The guide links a read-only check you can run first.
-- On orders the desktop collects, an invoice link sent before pairing no longer offers payment or shows an old balance.
-  It asks the customer to contact the shop, and shows paid once the desktop sends that back.
+- **Staged migration:** a shop with payment on delivery or Net 30 sales, gift cards, ready stock, open quotes or design
+  proofs can now move to hybrid exchange, under **Settings → Hybrid exchange**. Quick pairing is still there for a new
+  shop.
+- A readiness report lists conflicts before anything changes. Web sales then pause while the records transfer, and
+  resume once the desktop's totals match.
+- Customer links for quotes, proofs and revision uploads stop working after the move. Plan to follow up by email.
+- Afterwards you can choose to show desktop stock in the shop, and to take gift card requests with Pay later that you
+  approve on the desktop.
 
 ## Before updating
 
 Back up the database and files on each installation. If you use hybrid exchange, **update desktop first**, then the web
-installation. An older desktop refuses files with payment history; update it and retry from the same position.
+installation. Both need migration 0147. For a staged migration, schedule downtime: once the first file is exported, the
+only way back is restoring both backups together.
 
-Hybrid exchange remains experimental. Try it on disposable installations first. Pairing covers every shop and has no
+Hybrid exchange remains experimental. Try the migration on disposable copies first. Pairing covers every shop and has no
 automatic undo.
 
 **If you are updating from before 2026.12.26.01**, also read

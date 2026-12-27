@@ -2,6 +2,12 @@ OpenDecoDesk keeps orders, production, inventory and the books on your computer.
 
 **Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0146 before taking new manual-payment orders.
 
+## Changes since 2026.12.27.02
+
+- **Hybrid exchange:** a web shop with earlier Venmo, Zelle, check or cash payments can now be paired. Those payments
+  import once, with their refunds and voids, so don't enter them again. Check the account assignments in the preview.
+- When pairing is stopped, it says why, with an example record.
+
 ## Changes since 2026.12.27.01
 
 - Pair a web shop without Stripe. New Pay later, Venmo, Zelle and check orders arrive unpaid. Verify deposits, record payments in Orders → Payments and match them in Reconcile. Venmo and Zelle do not confirm deposits automatically.

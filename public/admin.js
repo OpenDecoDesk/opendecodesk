@@ -337,7 +337,7 @@ function scheduleHybrid_(delay=1000) {
       if(result.summary?.warnings?.length) showToast("Check the latest Hybrid exchange receipt for items to review.",true);
       next=result.more ? 3000 : state.minutes*60000;
     } catch (e) {
-      showToast("Hybrid exchange paused. "+e.message+" Retrying in five minutes.",true);
+      showToast("Hybrid sync failed. "+e.message+" Retrying in five minutes.",true);
       next=300000;
     } finally {
       hybridRunning_=false;

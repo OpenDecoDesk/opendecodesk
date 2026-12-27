@@ -1097,7 +1097,9 @@ saved **held**: it is not on Net 30 yet, nothing is made, and it waits like any 
 shows **Net 30 — awaiting confirmation**, and **Confirm Net 30…**). The thank-you page and the order
 email say the same thing for every address: Net 30 is for approved accounts and is confirmed first. Then:
 
-- If the email belongs to a customer whose record has **Allow Net 30** ticked and email is set up, the
+- In a **hybrid shop**, staff review every request on desktop. No confirmation link goes out.
+  Verify the customer, confirm or refuse terms, and record the payment separately when received.
+- In a standalone web shop, if the email belongs to a customer whose record has **Allow Net 30** ticked and email is set up, the
   address on that record gets **Please confirm your Net 30 order** with a one-time link (`/?net30confirm=…`
   on the shop's address). The link opens a page with a **Confirm the order** button; only the button
   confirms (mail scanners open links). It works once, for 7 days, and only while the customer is still

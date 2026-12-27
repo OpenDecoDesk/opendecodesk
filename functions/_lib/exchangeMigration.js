@@ -56,25 +56,30 @@ export async function reconcile(db,local=false) {
 // transaction. An invalid reference must never leave a shop locked for export.
 const customerScope=`SELECT customerId FROM estimates UNION SELECT customerId FROM orders
   WHERE isTest=0 AND (net30=1 OR net30HeldAt IS NOT NULL)`;
+// D1 limits each compound SELECT to five terms. Group the six checks so both
+// the readiness report and the atomic staging guard fit in one statement.
 const sourceProblems=`
-  SELECT 'Review stock for '||r.orgId||' / '||r.productId AS problem FROM ready_to_ship r
-    LEFT JOIN orgs g ON g.orgId=r.orgId WHERE r.quantity<>0 AND (r.quantity<0 OR g.orgId IS NULL)
-  UNION ALL SELECT 'Review missing dependencies on quote '||e.number FROM estimates e
-    LEFT JOIN customers c ON c.id=e.customerId LEFT JOIN orgs g ON g.orgId=e.orgId
-    LEFT JOIN orders o ON o.orderId=e.orderId
-    WHERE c.id IS NULL OR g.orgId IS NULL OR (e.orderId IS NOT NULL AND o.orderId IS NULL)
-  UNION ALL SELECT 'Review gift ledger record #'||l.id FROM gift_card_ledger l
-    LEFT JOIN gift_cards g ON g.id=l.cardId LEFT JOIN order_payments p ON p.id=l.paymentId
-    LEFT JOIN orders o ON o.orderId=p.orderId
-    WHERE g.id IS NULL OR (l.paymentId IS NOT NULL AND o.orderId IS NULL)
-  UNION ALL SELECT 'Review missing gift card on order '||p.orderId FROM order_payments p
-    JOIN orders o USING(orderId) LEFT JOIN gift_cards g ON g.id=p.giftCardId
-    WHERE o.isTest=0 AND p.giftCardId IS NOT NULL AND g.id IS NULL
-  UNION ALL SELECT 'Review missing shop or lines for '||o.orderId FROM orders o
-    LEFT JOIN orgs g ON g.orgId=o.orgId WHERE o.isTest=0 AND
-      (g.orgId IS NULL OR NOT EXISTS(SELECT 1 FROM order_items i WHERE i.orderId=o.orderId))
-  UNION ALL SELECT 'Wait for active card checkout on order '||s.orderId FROM checkout_sessions s
-    JOIN orders o USING(orderId) WHERE o.paid=0 AND o.voidedAt IS NULL AND o.isTest=0 AND datetime(s.expiresAt)>datetime('now')`;
+  SELECT problem FROM (
+    SELECT 'Review stock for '||r.orgId||' / '||r.productId AS problem FROM ready_to_ship r
+      LEFT JOIN orgs g ON g.orgId=r.orgId WHERE r.quantity<>0 AND (r.quantity<0 OR g.orgId IS NULL)
+    UNION ALL SELECT 'Review missing dependencies on quote '||e.number FROM estimates e
+      LEFT JOIN customers c ON c.id=e.customerId LEFT JOIN orgs g ON g.orgId=e.orgId
+      LEFT JOIN orders o ON o.orderId=e.orderId
+      WHERE c.id IS NULL OR g.orgId IS NULL OR (e.orderId IS NOT NULL AND o.orderId IS NULL)
+    UNION ALL SELECT 'Review gift ledger record #'||l.id FROM gift_card_ledger l
+      LEFT JOIN gift_cards g ON g.id=l.cardId LEFT JOIN order_payments p ON p.id=l.paymentId
+      LEFT JOIN orders o ON o.orderId=p.orderId
+      WHERE g.id IS NULL OR (l.paymentId IS NOT NULL AND o.orderId IS NULL)
+  ) UNION ALL SELECT problem FROM (
+    SELECT 'Review missing gift card on order '||p.orderId AS problem FROM order_payments p
+      JOIN orders o USING(orderId) LEFT JOIN gift_cards g ON g.id=p.giftCardId
+      WHERE o.isTest=0 AND p.giftCardId IS NOT NULL AND g.id IS NULL
+    UNION ALL SELECT 'Review missing shop or lines for '||o.orderId FROM orders o
+      LEFT JOIN orgs g ON g.orgId=o.orgId WHERE o.isTest=0 AND
+        (g.orgId IS NULL OR NOT EXISTS(SELECT 1 FROM order_items i WHERE i.orderId=o.orderId))
+    UNION ALL SELECT 'Wait for active card checkout on order '||s.orderId FROM checkout_sessions s
+      JOIN orders o USING(orderId) WHERE o.paid=0 AND o.voidedAt IS NULL AND o.isTest=0 AND datetime(s.expiresAt)>datetime('now')
+  )`;
 export async function sourceConflicts(db) {
   return (await rows(db,sourceProblems+" LIMIT 25")).map(r=>r.problem);
 }

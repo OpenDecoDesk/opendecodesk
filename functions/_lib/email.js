@@ -903,7 +903,7 @@ export async function orderPdfFile(env, order, opts = {}) {
   return { filename: doc.filename, contentBase64: pdfBase64(doc.bytes) };
 }
 // { filename, bytes } — `kind` "invoice" | "receipt" (default: receipt when nothing is owed).
-const NET30_HELD_NOTE_ = "Net 30 terms are for approved accounts, so we confirm them before we start: if this address is on an approved account, we'll email you a link to confirm the order. If it isn't, we'll be in touch about payment.";
+const NET30_HELD_NOTE_ = "Net 30 terms are for approved accounts, so we confirm them before we start. Your request is pending. If you receive a confirmation link, use it to verify your order. Otherwise, we'll be in touch about billing.";
 export async function orderPdf(env, order, { kind = "", orgName = "", message = "", payUrl = "" } = {}) {
   const p = await businessProfile_(env);
   let country = "US";

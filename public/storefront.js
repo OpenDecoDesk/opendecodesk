@@ -4682,7 +4682,7 @@ function renderTicket(org, orgId){
         const methods = (currentOrg.enabledPayments || []).filter(m => m !== NET30_METHOD_).concat(net30 ? [NET30_METHOD_] : []);
         if(giftAll) return '<div class="form-hint gift-covers" id="paymentHint" role="status">Your gift card covers it — there\'s nothing to pay.</div>';
         if(methods.length === 0) return '<div class="form-hint">Payment is handled separately — your order will be recorded and we\'ll follow up with payment details.</div>';
-        const labels = {"Card":"Credit / Debit Card","Venmo":"Venmo","Zelle":"Zelle","Check":"Check","Net 30":NET30_LABEL_};
+        const labels = {"Card":"Credit / Debit Card","Venmo":"Venmo","Zelle":"Zelle","Check":"Check","Net 30":currentOrg.hybridWeb ? "Net 30 (subject to shop approval)" : NET30_LABEL_};
         const opts = methods.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(labels[m] || m)}</option>`).join("");
         return `<select id="custPaymentMethod" aria-label="Payment method" data-change="payment-method">
         <option value="">How will you pay?</option>
@@ -5075,7 +5075,9 @@ function updatePaymentHint(method, skipTicketRender){
     "Zelle": business.zelle ? `Send payment to ${business.zelle} — include your order number in the memo.` : "After placing your order, you’ll be contacted with Zelle details.",
     "Check": `Make check payable to “${business.legalName || bizName_()}”` + (business.mailingAddress ? ` and mail to ${business.mailingAddress}.` : " — you’ll be told where to send it.")
   };
-  hints[NET30_METHOD_] = "No payment now. Net 30 is for approved accounts: we'll email the address on your account to confirm the order before we start, then send an invoice.";
+  hints[NET30_METHOD_] = typeof currentOrg !== "undefined" && currentOrg?.hybridWeb
+    ? "No payment now. The shop will review your request before work starts. Approval does not count as payment."
+    : "No payment now. Net 30 is for approved accounts: we'll email the address on your account to confirm the order before we start, then send an invoice.";
   // The PO box belongs to Net 30: shown while it's chosen (what was typed is kept if the customer switches back).
   const giftBox=document.getElementById("hybridGiftBox");
   if(giftBox) giftBox.hidden=method!=="Pay later";
@@ -5127,6 +5129,9 @@ function confirmationPaymentBase_(order){
     return "Your order is in. Use the details below to pay. The shop verifies payments manually. If you already paid, please don’t pay again.";
   if(m === "Venmo" || m === "Zelle" || m === "Check") return "Your order is in. Please pay using the details below — we'll email you once your payment is received.";
   if(m === NET30_METHOD_){
+    if (typeof currentOrg !== "undefined" && currentOrg?.hybridWeb)
+      return "Your order is in and unpaid. The shop will review your Net 30 request and contact you about billing." +
+        (order.poNumber ? " Your PO number " + order.poNumber + " is on the order." : "");
     // Held until Net 30 is confirmed (migrations/0128): the same words for every address.
     return "Your order is in — there's nothing to pay now. Net 30 is for approved accounts, so we confirm it first: if this email is on an approved account, we'll email you a link to confirm the order, and we'll start once it's confirmed. Otherwise we'll be in touch about payment." +
       (order.poNumber ? " Your PO number " + order.poNumber + " is on the order." : "");

@@ -29,11 +29,11 @@ async function site(EDITION) {
     INSERT INTO orders(orderId,orgId,customerName,contact,placedAt) VALUES('A','club','Alex','','2026-04-01');
     INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('A','club','Tee','shirt',1,500,500);
     INSERT INTO design_verifications(token,orderId,orgId,customerEmail,sentAt) VALUES('proof','A','club','a@example.org','t');`);
-  await assert.rejects(pair(),/pending design approvals/);
+  await assert.rejects(pair(),/pending design approvals including order A/);
   web.sql(`UPDATE design_verifications SET status='approved';
     INSERT INTO customers(createdAt,updatedAt) VALUES('t','t');
     INSERT INTO estimates(number,orgId,customerId,status,createdAt,updatedAt) VALUES('Q','club',1,'sent','t','t');`);
-  await assert.rejects(pair(),/open quotes/);
+  await assert.rejects(pair(),/open quotes including Q/);
   assert.equal((await web.call("status")).paired,false);
   web.sql("UPDATE estimates SET status='cancelled'");
   const online=await pair();

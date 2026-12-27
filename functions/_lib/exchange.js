@@ -1,12 +1,14 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { isDesktopEdition } from "./hostConfig.js";
-import { orderAmounts, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
+import { orderAmounts, accountIdForMethod, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
 
 const VERSION = 1;
-// Only pages that need the desktop collection rules require a newer reader.
+// Require newer readers only for pages containing newer ledger features.
 // Pairing files, earlier pages and the return channel stay compatible.
 const COLLECTION_VERSION = 2;
+const HISTORY_VERSION = 3;
+const manualMethods = new Set(["venmo","zelle","check","cash","other"]);
 const encoder = new TextEncoder();
 const bytes = s => encoder.encode(s);
 const encode = data => {
@@ -50,13 +52,26 @@ async function setupPair(db, desktop, body) {
     check(request?.version === VERSION && /^[0-9a-f-]{36}$/.test(workspace) &&
       body.code === await fingerprint(request.publicKey), "Check the desktop pairing file and compare its code on the desktop.");
     await load(request.publicKey, wrap, "encrypt");
-    const pending = await db.prepare(`SELECT EXISTS(SELECT 1 FROM design_verifications WHERE status='pending')
-      OR EXISTS(SELECT 1 FROM estimates WHERE status IN ('draft','sent','changes','accepted')) AS blocked`).first();
-    check(!pending.blocked, "Finish pending design approvals and convert or cancel all open quotes before pairing. Customer proof and quote links are unavailable in hybrid mode.");
-    const unsupported = await db.prepare(`SELECT EXISTS(SELECT 1 FROM gift_cards) OR EXISTS(SELECT 1 FROM ready_to_ship WHERE quantity>0)
-      OR EXISTS(SELECT 1 FROM orders WHERE isTest=0 AND (net30=1 OR payOnDelivery=1))
-      OR EXISTS(SELECT 1 FROM order_payments p JOIN orders o ON p.orderId=o.orderId WHERE o.isTest=0 AND (p.giftCardId IS NOT NULL OR p.method<>'card')) AS blocked`).first();
-    check(!unsupported.blocked, "Hybrid needs made-to-order shops without gift cards, local payments, payment on delivery or Net 30 history.");
+    // Show one example per blocker across all shops. Never expose a gift card
+    // code, payment reference, customer details or a list of every order.
+    const blocked = await db.prepare(`SELECT
+      (SELECT orderId FROM design_verifications WHERE status='pending' LIMIT 1) AS proof,
+      (SELECT number FROM estimates WHERE status IN ('draft','sent','changes','accepted') LIMIT 1) AS quote,
+      (SELECT id FROM gift_cards LIMIT 1) AS gift,
+      (SELECT orgId || ' / ' || productId FROM ready_to_ship WHERE quantity>0 LIMIT 1) AS stock,
+      (SELECT orderId FROM orders WHERE isTest=0 AND net30=1 LIMIT 1) AS termsOrder,
+      (SELECT orderId FROM orders WHERE isTest=0 AND payOnDelivery=1 LIMIT 1) AS deliveryOrder,
+      (SELECT p.orderId FROM order_payments p JOIN orders o ON p.orderId=o.orderId
+       WHERE o.isTest=0 AND p.giftCardId IS NOT NULL LIMIT 1) AS giftOrder`).first();
+    const reasons = [];
+    if (blocked.proof != null) reasons.push("Finish pending design approvals including order " + blocked.proof + ".");
+    if (blocked.quote != null) reasons.push("Convert or cancel open quotes including " + blocked.quote + ".");
+    if (blocked.gift != null) reasons.push("Gift card history includes record #" + blocked.gift + ".");
+    if (blocked.stock != null) reasons.push("Ready-to-ship stock remains for " + blocked.stock + ". Hybrid requires made-to-order shops.");
+    if (blocked.termsOrder != null) reasons.push("Net 30 history includes order " + blocked.termsOrder + ".");
+    if (blocked.deliveryOrder != null) reasons.push("Payment on delivery history includes order " + blocked.deliveryOrder + ".");
+    if (blocked.giftOrder != null) reasons.push("Gift card payment history includes order " + blocked.giftOrder + ".");
+    check(!reasons.length, "Pairing stopped. " + reasons.join(" ") + " No changes were made. Keep your existing records.");
   }
   const keys = await crypto.subtle.generateKey(desktop ? wrap : sign, true, desktop ? ["encrypt","decrypt"] : ["sign","verify"]);
   const publicKey = encode(await crypto.subtle.exportKey("spki", keys.publicKey));
@@ -65,6 +80,18 @@ async function setupPair(db, desktop, body) {
     .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, desktop ? null : encode(crypto.getRandomValues(new Uint8Array(32))))];
   if (!desktop) statements.push(db.prepare(`INSERT INTO global_settings(key,value) VALUES('catalogVersion','1')
     ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT)`));
+  // Freeze the set of manual entries at cutover. A later web write must never
+  // appear as historical money. Keep processor orders and checkout sessions
+  // under web payment control even when they also contain a manual payment.
+  if (!desktop) statements.push(
+    db.prepare(`INSERT INTO exchange_links(kind,remote,local,revision)
+      SELECT 'history',p.id,p.id,0 FROM order_payments p JOIN orders o ON o.orderId=p.orderId
+      WHERE o.isTest=0 AND p.method<>'card' AND p.giftCardId IS NULL`),
+    db.prepare(`INSERT INTO exchange_links(kind,remote,local,revision)
+      SELECT DISTINCT 'collection',p.orderId,p.orderId,0 FROM exchange_links h
+      JOIN order_payments p ON p.id=h.remote WHERE h.kind='history'
+        AND NOT EXISTS(SELECT 1 FROM order_payments c WHERE c.orderId=p.orderId AND c.method='card')
+        AND NOT EXISTS(SELECT 1 FROM checkout_sessions s WHERE s.orderId=p.orderId)`));
   // Seeding and activating the change triggers are a single transaction.
   if (!desktop) for (const select of [
     "SELECT 'shop',orgId FROM orgs",
@@ -83,7 +110,8 @@ async function seal(pair, data, attachment) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv}, key, raw);
   const wrapped = await crypto.subtle.encrypt(wrap, await load(pair.peer, wrap, "encrypt"), await crypto.subtle.exportKey("raw",key));
-  const version = data.orders.some(o=>o.desktopCollection) ? COLLECTION_VERSION : VERSION;
+  const version = data.payments.some(p=>p.historical) ? HISTORY_VERSION :
+    data.orders.some(o=>o.desktopCollection) ? COLLECTION_VERSION : VERSION;
   const envelope = [version, pair.workspace, pair.publicKey, encode(wrapped), encode(iv), encode(encrypted)];
   const signature = await crypto.subtle.sign(sign, await load(pair.privateKey, sign, "sign", true), bytes(JSON.stringify(envelope)));
   const file={envelope,signature:encode(signature)};
@@ -97,7 +125,7 @@ async function seal(pair, data, attachment) {
 async function open(pair, file, code) {
   const { envelope, signature } = file;
   const [version, workspace, signer, wrapped, iv, cipher] = envelope;
-  check((version === VERSION || version === COLLECTION_VERSION) && workspace === pair.workspace, "Wrong desktop or incompatible exchange version.");
+  check([VERSION,COLLECTION_VERSION,HISTORY_VERSION].includes(version) && workspace === pair.workspace, "Wrong desktop or incompatible exchange version.");
   check(pair.peer ? signer === pair.peer : code === await fingerprint(signer), "Compare the web pairing code on the original site.");
   check(cipher.length <= MAX_BYTES * 1.34 && await crypto.subtle.verify(sign, await load(signer, sign, "verify"),
     decode(signature), bytes(JSON.stringify(envelope))), "The signature does not match. Export a new file.");
@@ -155,7 +183,16 @@ async function makePackage(env, pair, body) {
   // Filter dependent rows through the exported non-test headers as well.
   ids = JSON.stringify(data.orders.map(o=>o.orderId));
   data.items = await rows(db, "SELECT id," + item + ","+itemInitial+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt FROM order_items" + byOrder + " ORDER BY id", ids);
-  data.payments = await rows(db, "SELECT id," + payment + " FROM order_payments" + byOrder + " ORDER BY id", ids);
+  // Account IDs belong to one installation. Only the name and type travel.
+  data.payments = await rows(db, `SELECT p.id,p.${fields(payment).join(",p.")},p.giftCardId,
+    h.remote IS NOT NULL AS historical,a.name AS accountName,a.type AS accountType
+    FROM order_payments p LEFT JOIN exchange_links h ON h.kind='history' AND h.remote=CAST(p.id AS TEXT)
+    LEFT JOIN accounts a ON h.remote IS NOT NULL AND a.id=p.accountId
+    WHERE p.orderId IN (${links}) ORDER BY p.id`,ids);
+  for (const p of data.payments) {
+    check(p.giftCardId==null, "Gift card payment on order " + p.orderId + " cannot be transferred.");
+    delete p.giftCardId;
+  }
   data.payouts = await rows(db, `SELECT t.externalRef,t.transferDate,t.amountCents,t.deletedAt, a.type='stripe' AS outgoing FROM account_transfers t
     JOIN accounts a ON a.id=t.fromAccountId WHERE t.externalRef IN (${links})`, JSON.stringify(refs("payout")));
   const products = refs("product").map(s => JSON.parse(s));
@@ -241,7 +278,7 @@ function totals(d) {
 function summary(d) {
   return { packageId:d.packageId, createdAt:d.createdAt, after:d.after, through:d.through, more:d.more,
     artworkOnly:d.changes[0].kind==="artwork", requests:d.requests.length, orders:d.orders.length, payments:d.payments.length, files:d.files.length, products:d.products.length,
-    shops:d.shops.length, totals:d.totals };
+    historicalPayments:d.payments.filter(p=>p.historical).length, shops:d.shops.length, totals:d.totals };
 }
 
 const linkSql = "INSERT INTO exchange_links(kind,remote,local,revision) VALUES(?,?,?,?)";
@@ -296,11 +333,12 @@ async function receive(env, pair, body, actor) {
   report.newOrders = 0;
   report.newPayments = 0;
   report.newPayouts = 0;
+  const historicalOrders = new Set(d.payments.filter(p=>p.historical).map(p=>p.orderId));
   const collections = new Set(), refreshCollections = new Set();
   for (const o of d.orders) {
     const local = shops.get(o.orgId);
     if (o.desktopCollection) {
-      check(["Venmo","Zelle","Check","Pay later"].includes(o.paymentMethod), "Unexpected collection method on " + o.orderId);
+      check(historicalOrders.has(o.orderId) || ["Venmo","Zelle","Check","Pay later"].includes(o.paymentMethod), "Unexpected collection method on " + o.orderId);
       collections.add(o.orderId);
     }
     check(local && d.items.some(i=>i.orderId===o.orderId), "Missing shop or lines for " + o.orderId);
@@ -311,6 +349,7 @@ async function receive(env, pair, body, actor) {
       insert("orders", order+","+initial+",source",{...o,orgId:local,source:"web"});
       link("order",o.orderId,o.orderId);
       if (o.desktopCollection) link("collection",o.orderId,o.orderId);
+      if (o.desktopCollection && historicalOrders.has(o.orderId) && !o.voidedAt) refreshCollections.add(o.orderId);
       report.newOrders++;
     } else {
       check(await mapped("order",o.orderId) === o.orderId && prior.orgId===local &&
@@ -386,13 +425,48 @@ async function receive(env, pair, body, actor) {
       String(f.itemId),key,...values(files,f));
     link("file",f.id,String(f.id));
   }
-  check(!d.payments.some(p=>collections.has(p.orderId)), "Unexpected online payment for a desktop collection.");
-  const stripe = (d.payments.length || d.payouts.length) && await db.prepare("SELECT id FROM accounts WHERE type='stripe' AND active=1 ORDER BY id LIMIT 1").first();
-  check(stripe || !(d.payments.length || d.payouts.length), "Activate a Stripe balance account before importing.");
+  const needsStripe = d.payouts.length || d.payments.some(p=>p.method==="card");
+  const stripe = needsStripe && await db.prepare("SELECT id FROM accounts WHERE type='stripe' AND active=1 ORDER BY id LIMIT 1").first();
+  check(stripe || !needsStripe, "Activate a Stripe balance account before importing.");
+  const accounts = historicalOrders.size ? await rows(db,"SELECT id,name,type FROM accounts WHERE active=1 ORDER BY id") : [];
+  const defaults = new Map(), destinations = new Set(), verifyPayments = [];
+  async function historyAccount(p) {
+    let account;
+    if (p.accountType) {
+      const candidates = accounts.filter(a=>a.type===p.accountType);
+      account = candidates.find(a=>a.name.toLowerCase()===p.accountName.toLowerCase());
+      if (!account && candidates.length===1) {
+        account = candidates[0];
+        const warning = "Review account mapping from " + p.accountName + " to " + account.name + ".";
+        if (!warnings.includes(warning)) warnings.push(warning);
+      }
+    } else {
+      if (!defaults.has(p.method)) defaults.set(p.method,await accountIdForMethod(db,p.method));
+      account = accounts.find(a=>a.id===defaults.get(p.method));
+      if (account) {
+        const warning = "No source account for " + p.method + ". Review the default account " + account.name + ".";
+        if (!warnings.includes(warning)) warnings.push(warning);
+      }
+    }
+    check(account,"Order " + p.orderId + " needs an active desktop account for " +
+      (p.accountName ? p.accountName + " (" + p.accountType + ")" : p.method) +
+      ". Check active account names and types before retrying.");
+    destinations.add(p.method + " → " + account.name);
+    return account.id;
+  }
   for (const p of d.payments) {
-    check(p.method==="card" && Number.isSafeInteger(p.amountCents) && Number.isSafeInteger(p.feeCents), "Only card transactions are supported.");
+    check(Number.isSafeInteger(p.amountCents) && Number.isSafeInteger(p.feeCents) &&
+      (p.historical ? manualMethods.has(p.method) : p.method==="card" && !collections.has(p.orderId)),
+      "Unexpected online payment on order " + p.orderId + ". Review its payment history.");
     const id = await mapped("payment",p.id);
     const prior = id && await db.prepare("SELECT * FROM order_payments WHERE id=?").bind(id).first();
+    // The historical snapshot is posted once. A later export must not undo
+    // a desktop correction, void or reconciliation.
+    if (prior && p.historical) {
+      check(same("orderId,amountCents,method,externalRef,kind",prior,p), "Conflicting payment on "+p.orderId);
+      continue;
+    }
+    verifyPayments.push(p);
     if (prior && same(payment,prior,p)) continue;
     period(p.receivedAt);
     if (prior) {
@@ -405,7 +479,8 @@ async function receive(env, pair, body, actor) {
     } else {
       check(!id && (!p.externalRef || !await db.prepare("SELECT 1 FROM order_payments WHERE externalRef=?").bind(p.externalRef).first()),
         "Payment already recorded outside this exchange on " + p.orderId);
-      insert("order_payments", payment+",accountId",{ ...p,accountId:stripe.id });
+      const accountId = p.historical ? await historyAccount(p) : stripe.id;
+      insert("order_payments", payment+",accountId",{ ...p,accountId });
       add("INSERT INTO exchange_links(kind,remote,local,revision) SELECT 'payment',?,MAX(id),? FROM order_payments",String(p.id),d.through);
       report.newPayments++;
     }
@@ -443,6 +518,7 @@ async function receive(env, pair, body, actor) {
     insert("exchange_requests","requestId,orderId,message,createdAt",r);
     warnings.push("Review request for " + r.orderId + " — " + r.message);
   }
+  report.accountMappings = [...destinations];
   report.warnings = warnings;
   if (body.op==="preview") return { summary:report };
   check(body.op==="sync" || body.confirm === d.packageId, "Preview this package before importing.");
@@ -454,7 +530,7 @@ async function receive(env, pair, body, actor) {
     SELECT 1 FROM json_each(?) j LEFT JOIN exchange_links l ON l.kind='payment' AND l.remote=CAST(json_extract(j.value,'$.id') AS TEXT)
     LEFT JOIN order_payments p ON p.id=l.local WHERE p.id IS NULL OR p.orderId<>json_extract(j.value,'$.orderId')
     OR p.amountCents<>json_extract(j.value,'$.amountCents') OR p.feeCents<>json_extract(j.value,'$.feeCents')
-    OR p.voidedAt IS NOT json_extract(j.value,'$.voidedAt')) THEN -1 ELSE 1 END WHERE id=1`,JSON.stringify(d.payments));
+    OR p.voidedAt IS NOT json_extract(j.value,'$.voidedAt')) THEN -1 ELSE 1 END WHERE id=1`,JSON.stringify(verifyPayments));
   add("INSERT INTO exchange_receipts(packageId,throughSeq,importedAt,actor,summary) VALUES(?,?,?,?,?)",d.packageId,d.through,now(),actor,JSON.stringify(report));
   add(`UPDATE exchange_pair SET applying=0, peer=?, channel=?, cursor=CASE WHEN EXISTS(SELECT 1 FROM closed_periods WHERE month IN (${links})) THEN -1 ELSE ? END WHERE id=1`,
     body.file.envelope[2],d.channel,JSON.stringify([...months]),d.through);

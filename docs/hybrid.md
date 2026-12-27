@@ -4,7 +4,7 @@ Experimental. Test with disposable installations before using real sales. Leave 
 
 ## Before pairing
 
-* Use one web installation and one desktop workspace. Pairing includes **all shops and their entire non-test history**. Use made-to-order USD shops. Stripe is optional. Existing gift cards, ready stock, payment on delivery, Net 30 orders and non-card payment history can block pairing. Do not promise inventory or reserve capacity across installations.
+* Use one web installation and one desktop workspace. Pairing includes **all shops and their entire non-test history**. Use made-to-order USD shops. Stripe is optional. Existing gift cards, ready stock, payment on delivery, and Net 30 orders can block pairing. See [read-only pairing checks](hybrid-pairing-check.sql) for a breakdown. Do not promise inventory or reserve capacity across installations.
 * Back up **both** databases and file stores. Protect those backups like credentials. They include the device keys. Test recovery separately. Pairing changes ownership and has no undo button.
 * Set the same time zone on both installations. If importing Stripe payments or payouts, check the active Stripe balance and default payout account on desktop. Start with no overlapping online sales. Local work stays in place. Conflicting order IDs and closed periods block import.
 * Finish pending design approvals and convert or cancel every open quote, including drafts. Pairing checks for these records. Hybrid mode disables customer proof, revision upload and quote links. Arrange any future approvals directly with the customer.
@@ -12,7 +12,15 @@ Experimental. Test with disposable installations before using real sales. Leave 
 
 ## Collecting payments
 
-Update both installations through migration 0146 before taking new orders. Pairing still checks for incompatible history. Earlier orders keep their existing payment ownership. The new desktop collection workflow applies to orders placed after pairing and the update.
+Update both installations through migration 0146 before taking new orders. Pairing still checks for incompatible history. Update both apps before pairing. A desktop without historical payment support rejects version 3 packages. Update it and retry from the same position.
+
+### Importing payment history
+
+* Pairing captures existing non-test Venmo, Zelle, check, cash and other manual order payments, including partial payments, fees, refunds and voids. Don't enter them again. Desktop can collect the remaining balance on orders with manual history and no card entries or checkout sessions. Mixed orders and orders with checkout sessions stay under web payment control. Earlier orders without payments keep their existing ownership.
+* Preview the first files manually before enabling automatic pulls. Check the account assignments. Desktop matches active accounts by name and type, or warns when substituting the only active account of that type. For a payment without an account it uses the first active account for the method. If a match is missing or ambiguous, configure a matching account and retry. Local account IDs are independent.
+* Compare the ledger and outstanding balances with your original books. Bank reconciliation, manual transfers, cashout links and receipt attachments are not copied. Stripe payouts still transfer separately. Keep the original records for reference. Later snapshots skip already imported manual payments, preserving desktop corrections.
+
+### New payments
 
 Update desktop first when possible. An older desktop refuses a file or automatic transfer that includes a desktop collection order. Update it and retry from the same position. No new pairing is needed. If an earlier preview build already imported an order without collection rights, the next export containing that order restores the link only when the desktop has no payment history for it. Review any ownership conflict before proceeding.
 

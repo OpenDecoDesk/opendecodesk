@@ -12,7 +12,24 @@ const {createD1}=require("./testlib/d1-shim");
   const desktop=await local("pair",{confirm:true});
   const web=(op,data={})=>shop.admin({action:"hybridExchange",op,...data});
   const pair=()=>web("pair",{confirm:true,code:desktop.code,request:desktop.request});
-  assert.match((await pair()).body.message,/made-to-order/);
+  const stockOnly=await pair();
+  assert.match(stockOnly.body.message,/Ready-to-ship stock remains for club .*made-to-order/);
+  assert.doesNotMatch(stockOnly.body.message,/Net 30|Gift card|payment history|delivery history/);
+  shop.d1._raw.exec(`INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,net30,payOnDelivery)
+      VALUES('TERMS','club','Private name','','t',1,0),('DELIVERY','club','Private name','','t',0,1);
+    INSERT INTO order_payments(orderId,amountCents,method,receivedAt,voidedAt,reference,giftCardId)
+      VALUES('DELIVERY',500,'zelle','t','t','private reference',1);
+    INSERT INTO gift_cards(code,last4,initialCents,balanceCents,status,createdAt)
+      VALUES('private-code','1234',500,0,'void','t')`);
+  const denied=await pair();
+  assert.equal(denied.status,400);
+  for (const part of ["Ready-to-ship", "Net 30 history includes order TERMS", "delivery history includes order DELIVERY",
+    "Gift card payment history includes order DELIVERY", "Gift card history", "No changes were made"]) assert.ok(denied.body.message.includes(part),denied.body.message);
+  assert.doesNotMatch(denied.body.message,/private|1234/i);
+  assert.equal(shop.d1.q("SELECT * FROM exchange_pair").length,0);
+  shop.d1._raw.exec("DELETE FROM gift_cards; UPDATE orders SET isTest=1 WHERE orderId IN ('TERMS','DELIVERY')");
+  assert.doesNotMatch((await pair()).body.message,/Net 30|payment history|delivery history/);
+  shop.d1._raw.exec("DELETE FROM order_payments; DELETE FROM orders WHERE isTest=1");
   shop.d1._raw.exec("DELETE FROM ready_to_ship");
   const online=await pair();
   assert.equal(online.status,200,online.body.message);

@@ -1,8 +1,14 @@
-OpenDecoDesk's back office as a program on one computer, for a shop that doesn't sell online. You
-don't need a Cloudflare account, a domain or a web shop. Orders entered by hand, production,
-inventory and cost of goods, and the books, with everything kept on your own computer.
+OpenDecoDesk keeps orders, production, inventory and the books on your computer. You can run it on its own or pair it with a web shop.
 
-**This is an early release.** Make backups (File → Back up…).
+**Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0146 before taking new manual-payment orders.
+
+## Changes since 2026.12.27.01
+
+- Pair a web shop without Stripe. New Pay later, Venmo, Zelle and check orders arrive unpaid. Verify deposits, record payments in Orders → Payments and match them in Reconcile. Venmo and Zelle do not confirm deposits automatically.
+- Return paid status to the shop by file or automatic sync. Desktop recalculates paid status when a web cancellation reduces the amount due.
+- If an older desktop rejects a file containing manual-payment orders, update and retry from the same position. Existing orders keep their original payment ownership.
+
+Hybrid exchange remains experimental. Try it on disposable installations first. Pairing covers every shop and has no automatic undo. Read the [hybrid exchange guide](https://github.com/OpenDecoDesk/opendecodesk/blob/main/docs/hybrid.md).
 
 **New since 2026.12.26.01:**
 
@@ -11,7 +17,7 @@ inventory and cost of goods, and the books, with everything kept on your own com
 - **Vendor pickup:** set a vendor's pickup fee in Manage vendors. Blanks to order shows it, receiving an order adds
   it once, and it is waived when the order earns free shipping.
 - **Hybrid exchange (experimental):** take orders from a web shop into this program, and optionally send production
-  and tracking back. Needs the web release that came out with this one. Test with disposable installations first:
+  and tracking back. Use compatible web and desktop releases. Test with disposable installations first:
   pairing has no undo. Read `docs/hybrid.md` in the repository before you start.
 
 **New since 2026.12.16.01:**

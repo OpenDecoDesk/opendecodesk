@@ -1,6 +1,13 @@
 OpenDecoDesk keeps orders, production, inventory and the books on your computer. You can run it on its own or pair it with a web shop.
 
-**Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0147.
+**Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
+
+## Changes since 2026.12.27.04
+
+- **Net 30 from a hybrid web shop:** requests arrive here unpaid for review. Approve or refuse them, and the decision
+  returns to the shop with the next return file or sync. Record payment when it arrives.
+- **Staged migration:** fixed a readiness and start failure on the web's database, and failed steps now say which one.
+- Card payments you recorded by hand before pairing keep their orders paid.
 
 ## Changes since 2026.12.27.03
 

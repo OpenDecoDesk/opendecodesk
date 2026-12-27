@@ -1,5 +1,5 @@
 -- Read-only. Run on the web installation's D1 database before pairing.
--- Each row identifies a blocker across all shops. No rows means these checks passed.
+-- Each row identifies a quick pairing restriction across all shops. Staged migration can transfer these records. No rows means these checks passed.
 SELECT 'Gift card history' AS blocker, COUNT(*) AS records, 'Record #' || MIN(id) AS example
 FROM gift_cards HAVING COUNT(*) > 0
 UNION ALL

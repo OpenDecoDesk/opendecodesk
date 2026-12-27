@@ -85,7 +85,8 @@ async function addOns_(env, order, org, globalSettings) {
   if (!owing) return none;
   const features = await getFeatures(env.DB).catch(() => ({}));
   const g = (globalSettings && globalSettings.enabledPayments) || {}, o = (org && org.enabledPayments) || {};
-  const giftCard = features.giftCards !== false && g.giftCard !== false && o.giftCard !== false;
+  const giftCard = features.giftCards !== false && g.giftCard !== false && o.giftCard !== false &&
+    await exchangeSide(env.DB)!=="web";
   const rules = await Promise.resolve().then(() => getDiscountRules(env.DB)).catch(() => ({ multiple: false }));
   const multiple = !!(rules && rules.multiple);
   const codes = Array.isArray(order.discountCodes) ? order.discountCodes : (order.discountCode ? [String(order.discountCode)] : []);
@@ -232,7 +233,7 @@ async function invoiceView_(env, inv, order, org) {
     giftCardPaid: (order.payments || []).filter(p => !p.voidedAt && /^Gift card/i.test(String(p.reference || "")) && Number(p.amount) > 0)
       .map(p => ({ label: String(p.reference).slice(0, 40), amount: Number(p.amount) })),
     addOns: desktopCollection ? {} : await addOns_(env, order, org, settings),
-    terms: await termsView_(env, order),
+    terms: desktopCollection ? null : await termsView_(env, order),
   };
 }
 

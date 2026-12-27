@@ -4,15 +4,34 @@ Experimental. Test with disposable installations before using real sales. Leave 
 
 ## Before pairing
 
-* Use one web installation and one desktop workspace. Pairing includes **all shops and their entire non-test history**. Use made-to-order USD shops. Stripe is optional. Existing gift cards, ready stock, payment on delivery, and Net 30 orders can block pairing. See [read-only pairing checks](hybrid-pairing-check.sql) for a breakdown. Do not promise inventory or reserve capacity across installations.
+* Use one web installation and one desktop workspace. Pairing includes **all shops and their entire non-test history**. Use USD shops. Stripe is optional. For an established business use **staged migration**. Quick pairing activates immediately and has [additional restrictions](hybrid-pairing-check.sql).
 * Back up **both** databases and file stores. Protect those backups like credentials. They include the device keys. Test recovery separately. Pairing changes ownership and has no undo button.
 * Set the same time zone on both installations. If importing Stripe payments or payouts, check the active Stripe balance and default payout account on desktop. Start with no overlapping online sales. Local work stays in place. Conflicting order IDs and closed periods block import.
-* Finish pending design approvals and convert or cancel every open quote, including drafts. Pairing checks for these records. Hybrid mode disables customer proof, revision upload and quote links. Arrange any future approvals directly with the customer.
+* Plan customer follow-up. Staged migration keeps open quotes and proofs, including pending approvals, customer notes and image URLs. Customer links for quotes, proofs and revision uploads stop working. Keep externally hosted pictures accessible, retain a copy of the original files and use email for further approvals.
 * Finish or document outstanding jobs before cutover. Existing online order milestones seed new desktop orders. Review blank mappings, costs, artwork, work in progress and opening inventory on desktop. This exchange does not migrate an existing production system, expenses, accounting settings or a customer mailing list.
+
+## Migrating an existing business
+
+Install builds with migration 0147 and version 4 exchange on both devices first. Perform a trial on disposable copies. Pause normal work on both installations during cutover. Use one desktop workspace. A new workspace is best if sales or accounting periods overlap.
+
+1. In **Settings → Hybrid exchange**, choose **Analyze this installation** on each device. Compare time zones, terms, payment totals and stock. On the web, run **Check order attachments** and restore missing objects. Resolve pending Stripe checkouts and confirm recent webhook activity before pausing sales.
+2. On desktop confirm backups, prepare and save the pairing file. On the web select that file, compare the desktop code, confirm backups and choose **Prepare readiness report for desktop**. Take the encrypted report and its one-time code to desktop. Preview it like an import. This checks for conflicts without pausing web sales or posting transactions. It cannot be imported.
+3. Resolve overlapping orders, quotes, payment references, transfers, cards and closed months before continuing. Do not delete historical transactions or change dates. Use a separate desktop workspace when the books overlap. Set the same terms start rule on both devices. Activate the required account types.
+4. On the web, confirm customer follow-up and choose whether to share stock or accept gift card requests. Select **Pause web sales and start migration**. The shop pauses new orders and writes to the records being copied. Before preparing the first export, **Cancel before export** reopens the shop. Once a file has been issued, resume from the last committed position or restore the two matched backups together. Protect or destroy unused exports.
+5. Export from zero. Preview on desktop using the **new web pairing code**, select the receiving accounts and import the first file. Check the shop and business totals. Linked accounts must be active and of the same type. Use a separate destination for each named source account.
+6. Continue manually from each desktop receipt position, or turn on automatic exchange. Some pages contain only setup records, stock, quotes or card history. Review each warning. Leave normal desktop work paused. A stopped import can be retried at the same position. Do not add together the totals on different pages.
+7. The last page checks the imported books against the paused source, including sales, tax, receipts, adjustments, fees, outstanding balances, transfers, stock cost, pieces, quotes, proofs and gift card liability. A discrepancy blocks completion. Import that page and **send a return file to the web**. Automatic exchange sends it on the next check. Only the verified return activates the web pairing. Check that the web has resumed, then review orders, outstanding customer contacts and recent processor activity before resuming normal work.
+
+### Record ownership after migration
+
+* **Payment on delivery and Net 30** retain production permissions, PO details, held requests, invoice dates, terms days and prior receipts. Review held requests on desktop. Existing card transactions and pending processor checkouts stay under processor control. New web orders cannot select Net 30. Use desktop for terms and payment on delivery.
+* **Quotes and approvals** transfer with customer details, quote lines and status. Pending proofs stay pending. Follow up with customers directly. Existing profiles with identical email, name and business retain their desktop credit settings.
+* **Finished inventory** transfers by product, size and variant with opening cost and line reservations. Source on-hand quantities become zero at activation. Historical manufacturing movements stay in the source backup. Optional availability snapshots show the last known free quantity. Stock is reserved against actual desktop availability when a sale clears. Orders without sufficient stock remain made to order. A displayed quantity is never a guarantee of immediate fulfillment.
+* **Gift cards** and their liability ledger move to desktop. Online gift card sales stay disabled. If enabled during migration, customers can submit a gift card number with **Pay later**. The request travels encrypted. On desktop open Hybrid exchange, check the order, confirm and choose **Apply gift card**, or dismiss the request. Desktop takes up to the balance owed and the card balance. Tell the customer what remains due. Only payment status returns to the web. Avoid collecting separately while a request is pending.
 
 ## Collecting payments
 
-Update both installations through migration 0146 before taking new orders. Pairing still checks for incompatible history. Update both apps before pairing. A desktop without historical payment support rejects version 3 packages. Update it and retry from the same position.
+Update both installations through migration 0147 before taking new orders. Pairing still checks for incompatible history. Update both apps before pairing. A desktop without historical payment support rejects version 3 packages. Update it and retry from the same position.
 
 ### Importing payment history
 
@@ -30,7 +49,7 @@ Update desktop first when possible. An older desktop refuses a file or automatic
 * Automatic exchange or a manual return file updates the web shop's paid status without copying the payment ledger. Until the return arrives, the web status can be out of date. Check the desktop balance before contacting a customer about payment or cancelling an order.
 * **Card** is available only when Stripe checkout and the webhook are configured and the shop and global settings allow cards. A pending card order stays with Stripe. Do not record a second payment for it on desktop.
 
-## First transfer
+## Quick pairing for a new shop
 
 1. On desktop open **Settings → Hybrid exchange**, confirm your backups, prepare the pairing and save the public `.oddpair` file. Take it to the website by removable drive.
 2. On the web open the same page. Select that file, enter the code displayed on the original desktop and confirm. Compare codes directly on the devices. Keep the web pairing code for step 4.
@@ -48,7 +67,7 @@ Update desktop first when possible. An older desktop refuses a file or automatic
 
 **Fully offline desktop.** Repeat steps 3 and 4. Leave the schedule at zero. A lost file can be regenerated from the last committed desktop position. A repeat import changes nothing. Without a return, communicate fulfillment to customers manually.
 
-**Optional return.** Enter the web return position on desktop and save a `.oddreturn` file. Apply it on the web to acknowledge receipt and publish desktop collection status, production, pickup, shipping, tracking, delivery and completion fields. Repeat if more remain. Returns do not include ledger details, initiate mail or allocate stock. A web administrator can queue an order change request. It appears on desktop for review and does not edit the sale.
+**Returns after activation.** Enter the web return position on desktop and save a `.oddreturn` file. Apply it on the web to acknowledge receipt and publish desktop collection status, production, pickup, shipping, tracking, delivery and completion fields. Repeat if more remain. Returns do not include ledger details, initiate mail or allocate stock. A web administrator can queue an order change request. It appears on desktop for review and does not edit the sale.
 
 **Connected desktop.** After the first manual import enter the HTTPS web admin origin and choose 5, 15, 30 or 60 minutes. Saving starts a check. Checks also start on desktop administrator sign-in and repeat while the admin page is open. Each check sends returns and imports new pages automatically. Keep the screen open to catch up. Review warnings under Latest receipts. Use **Sync now** after reconnecting or wait for the five-minute retry. Set minutes to 0 to stop future checks. USB remains available. No inbound desktop connection is needed.
 

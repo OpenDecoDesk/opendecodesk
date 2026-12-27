@@ -59,9 +59,34 @@ async function renderExchange_(app) {
     if (!file || file.size>30*1024*1024) throw new Error("Choose an exchange file up to 30 MiB.");
     try { return JSON.parse(await file.text()); } catch (_) { throw new Error("Choose a valid OpenDecoDesk file."); }
   }
+  function metrics(parent,values) {
+    const table=node("table",null,parent);
+    table.style.width="100%";
+    for(const [key,value] of Object.entries(values)) {
+      const row=node("tr",null,table);
+      const label=key.replace(/Cents$/,"").replace(/[A-Z]/g,c=>" "+c.toLowerCase());
+      node("td",label[0].toUpperCase()+label.slice(1),row);
+      const money=key.endsWith("Cents");
+      node("td",money?(value/100).toLocaleString("en-US",{style:"currency",currency:"USD"}):value,row).style.textAlign="right";
+    }
+  }
   function show(box,s) {
     box.replaceChildren();
+    if(s.planning) {
+      node("h2","Migration readiness report",box);
+      metrics(box,s.reconciliation);
+      for(const problem of s.conflicts) node("p",problem,box);
+      if(!s.conflicts.length) node("p","No conflicts detected. Check accounts again when importing the first file.",box);
+      return;
+    }
     node("h2","Through position "+s.through,box);
+    if(s.phase) node("p","Migration step — "+s.phase+" ("+s.records+")",box);
+    if(s.reconciliation) {
+      node("h3",s.reconciled?"Desktop totals match the web":"Web totals to reconcile",box);
+      metrics(box,s.reconciliation);
+      if(s.reconciled) node("p","Import this last file and send a return file to activate the web. Keep both backups.",box);
+    }
+    for(const problem of s.conflicts || []) node("p",problem,box);
     if(s.artworkOnly) node("p","This file stores artwork for upcoming orders. Continue with the next position to receive the order.",box);
     node("p",s.shops+" shops · "+s.products+" products · "+s.orders+" orders · "+s.payments+" payments and adjustments · "+s.files+" files",box);
     if(s.historicalPayments) node("p",s.historicalPayments+" historical non-card entries in this snapshot, including any refunds and voids. Check account assignments on desktop.",box);
@@ -83,19 +108,70 @@ async function renderExchange_(app) {
     title.textContent+=" · "+(desktop?"Desktop":"Web");
     status.textContent=state.paired ? "Hybrid enabled. "+(desktop?"Last imported position "+state.cursor+".":"All online shops are included.") : "Standalone installation";
     node("p","The web owns storefronts, online order details and card transactions. Desktop owns local sales, production, inventory and the books. Optional returns share paid status for desktop collections, production status and tracking with the web.");
+    if(state.migrating) {
+      status.textContent="Migration in progress through position "+state.cursor+". Keep both installations idle until the final totals match.";
+    }
+    if(state.staged) {
+      status.textContent="Migration paused web sales and edits. Transfer every file in order, then apply the verified desktop return to resume.";
+      node("p","If interrupted, resume at the last desktop position. After export, recovery requires restoring both backups together.");
+      if(!state.exported) button("Cancel before export",async()=>{
+        await ask("cancelStage",{confirm:true});
+        await renderExchange_(app);
+      });
+    }
     if(!state.paired) {
+      node("h2","Check migration readiness");
+      const analysis=node("div");
+      button("Analyze this installation",async()=>{
+        const summary=await ask("assess");
+        analysis.replaceChildren();
+        node("h3","Business time zone — "+summary.zone,analysis);
+        metrics(analysis,summary.counts);
+        node("h3","Financial and inventory totals",analysis);
+        metrics(analysis,summary.totals);
+        node("p","The desktop checks for overlapping orders, payment references, quotes, closed periods and account matches in the first file.",analysis);
+      });
       node("h2",desktop?"1. Prepare the desktop":"2. Connect the online shops");
-      node("p","Back up both installations first. Pairing changes who can edit records. There is no automatic undo. Use made-to-order shops with matching business time zones and no shared gift cards. Finish pending proofs and close quotes first. Customer proof and quote links will be disabled.");
+      node("p","Back up both installations first. Pairing changes who can edit records. There is no automatic undo. Match business time zones. Use staged migration for existing orders, gift cards, stock, quotes or design approvals. Customer proof and quote links will be disabled.");
       node("p","Stripe is optional. Card checkout needs both the Stripe key and webhook. New Pay later, check, Venmo and Zelle orders arrive unpaid. Verify funds and record payments on desktop. Venmo and Zelle do not confirm payments automatically. Existing manual payments import once. Do not enter them again.");
       const request=!desktop && field("Desktop pairing file","file");
       const code=!desktop && field("Code shown on the desktop","text");
       const confirm=field("I have backups and approve the ownership change.","checkbox");
+      if(!desktop) node("p","Quick pairing activates immediately. Use it only for a new shop with no records to migrate. For an existing business, continue to staged migration below.");
       button(desktop?"Prepare pairing file":"Enable hybrid exchange",async()=>{
         if(!confirm.checked) throw new Error("Confirm the ownership change first.");
         await ask("pair",desktop?{confirm:true}:{confirm:true,request:await read(request),code:code.value.trim()});
         await renderExchange_(app);
         location.reload();
       });
+      if(!desktop) {
+        node("h2","Migrate an existing business");
+        node("p","Use the pairing file and code above. Schedule downtime and wait for outstanding card checkouts. Staging pauses web sales and changes until desktop confirms the totals. Only cancel before exporting. For later rollback, restore both backups.");
+        node("p","The first file checks both databases. Transfer the remaining pages by file or enable automatic exchange on desktop after importing that file.");
+        button("Check order attachments",async()=>{
+          let after=0, missing=[];
+          do {
+            const result=await ask("inspectFiles",{after});
+            missing.push(...result.issues);
+            after=result.more?result.after:0;
+          } while(after);
+          message.textContent=missing.length?"Review missing or oversized attachments for "+missing.join(", "):"Order attachments checked.";
+        });
+        button("Prepare readiness report for desktop",async()=>{
+          if(!confirm.checked) throw new Error("Confirm backups and ownership first.");
+          const report=await ask("plan",{request:await read(request),code:code.value.trim(),confirm:true});
+          save("readiness.oddexchange",report.file);
+          message.textContent="Preview this report on desktop with code "+report.code+". No sales were paused. Use the new web code after starting migration.";
+        });
+        const followUp=field("I will contact customers about open quotes and proofs by email. Existing links will stop working.","checkbox");
+        const stock=field("Publish desktop stock availability. Desktop confirms reservations.","checkbox");
+        const gifts=field("Accept gift card requests for desktop review on Pay later orders.","checkbox");
+        button("Pause web sales and start migration",async()=>{
+          if(!confirm.checked || !followUp.checked) throw new Error("Confirm backups, ownership and customer follow-up.");
+          await ask("stage",{confirm:true,request:await read(request),code:code.value.trim(),stock:stock.checked,gifts:gifts.checked,followUp:true});
+          await renderExchange_(app);
+        });
+      }
       return;
     }
     if (state.revoked) { node("p","This device has been revoked. Transfers are blocked."); return; }
@@ -115,8 +191,18 @@ async function renderExchange_(app) {
         const preview=await ask("preview",data);
         if(preview.duplicate) { node("p","Already imported. Nothing changed.",box); return; }
         show(box,preview.summary);
+        if(preview.summary.planning) return;
+        const selections=[];
+        for(const src of preview.summary.assignments || []) {
+          const select=node("select",null,node("label",src.name+" → ",node("p",null,box)));
+          node("option","Choose desktop account",select).value="";
+          for(const dest of src.choices) node("option",dest.name,select).value=dest.id;
+          select.value=src.selected || "";
+          selections.push([src.name,select]);
+        }
         button("Import and record receipt",async()=>{
-          const result=await ask("import",{...data,confirm:preview.summary.packageId});
+          const accounts=Object.fromEntries(selections.map(([name,input])=>[name,Number(input.value)]));
+          const result=await ask("import",{...data,accounts,confirm:preview.summary.packageId});
           await renderExchange_(app);
           showToast(result.duplicate?"Already imported.":"Imported through position "+result.cursor+". Reload before opening the new shops.");
         },box);
@@ -148,7 +234,16 @@ async function renderExchange_(app) {
       }
       for(const r of state.requests) {
         node("p","Order "+r.orderId+" — "+r.message);
-        button("Mark reviewed",async()=>{ await ask("review",{id:r.requestId}); await renderExchange_(app); });
+        if(r.requestId.startsWith("gift/")) {
+          const approve=field("I checked the order and want to apply this gift card up to the balance due.","checkbox");
+          button("Apply gift card",async()=>{
+            if(!approve.checked) throw new Error("Confirm the gift card payment first.");
+            const result=await ask("applyGift",{id:r.requestId,confirm:true});
+            await renderExchange_(app);
+            showToast("Applied "+(result.takenCents/100).toFixed(2)+" USD. Confirm the remaining balance with the customer.");
+          });
+        }
+        button(r.requestId.startsWith("gift/")?"Dismiss without charging":"Mark reviewed",async()=>{ await ask("review",{id:r.requestId}); await renderExchange_(app); });
       }
       node("h2","Latest receipts");
       for(const receipt of state.receipts) {
@@ -175,6 +270,7 @@ async function renderExchange_(app) {
         await ask("accept",{file:await read(input)});
         await renderExchange_(app);
       });
+      if(state.staged) return;
       node("h2","Request a change");
       node("p","This sends a note for desktop review. It never changes a sale or initiates a refund.");
       const order=field("Order ID","text"), note=field("Request","text");

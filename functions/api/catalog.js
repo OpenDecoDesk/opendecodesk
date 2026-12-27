@@ -494,6 +494,7 @@ export async function onRequestGet(context){
 
   // The last good catalog also remembers its checkout policy during a D1 outage.
   const splitShop = catalogData.hybridWeb === true;
+  const migration = splitShop ? JSON.parse((await env.DB.prepare("SELECT local FROM exchange_links WHERE kind='migration' AND remote='web'").first())?.local || "{}") : {};
   const enabledPayments = computeEnabledPayments(org, catalogData.globalSettings,
     !!env.STRIPE_SECRET_KEY && (!splitShop || !!env.STRIPE_WEBHOOK_SECRET));
   if (splitShop) enabledPayments.push("Pay later");
@@ -535,7 +536,9 @@ export async function onRequestGet(context){
   if(env.DB){
     try{
       if(stockRead.e) throw stockRead.e;
-      const stockRows = stockRead.v;
+      const stockRows = migration.stock ? (await env.DB.prepare(
+        "SELECT productId,size,variant,quantity FROM exchange_availability WHERE orgId=? AND quantity>0"
+      ).bind(orgId).all()).results : splitShop ? [] : stockRead.v;
       for(const row of stockRows){
         if(row.variant){
           const byKey = (stockByVariant[row.productId] = stockByVariant[row.productId] || {});
@@ -643,6 +646,8 @@ export async function onRequestGet(context){
       discountRules: { multiple: features.discounts !== false && rules.multiple },
       // Gift cards: spendable at this checkout (giftCardPay), and the "Gift cards" button on the shop page with its
       // amount buttons and limits in dollars (giftCards.sellOnline). The server checks every number again.
+      ...(migration.gifts && giftCardsOn && catalogData.globalSettings?.enabledPayments?.giftCard!==false && org.enabledPayments?.giftCard!==false ? {giftRequest:true} : {}),
+      ...(migration.stock ? {desktopStock:true} : {}),
       giftCardPay,
       giftCards: { sellOnline: giftCardSell, amounts: giftCardSell ? rules.amounts.map(c => c / 100) : [],
         min: rules.minCents / 100, max: rules.maxCents / 100 },

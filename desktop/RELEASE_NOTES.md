@@ -1,6 +1,13 @@
 OpenDecoDesk keeps orders, production, inventory and the books on your computer. You can run it on its own or pair it with a web shop.
 
-**Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0146 before taking new manual-payment orders.
+**Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0147.
+
+## Changes since 2026.12.27.03
+
+- **Hybrid exchange, staged migration:** an existing web business can now move over, including payment on delivery and
+  Net 30 sales, gift cards, ready stock, quotes and design proofs. Preview the readiness report, import each file and
+  send back the final return to reopen the web shop. Try it on disposable copies first.
+- Gift card requests from the web shop are applied here, under Hybrid exchange.
 
 ## Changes since 2026.12.27.02
 

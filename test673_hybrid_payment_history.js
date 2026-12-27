@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const {createD1} = require("./testlib/d1-shim");
 const {exchange,transport} = require("./functions/_lib/exchange.js");
-const {addOrderPayment,voidPayment} = require("./functions/_lib/db.js");
+const {addOrderPayment,voidPayment,sendOrderInvoice} = require("./functions/_lib/db.js");
 const call = (env,op,body={})=>exchange(env,{op,...body},"Admin");
 const run = (env,q)=>env.DB._raw.exec(q);
 const one = (env,q)=>env.DB.q(q)[0];
@@ -35,16 +35,26 @@ async function setup(mixed=false) {
     VALUES('venmo',400,'card','2026-02-10',5,'pi_mixed');
     INSERT INTO checkout_sessions VALUES('other','cs_pending',900,'t','t');`);
   assert.equal(web.DB.q(fs.readFileSync("docs/hybrid-pairing-check.sql","utf8")).length,0);
+  const {token}=await sendOrderInvoice(web.DB,{orderId:"venmo",orgId:"store",sentTo:"customer@example.com"});
+  const invoice=async()=>{
+    const {onRequestGet}=require("./functions/api/invoice.js");
+    const request=new Request("https://store.example.com/api/invoice?token="+token);
+    const response=await onRequestGet({request,env:{...web,STRIPE_SECRET_KEY:"sk_test_dummy"}});
+    assert.equal(response.status,200);
+    return (await response.json()).invoice;
+  };
+  assert.equal((await invoice()).balanceDue,mixed ? 0 : 4);
   const desktop=await call(local,"pair",{confirm:true});
   const online=await call(web,"pair",{confirm:true,request:desktop.request,code:desktop.code});
   const batch=await call(web,"export",{after:0});
   assert.equal(batch.file.envelope[0],3);
   assert.ok(!JSON.stringify(batch.file).includes("private receipt"));
   assert.equal(batch.summary.historicalPayments,6);
-  return {web,local,ask:{file:batch.file,code:online.code,confirm:batch.summary.packageId}};
+  return {web,local,invoice,ask:{file:batch.file,code:online.code,confirm:batch.summary.packageId}};
 }
 (async()=>{
-  const {web,local,ask}=await setup();
+  const {web,local,ask,invoice}=await setup();
+  assert.deepEqual((await invoice()).payments,[]);
   run(local,`UPDATE accounts SET active=0 WHERE type IN ('stripe','cash');
     INSERT INTO accounts(name,type,createdAt,updatedAt) VALUES('Second','venmo','t','t');`);
   await assert.rejects(call(local,"preview",ask),/Shop Venmo/);
@@ -88,12 +98,17 @@ async function setup(mixed=false) {
   assert.equal(payment("zelle").voidReason,"mistake");
   assert.equal(paid(local,"zelle"),0);
   assert.equal(paid(local,"venmo"),1);
+  assert.equal((await invoice()).balanceDue,null);
   await call(web,"accept",{file:(await call(local,"return",{after:0})).file});
   assert.equal(paid(web,"venmo"),1);
+  assert.equal((await invoice()).paid,true);
+  assert.equal((await invoice()).balanceDue,0);
+  assert.deepEqual((await invoice()).payments,[]);
   assert.equal(paid(web,"zelle"),0);
   assert.equal(one(web,"SELECT COUNT(*) n FROM order_payments WHERE orderId='venmo'").n,1);
 
   const mixed=await setup(true);
+  assert.equal((await mixed.invoice()).desktopCollection,false);
   const applied=await call(mixed.local,"import",mixed.ask);
   assert.ok(applied.summary.warnings.some(w=>w.includes("Shop Venmo")));
   for(const id of ["venmo","other"]) {

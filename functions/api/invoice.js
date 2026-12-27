@@ -47,7 +47,7 @@
  * working 60 days after the invoice was last sent (INVOICE_LINK_TTL_DAYS).
  */
 
-import { getOrderInvoice, invoiceExpired, markInvoiceViewed, markInvoiceDeliveryChosen, getOrderById, getOrgById,
+import { exchangeSide, getOrderInvoice, invoiceExpired, markInvoiceViewed, markInvoiceDeliveryChosen, getOrderById, getOrgById,
   getGlobalSettings, getProductsByOrg, productShipWeightOz, cleanShippingAddress, updateOrderShipping, isMonthClosed, insertAuditLog,
   getLocaleSettings, getFeatures, getSalesTaxSettings, taxReturnState_, stateCode, getBoxPresets, getCategoryPackMap, carrierSettings, carrierShippingProblem, rushPayByMissed, localToday, resolveTimeZone,
   getDiscountRules, applyOrderDiscountCode, removeOrderDiscountCode, redeemGiftCard, getTerms, setOrderTerms, monthOf, termsZone_ } from "../_lib/db.js";
@@ -158,11 +158,18 @@ async function deliveryLock_(db, inv, order) {
   return "";
 }
 
+// Return files carry a paid flag only. Web receipts can be incomplete after pairing.
+async function desktopCollects_(db, orderId) {
+  return await exchangeSide(db) === "web" && !!await db.prepare(
+    "SELECT 1 FROM exchange_links WHERE kind='collection' AND local=?").bind(orderId).first();
+}
+
 // The page's whole picture of the order. Money is what's on the books (effectiveTotal / balanceDue).
 async function invoiceView_(env, inv, order, org) {
   const items = (order.items || []).filter(it => !it.cancelDate);
   const options = await deliveryOptions_(env, org);
-  const lock = await deliveryLock_(env.DB, inv, order);
+  const desktopCollection = await desktopCollects_(env.DB, order.orderId);
+  const lock = desktopCollection ? "shop" : await deliveryLock_(env.DB, inv, order);
   const choice = inv.deliveryChoice || "";
   const addr = order.shippingAddress || null;
   // What's on the order now, in the customer's words.
@@ -196,7 +203,7 @@ async function invoiceView_(env, inv, order, org) {
     // …with whether each makes shipping free (phase 10: "Free shipping (code SHIPFREE)"), and whether a "Remove" shows by each.
     discountCodeDetails: (Array.isArray(order.discountCodeDetails) ? order.discountCodeDetails : [])
       .map(d => ({ code: String(d && d.code || ""), freeShipping: !!(d && d.freeShipping) })).filter(d => d.code),
-    canRemoveCodes: await codesRemovable_(env, order),
+    canRemoveCodes: !desktopCollection && await codesRemovable_(env, order),
     shippingDiscount: Number(order.shippingDiscount) || 0,
     shipping: Number(order.shippingCost) || 0, total: Number(order.effectiveTotal) || 0,
     // Rush (migrations/0082): the fee, or still to follow — which doesn't stop paying the rest.
@@ -205,7 +212,10 @@ async function invoiceView_(env, inv, order, org) {
     // and whether that date has passed with something still owed (the shop's day).
     neededBy: order.rushRequested ? order.dueDate || "" : "", rushPayBy: order.rushRequested ? order.rushPayBy || "" : "",
     rushPayByPassed: rushPayByMissed(order, await localToday(env)),
-    received: Number(order.amountReceived) || 0, balanceDue: Number(order.balanceDue) || 0, paid: !!order.paid && Number(order.balanceDue) <= 0,
+    desktopCollection,
+    received: desktopCollection ? null : Number(order.amountReceived) || 0,
+    balanceDue: desktopCollection ? (order.paid ? 0 : null) : Number(order.balanceDue) || 0,
+    paid: !!order.paid && (desktopCollection || Number(order.balanceDue) <= 0),
     salesTax: Number(order.salesTax) || 0, taxRate: Number(order.taxRate) || 0, taxExempt: !!order.taxExempt,
     // Tax in the listed prices or added on top (migrations/0052) — the page shows a tax line for the latter.
     taxMode: order.taxMode === "exclusive" ? "exclusive" : "inclusive",
@@ -217,11 +227,11 @@ async function invoiceView_(env, inv, order, org) {
       current, chosen: !!inv.deliveryChosenAt, locked: lock, quotable,
       address: addr && addr.zip ? { name: addr.name || "", line1: addr.line1 || "", line2: addr.line2 || "", city: addr.city || "", state: addr.state || "", zip: addr.zip || "" } : null,
     },
-    payments: paymentMethods_(org, settings, !!env.STRIPE_SECRET_KEY),
+    payments: desktopCollection ? [] : paymentMethods_(org, settings, !!env.STRIPE_SECRET_KEY),
     // Paid by gift card so far (a payment, listed as "Paid by gift card ••1234"), and what can still be added.
     giftCardPaid: (order.payments || []).filter(p => !p.voidedAt && /^Gift card/i.test(String(p.reference || "")) && Number(p.amount) > 0)
       .map(p => ({ label: String(p.reference).slice(0, 40), amount: Number(p.amount) })),
-    addOns: await addOns_(env, order, org, settings),
+    addOns: desktopCollection ? {} : await addOns_(env, order, org, settings),
     terms: await termsView_(env, order),
   };
 }
@@ -383,6 +393,8 @@ export async function onRequestPost(context) {
   const got = await loadInvoice_(env, token);
   if (got.error) return got.error;
   const { inv, order, org } = got;
+  if (await desktopCollects_(env.DB, order.orderId))
+    return jsonResponse({ status: "error", message: "The shop handles changes and payments for this order. Please contact the shop." }, 409);
   if (body.action === "applyCode") return applyCode_(context, body, got, token);
   if (body.action === "removeCode") return removeCode_(context, body, got, token);
   if (body.action === "applyGiftCard") return applyGiftCard_(context, body, got, token);

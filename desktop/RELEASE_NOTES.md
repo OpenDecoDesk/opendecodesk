@@ -2,6 +2,12 @@ OpenDecoDesk keeps orders, production, inventory and the books on your computer.
 
 **Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
 
+## Changes since 2026.12.27.05
+
+- **Hybrid sync:** scheduled sync and **Sync now** failed before reaching the web shop. Both work again. Update this
+  program; your schedule and pairing carry over. Enter the web admin address directly, with no redirect or sign-in
+  page in front of it.
+
 ## Changes since 2026.12.27.04
 
 - **Net 30 from a hybrid web shop:** requests arrive here unpaid for review. Approve or refuse them, and the decision

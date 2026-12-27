@@ -196,12 +196,19 @@ const { countD1, startWorker } = require("./testlib/query-count");
   assert.ok(get(approved).net30 && get(approved).poAcceptedAt && !get(approved).paid);
   await ok(send({action:"refuseNet30Hold",orderId:refused}));
   assert.ok(!get(refused).net30HeldAt && !get(refused).paid && !get(refused).poNumber);
+  const decisions=await local("return",{after:(await web("status")).cursor});
+  await web("accept",{file:decisions.file});
+  assert.ok(onlineOrder(approved).net30 && onlineOrder(approved).poAcceptedAt && !onlineOrder(approved).net30HeldAt);
+  assert.ok(!onlineOrder(refused).net30 && !onlineOrder(refused).net30HeldAt && !onlineOrder(refused).poNumber);
+  assert.ok(onlineOrder(early).net30HeldAt);
+  for (const id of held) assert.equal(onlineOrder(id).paid,0);
   for(const id of [early,approved]){
     await ok(send({...pay,orderId:id,method:"check",amount:get(id).totalCents/100,requestId:"terms-"+id}));
     assert.ok(get(id).paid && !get(id).net30HeldAt);
     assert.equal(onlineOrder(id).paid,0);
   }
   await web("accept",{file:(await local("return",{after:(await web("status")).cursor})).file});
+  await web("accept",{file:decisions.file});
   for(const id of [early,approved]) assert.equal(onlineOrder(id).paid,1);
   assert.equal(onlineOrder(refused).paid,0);
   assert.equal(d1.q("SELECT * FROM order_payments").length,0);

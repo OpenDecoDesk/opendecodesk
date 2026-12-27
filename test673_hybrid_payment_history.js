@@ -53,6 +53,23 @@ async function setup(mixed=false) {
   return {web,local,invoice,ask:{file:batch.file,code:online.code,confirm:batch.summary.packageId}};
 }
 (async()=>{
+  // An existing terminal receipt is a real ledger entry even without a Stripe ID.
+  const source=await site("web"), target=await site("desktop");
+  run(source,`INSERT INTO orgs(orgId,subdomain,name,createdAt,updatedAt) VALUES('store','store','Store','t','t');
+    INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,totalCents,subtotalCents,paymentMethod)
+      VALUES('terminal','store','Sample','','2026-01-01',1000,1000,'Card');
+    INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents)
+      VALUES('terminal','store','Tee','shirt',1,1000,1000);`);
+  await addOrderPayment(source.DB,"terminal",10,"Terminal","",{method:"card",accountId:5,receivedAt:"2026-01-02"});
+  const flags="SELECT paid,paidAt,paidForWork FROM orders WHERE orderId='terminal'";
+  assert.deepEqual(one(source,flags),{paid:1,paidAt:"2026-01-02",paidForWork:1});
+  const pairing=await call(target,"pair",{confirm:true});
+  const paired=await call(source,"pair",{confirm:true,request:pairing.request,code:pairing.code});
+  const page=await call(source,"export",{after:0});
+  await call(target,"import",{file:page.file,code:paired.code,confirm:page.summary.packageId});
+  assert.deepEqual(one(target,flags),one(source,flags));
+  assert.equal(one(target,"SELECT SUM(amountCents) n FROM order_payments WHERE orderId='terminal'").n,1000);
+
   const {web,local,ask,invoice}=await setup();
   assert.deepEqual((await invoice()).payments,[]);
   run(local,`UPDATE accounts SET active=0 WHERE type IN ('stripe','cash');

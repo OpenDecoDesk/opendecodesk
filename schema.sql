@@ -2658,7 +2658,8 @@ BEGIN
   INSERT INTO exchange_links(kind,remote,local,revision) VALUES('collection',NEW.orderId,NEW.orderId,0);
 END;
 
-CREATE TRIGGER IF NOT EXISTS exchange_collection_status AFTER UPDATE OF paid,paidAt,paidForWork ON orders
+CREATE TRIGGER IF NOT EXISTS exchange_collection_status AFTER UPDATE OF paid,paidAt,paidForWork,
+  net30HeldAt,net30,poNumber,poTypedAt,poAcceptedAt,termsDays,invoicedAt ON orders
 WHEN EXISTS(SELECT 1 FROM exchange_pair WHERE side='desktop' AND applying=0)
   AND EXISTS(SELECT 1 FROM exchange_links WHERE kind='collection' AND local=NEW.orderId)
 BEGIN

@@ -71,7 +71,7 @@ Update desktop first when possible. An older desktop refuses a file or automatic
 
 **Returns after activation.** Enter the web return position on desktop and save a `.oddreturn` file. Apply it on the web to acknowledge receipt and publish desktop collection status, production, pickup, shipping, tracking, delivery and completion fields. Repeat if more remain. Returns do not include ledger details, initiate mail or allocate stock. A web administrator can queue an order change request. It appears on desktop for review and does not edit the sale.
 
-**Connected desktop.** After the first manual import enter the HTTPS web admin origin and choose 5, 15, 30 or 60 minutes. Saving starts a check. Checks also start on desktop administrator sign-in and repeat while the admin page is open. Each check sends returns and imports new pages automatically. Keep the screen open to catch up. Review warnings under Latest receipts. Use **Sync now** after reconnecting or wait for the five-minute retry. Set minutes to 0 to stop future checks. USB remains available. No inbound desktop connection is needed.
+**Connected desktop.** After the first manual import enter the direct HTTPS web admin address (no redirects or sign-in gateway) and choose 5, 15, 30 or 60 minutes. Saving starts a check. Checks also start on desktop administrator sign-in and repeat while the admin page is open. Each check sends returns and imports new pages automatically. Keep the screen open to catch up. Review warnings under Latest receipts. Use **Sync now** after reconnecting or wait for the five-minute retry. Set minutes to 0 to stop future checks. USB remains available. No inbound desktop connection is needed.
 
 ## Recovery and limits
 

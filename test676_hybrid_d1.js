@@ -6,7 +6,31 @@ const { splitSql } = require("./desktop/migrate.js");
 const { exchange } = require("./functions/_lib/exchange.js");
 
 (async () => {
-  const mf = new Miniflare({ modules:true, script:"export default {}", compatibilityDate:"2025-09-01",
+  // Run sync inside workerd. A Node fetch stub bypasses the desktop runtime's Request validation.
+  const calls=[];
+  let responseMode="ok";
+  const mf = new Miniflare({ modules:true, compatibilityDate:"2025-09-01",
+    modulesRules:[{type:"ESModule",include:["**/*.js"]}],
+    scriptPath:"hybrid-d1-worker.js",
+    script:`import {exchange} from "./functions/_lib/exchange.js";
+      import web from "./src/worker.js";
+      export default {async fetch(req,env,ctx) {
+        if (new URL(req.url).pathname==="/api/orders") {
+          return web.fetch(req,{DB:env.WEB,EDITION:"web",ROOT_DOMAIN:"example.com",ADMIN_SUBDOMAIN:"test-admin"},ctx);
+        }
+        try {
+          const result=await exchange({DB:env.DESKTOP,EDITION:"desktop"},{op:"sync"},"Owner");
+          return Response.json(result);
+        } catch(e) { return Response.json({error:e.message},{status:400}); }
+      }}`,
+    outboundService:async req=>{
+      calls.push(req.url);
+      if(responseMode==="redirect") return Response.redirect("https://elsewhere.example/",302);
+      if(responseMode==="html") return new Response("<html>Sign in</html>");
+      if(responseMode==="403") return new Response("Forbidden",{status:403});
+      if(responseMode==="invalid") return Response.json({proof:{}});
+      return mf.dispatchFetch(req.url,{method:req.method,headers:req.headers,body:await req.text()});
+    },
     d1Databases:["WEB","DESKTOP"] });
   try {
     const sql = splitSql(readFileSync("schema.sql","utf8"));
@@ -44,6 +68,32 @@ const { exchange } = require("./functions/_lib/exchange.js");
     assert.ok((await desktop.call("status")).verified);
     await web.call("accept",{file:(await desktop.call("return",{after:0})).file});
     assert.equal((await web.call("status")).staged,false);
-    console.log("D1 migration checks, preview, staging, import and activation passed");
+    await web.run("INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,totalCents,subtotalCents,paymentMethod) VALUES('NEW','shop','Buyer','','2026-03-03',500,500,'Pay later')");
+    await web.run("INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('NEW','shop','Tee','shirt',1,500,500)");
+    await desktop.call("connect",{url:"https://test-admin.example.com",minutes:5});
+    const sync=async()=> (await mf.dispatchFetch("http://localhost/sync")).json();
+    const before=await desktop.call("status");
+    for(const [mode,expected] of [["redirect",/redirected/],["html",/exchange data/],["403",/HTTP 403/],["invalid",/verify the web reply/]]) {
+      responseMode=mode;
+      const prior=calls.length;
+      assert.match((await sync()).error,expected);
+      assert.deepEqual(calls.slice(prior),["https://test-admin.example.com/api/orders"]);
+      const state=await desktop.call("status");
+      assert.equal(state.cursor,before.cursor);
+      assert.equal(state.lastSync,before.lastSync);
+      assert.equal(state.minutes,5);
+    }
+    responseMode="ok";
+    const synced=await sync();
+    assert.equal(synced.error,undefined);
+    assert.equal(synced.summary.newOrders,1);
+    assert.equal((await sync()).more,false);
+    const target=await mf.getD1Database("DESKTOP");
+    const order=await target.prepare("SELECT orderId,paid,totalCents FROM orders WHERE orderId='NEW'").first();
+    assert.deepEqual(order,{orderId:"NEW",paid:0,totalCents:500});
+    const done=await desktop.call("status");
+    assert.ok(done.lastSync && done.cursor>before.cursor);
+    assert.equal(done.receipts.length,before.receipts.length+1);
+    console.log("D1 migration, activation and connected desktop sync passed");
   } finally { await mf.dispose(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

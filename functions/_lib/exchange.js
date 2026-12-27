@@ -936,11 +936,24 @@ async function sync(env,pair,actor) {
   try {
     const back=await returning(db,pair,pair.acknowledged);
     const file=await channel(pair,"pull",back);
-    const res=await fetch(pair.remoteUrl+"/api/orders",{method:"POST",redirect:"error",signal:AbortSignal.timeout(60000),
-      headers:{"content-type":"application/json",origin:pair.remoteUrl},body:JSON.stringify({action:"hybridExchange",op:"pull",file})});
-    check(res.ok,"Check the web address, clock and device authorization. Manual exchange remains available.");
-    const reply=await res.json();
-    const proof=await channel(pair,"reply",reply.proof,true);
+    // workerd supports manual and follow. Never forward the exchange to a redirect target.
+    const signal=AbortSignal.timeout(60000);
+    let res;
+    try {
+      res=await fetch(pair.remoteUrl+"/api/orders",{method:"POST",redirect:"manual",signal,
+        headers:{"content-type":"application/json",origin:pair.remoteUrl},body:JSON.stringify({action:"hybridExchange",op:"pull",file})});
+    } catch (error) {
+      if (error?.exchange) throw error;
+      check(false,signal.aborted ? "The web shop took too long to respond. Try syncing again." :
+        "Desktop could not reach the web shop. Check your connection and the web admin address.");
+    }
+    check(res.status<300 || res.status>=400,"The web admin address redirected. Enter the direct HTTPS admin address and save the schedule again.");
+    check(res.ok,"The web shop returned HTTP "+res.status+". Check the web address, clock and device authorization. File exchange remains available.");
+    let reply,proof;
+    try { reply=await res.json(); }
+    catch { check(false,"The web shop did not return exchange data. Check the admin address and any sign-in page in front of it."); }
+    try { proof=await channel(pair,"reply",reply.proof,true); }
+    catch { check(false,"Desktop could not verify the web reply. Check the paired web admin address and the latest receipt."); }
     check(proof.nonce===file.iv && proof.cursor>=back.through && !!proof.id===!!reply.file,"Invalid reply.");
     check(!proof.error,proof.error);
     const result=reply.file ? await receive(env,pair,{file:reply.file,op:"sync",expected:proof.id},actor) : {};

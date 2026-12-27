@@ -162,7 +162,7 @@ async function site(EDITION) {
   let drop=true, again;
   global.fetch=async(url,opts)=>{
     assert.equal(url,"https://admin.example.org/api/orders");
-    assert.equal(opts.redirect,"error");
+    assert.equal(opts.redirect,"manual");
     const payload=JSON.parse(opts.body);
     assert.equal(payload.op,"pull");
     const result=await transport(web,payload.file);
@@ -170,7 +170,7 @@ async function site(EDITION) {
     return Response.json(result);
   };
   try {
-    await assert.rejects(call(local,"sync"),/connection lost/);
+    await assert.rejects(call(local,"sync"),/could not reach the web shop/);
     assert.equal((await call(local,"status")).cursor,gap.summary.through);
     again=await call(local,"sync");
     assert.equal(again.summary.requests,1);

@@ -110,6 +110,8 @@ export async function onRequestPost(context){
     return jsonResponse({status:"error", message:"This payment link is no longer valid. Please place the order again, or use the link in your email."}, 403);
   }
 
+  if (catalogData.migrationPaused)
+    return jsonResponse({status:"error",message:"Online checkout is paused for maintenance. Please try again later."},503);
   if (catalogData.hybridWeb && (!env.STRIPE_WEBHOOK_SECRET || await env.DB.prepare(
     "SELECT 1 FROM exchange_links WHERE kind='collection' AND local=?").bind(String(orderId)).first()))
     return jsonResponse({status:"error", message:"Online card payment is unavailable for this order. Contact the shop."}, 403);

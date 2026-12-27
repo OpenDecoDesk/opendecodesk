@@ -1,7 +1,8 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { isDesktopEdition } from "./hostConfig.js";
-import { orderAmounts, accountIdForMethod, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
+import {assessment,sourceConflicts,guardStage,reconcile,beforeSales,afterSales,migrationPage,importMigration,importProofs,termsFields,stockFields} from "./exchangeMigration.js";
+import { soldGiftCard_, giftCardTakeBackStmts_, getTerms, reserveHybridStock, getFinishedSetAside, redeemGiftCard, isMonthClosed, orderMonth, orderAmounts, accountIdForMethod, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
 
 const VERSION = 1;
 // Require newer readers only for pages containing newer ledger features.
@@ -42,42 +43,69 @@ function attachmentParams(iv,id) {
   nonce[0]^=1;
   return {name:"AES-GCM",iv:nonce,additionalData:bytes("artwork/"+id)};
 }
-const pairOf = db => db.prepare("SELECT *,privateMaterial AS privateKey,publicMaterial AS publicKey FROM exchange_pair WHERE id=1").first();
-
+async function pairOf(db) {
+  const active=await db.prepare("SELECT *,privateMaterial AS privateKey,publicMaterial AS publicKey FROM exchange_pair WHERE id=1").first();
+  if(active) return active;
+  const stage=await db.prepare("SELECT material,exported FROM exchange_stage WHERE id=1").first();
+  return stage ? {...JSON.parse(stage.material),exported:stage.exported,staged:true} : null;
+}
 async function setupPair(db, desktop, body) {
   check(body.confirm === true, "Back up both installations and confirm the ownership change.");
+  const planning=!desktop && body.op==="plan";
+  const stage=!desktop && (body.op==="stage" || planning);
   const request = body.request;
   const workspace = desktop ? crypto.randomUUID() : request?.workspace;
   if (!desktop) {
     check(request?.version === VERSION && /^[0-9a-f-]{36}$/.test(workspace) &&
       body.code === await fingerprint(request.publicKey), "Check the desktop pairing file and compare its code on the desktop.");
     await load(request.publicKey, wrap, "encrypt");
-    // Show one example per blocker across all shops. Never expose a gift card
-    // code, payment reference, customer details or a list of every order.
-    const blocked = await db.prepare(`SELECT
-      (SELECT orderId FROM design_verifications WHERE status='pending' LIMIT 1) AS proof,
-      (SELECT number FROM estimates WHERE status IN ('draft','sent','changes','accepted') LIMIT 1) AS quote,
-      (SELECT id FROM gift_cards LIMIT 1) AS gift,
-      (SELECT orgId || ' / ' || productId FROM ready_to_ship WHERE quantity>0 LIMIT 1) AS stock,
-      (SELECT orderId FROM orders WHERE isTest=0 AND net30=1 LIMIT 1) AS termsOrder,
-      (SELECT orderId FROM orders WHERE isTest=0 AND payOnDelivery=1 LIMIT 1) AS deliveryOrder,
-      (SELECT p.orderId FROM order_payments p JOIN orders o ON p.orderId=o.orderId
-       WHERE o.isTest=0 AND p.giftCardId IS NOT NULL LIMIT 1) AS giftOrder`).first();
-    const reasons = [];
-    if (blocked.proof != null) reasons.push("Finish pending design approvals including order " + blocked.proof + ".");
-    if (blocked.quote != null) reasons.push("Convert or cancel open quotes including " + blocked.quote + ".");
-    if (blocked.gift != null) reasons.push("Gift card history includes record #" + blocked.gift + ".");
-    if (blocked.stock != null) reasons.push("Ready-to-ship stock remains for " + blocked.stock + ". Hybrid requires made-to-order shops.");
-    if (blocked.termsOrder != null) reasons.push("Net 30 history includes order " + blocked.termsOrder + ".");
-    if (blocked.deliveryOrder != null) reasons.push("Payment on delivery history includes order " + blocked.deliveryOrder + ".");
-    if (blocked.giftOrder != null) reasons.push("Gift card payment history includes order " + blocked.giftOrder + ".");
-    check(!reasons.length, "Pairing stopped. " + reasons.join(" ") + " No changes were made. Keep your existing records.");
+    if(stage) {
+      check(request.migration===4,"Update desktop and prepare a new migration file.");
+      check(planning || body.followUp===true,"Confirm manual follow-up for open quotes and proofs.");
+      if(!planning) {
+        const conflicts=await sourceConflicts(db);
+        check(!conflicts.length,"Migration cannot start. "+conflicts.join(". "));
+      }
+    } else {
+      // Show one example per blocker across all shops. Never expose a gift card
+      // code, payment reference, customer details or a list of every order.
+      const blocked = await db.prepare(`SELECT
+        (SELECT orderId FROM design_verifications WHERE status='pending' LIMIT 1) AS proof,
+        (SELECT number FROM estimates WHERE status IN ('draft','sent','changes','accepted') LIMIT 1) AS quote,
+        (SELECT id FROM gift_cards LIMIT 1) AS gift,
+        (SELECT orgId || ' / ' || productId FROM ready_to_ship WHERE quantity>0 LIMIT 1) AS stock,
+        (SELECT orderId FROM orders WHERE isTest=0 AND net30=1 LIMIT 1) AS termsOrder,
+        (SELECT orderId FROM orders WHERE isTest=0 AND payOnDelivery=1 LIMIT 1) AS deliveryOrder,
+        (SELECT p.orderId FROM order_payments p JOIN orders o ON p.orderId=o.orderId
+         WHERE o.isTest=0 AND p.giftCardId IS NOT NULL LIMIT 1) AS giftOrder`).first();
+      const reasons = [];
+      if (blocked.proof != null) reasons.push("Finish pending design approvals including order " + blocked.proof + ".");
+      if (blocked.quote != null) reasons.push("Convert or cancel open quotes including " + blocked.quote + ".");
+      if (blocked.gift != null) reasons.push("Gift card history includes record #" + blocked.gift + ".");
+      if (blocked.stock != null) reasons.push("Ready-to-ship stock remains for " + blocked.stock + ". Quick pairing requires made-to-order shops.");
+      if (blocked.termsOrder != null) reasons.push("Net 30 history includes order " + blocked.termsOrder + ".");
+      if (blocked.deliveryOrder != null) reasons.push("Payment on delivery history includes order " + blocked.deliveryOrder + ".");
+      if (blocked.giftOrder != null) reasons.push("Gift card payment history includes order " + blocked.giftOrder + ".");
+      check(!reasons.length, "Pairing stopped. " + reasons.join(" ") + " No changes were made. Keep your existing records. Choose staged migration below to transfer this history.");
+    }
   }
   const keys = await crypto.subtle.generateKey(desktop ? wrap : sign, true, desktop ? ["encrypt","decrypt"] : ["sign","verify"]);
   const publicKey = encode(await crypto.subtle.exportKey("spki", keys.publicKey));
   const secret = encode(await crypto.subtle.exportKey("pkcs8", keys.privateKey));
-  const statements = [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,?,?,?,?,?,?)")
-    .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, desktop ? null : encode(crypto.getRandomValues(new Uint8Array(32))))];
+  if(planning) {
+    const migration=await migrationPage(db,k=>k==="manifest"?["1"]:[],"[]");
+    // One-use signing key. This report has no channel or live pairing and
+    // cannot be accepted as a ledger page.
+    const file=await seal({workspace,publicKey,privateKey:secret,peer:request.publicKey},
+      {planning:true,migration,files:[],payments:[],orders:[]});
+    return {file,code:await fingerprint(publicKey)};
+  }
+  const channelKey=desktop ? null : encode(crypto.getRandomValues(new Uint8Array(32)));
+  const statements = stage ? [db.prepare("INSERT INTO exchange_stage(id,material,startedAt) VALUES(1,?,?)")
+    .bind(JSON.stringify({workspace,side:"web",privateKey:secret,publicKey,peer:request.publicKey,channel:channelKey,
+      cursor:0,acknowledged:0,stock:!!body.stock,gifts:!!body.gifts}),now())] : [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,?,?,?,?,?,?)")
+    .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, channelKey)];
+  if(stage) statements.push(guardStage(db));
   if (!desktop) statements.push(db.prepare(`INSERT INTO global_settings(key,value) VALUES('catalogVersion','1')
     ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT)`));
   // Freeze the set of manual entries at cutover. A later web write must never
@@ -86,19 +114,26 @@ async function setupPair(db, desktop, body) {
   if (!desktop) statements.push(
     db.prepare(`INSERT INTO exchange_links(kind,remote,local,revision)
       SELECT 'history',p.id,p.id,0 FROM order_payments p JOIN orders o ON o.orderId=p.orderId
-      WHERE o.isTest=0 AND p.method<>'card' AND p.giftCardId IS NULL`),
+      WHERE o.isTest=0 AND p.method<>'card' AND (p.giftCardId IS NULL OR ?=1)`).bind(stage?1:0),
     db.prepare(`INSERT INTO exchange_links(kind,remote,local,revision)
       SELECT DISTINCT 'collection',p.orderId,p.orderId,0 FROM exchange_links h
       JOIN order_payments p ON p.id=h.remote WHERE h.kind='history'
         AND NOT EXISTS(SELECT 1 FROM order_payments c WHERE c.orderId=p.orderId AND c.method='card')
         AND NOT EXISTS(SELECT 1 FROM checkout_sessions s WHERE s.orderId=p.orderId)`));
+  if(stage) statements.push(db.prepare(`INSERT OR IGNORE INTO exchange_links(kind,remote,local,revision)
+    SELECT 'collection',o.orderId,o.orderId,0 FROM orders o WHERE o.isTest=0
+    AND (o.payOnDelivery=1 OR o.net30=1 OR o.net30HeldAt IS NOT NULL OR o.paymentMethod IN ('Venmo','Zelle','Check','Pay later','Cash'))
+    AND NOT EXISTS(SELECT 1 FROM order_payments p WHERE p.orderId=o.orderId AND p.method='card')
+    AND NOT EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.orderId=o.orderId AND (datetime(c.expiresAt) IS NULL OR datetime(c.expiresAt)>datetime('now')))`));
   // Seeding and activating the change triggers are a single transaction.
   if (!desktop) for (const select of [
+    ...(stage?beforeSales:[]),
     "SELECT 'shop',orgId FROM orgs",
     "SELECT 'product',json_array(orgId,productId) FROM products",
     "SELECT 'artwork',CAST(fileId AS TEXT) FROM exchange_extra_files",
     "SELECT 'order',orderId FROM orders WHERE isTest=0",
-    "SELECT 'payout',externalRef FROM account_transfers WHERE externalRef<>''"
+    "SELECT 'payout',externalRef FROM account_transfers WHERE externalRef<>''",
+    ...(stage?afterSales:[])
   ]) statements.push(db.prepare("INSERT INTO exchange_feed(kind,ref) " + select));
   await db.batch(statements);
 }
@@ -110,7 +145,7 @@ async function seal(pair, data, attachment) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv}, key, raw);
   const wrapped = await crypto.subtle.encrypt(wrap, await load(pair.peer, wrap, "encrypt"), await crypto.subtle.exportKey("raw",key));
-  const version = data.payments.some(p=>p.historical) ? HISTORY_VERSION :
+  const version = data.migration || data.v4 ? 4 : data.payments.some(p=>p.historical) ? HISTORY_VERSION :
     data.orders.some(o=>o.desktopCollection) ? COLLECTION_VERSION : VERSION;
   const envelope = [version, pair.workspace, pair.publicKey, encode(wrapped), encode(iv), encode(encrypted)];
   const signature = await crypto.subtle.sign(sign, await load(pair.privateKey, sign, "sign", true), bytes(JSON.stringify(envelope)));
@@ -125,7 +160,7 @@ async function seal(pair, data, attachment) {
 async function open(pair, file, code) {
   const { envelope, signature } = file;
   const [version, workspace, signer, wrapped, iv, cipher] = envelope;
-  check([VERSION,COLLECTION_VERSION,HISTORY_VERSION].includes(version) && workspace === pair.workspace, "Wrong desktop or incompatible exchange version.");
+  check([VERSION,COLLECTION_VERSION,HISTORY_VERSION,4].includes(version) && workspace === pair.workspace, "Wrong desktop or incompatible exchange version.");
   check(pair.peer ? signer === pair.peer : code === await fingerprint(signer), "Compare the web pairing code on the original site.");
   check(cipher.length <= MAX_BYTES * 1.34 && await crypto.subtle.verify(sign, await load(signer, sign, "verify"),
     decode(signature), bytes(JSON.stringify(envelope))), "The signature does not match. Export a new file.");
@@ -169,7 +204,9 @@ async function makePackage(env, pair, body) {
   // Group consecutive artwork records within the same size budget. Keep
   // their dependent orders on the next page so staging commits first.
   const artworkOnly=changes[0].kind==="artwork";
-  const boundary=changes.findIndex(c=>(c.kind==="artwork")!==artworkOnly);
+  // Import dependent records only after their parent page commits. The
+  // reconciliation marker always occupies its own final page.
+  const boundary=changes.findIndex(c=>pair.staged ? c.kind!==changes[0].kind : (c.kind==="artwork")!==artworkOnly);
   const take=boundary<0 ? size : Math.min(size,boundary);
   const more=changes.length>take;
   if (more) changes.length=take;
@@ -179,10 +216,20 @@ async function makePackage(env, pair, body) {
   const data = { channel:pair.channel, packageId: crypto.randomUUID(), createdAt: now(), currency: "USD", after, through, more, changes };
   const byOrder = " WHERE orderId IN (" + links + ")";
   data.requests = await rows(db,"SELECT requestId,orderId,message,createdAt FROM exchange_requests WHERE requestId IN ("+links+")", JSON.stringify(refs("request")));
-  data.orders = await rows(db, "SELECT " + order + "," + initial + "," + collectionColumn + " FROM orders" + byOrder + " AND isTest=0", ids);
+  const extended=pair.staged || !!await db.prepare("SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='web'").first();
+  if(extended) data.v4=true;
+  data.orders = await rows(db, "SELECT " + (extended ? termsFields+",customerId," : "") + order + "," + initial + "," + collectionColumn + " FROM orders" + byOrder + " AND isTest=0", ids);
   // Filter dependent rows through the exported non-test headers as well.
   ids = JSON.stringify(data.orders.map(o=>o.orderId));
-  data.items = await rows(db, "SELECT id," + item + ","+itemInitial+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt FROM order_items" + byOrder + " ORDER BY id", ids);
+  if(extended && !pair.staged) data.giftRequests=await rows(db,
+    `SELECT remote AS orderId,local AS sealed FROM exchange_links WHERE kind='giftRequest' AND remote IN (${links})`,ids);
+  if(pair.staged) {
+    data.migration=await migrationPage(db,refs,ids);
+    if(data.migration.audit) data.migration.options={stock:pair.stock,gifts:pair.gifts};
+    const terms=await getTerms(db);
+    for(const o of data.orders) if(o.net30 && !o.termsDays) o.termsDays=terms.defaultDays;
+  }
+  data.items = await rows(db, "SELECT id," + (extended?stockFields+",":"") + item + ","+itemInitial+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt FROM order_items" + byOrder + " ORDER BY id", ids);
   // Account IDs belong to one installation. Only the name and type travel.
   data.payments = await rows(db, `SELECT p.id,p.${fields(payment).join(",p.")},p.giftCardId,
     h.remote IS NOT NULL AS historical,a.name AS accountName,a.type AS accountType
@@ -190,14 +237,14 @@ async function makePackage(env, pair, body) {
     LEFT JOIN accounts a ON h.remote IS NOT NULL AND a.id=p.accountId
     WHERE p.orderId IN (${links}) ORDER BY p.id`,ids);
   for (const p of data.payments) {
-    check(p.giftCardId==null, "Gift card payment on order " + p.orderId + " cannot be transferred.");
-    delete p.giftCardId;
+    check(p.giftCardId==null || (extended && p.historical), "Gift card payment on order " + p.orderId + " cannot be transferred.");
+    if(!extended) delete p.giftCardId;
   }
   data.payouts = await rows(db, `SELECT t.externalRef,t.transferDate,t.amountCents,t.deletedAt, a.type='stripe' AS outgoing FROM account_transfers t
     JOIN accounts a ON a.id=t.fromAccountId WHERE t.externalRef IN (${links})`, JSON.stringify(refs("payout")));
   const products = refs("product").map(s => JSON.parse(s));
   for (const i of data.items) if (i.productId) products.push([i.orgId,i.productId]);
-  data.products = await rows(db, `SELECT ${product} FROM products WHERE (orgId,productId) IN
+  data.products = await rows(db, `SELECT ${product}${extended?",configurable":""} FROM products WHERE (orgId,productId) IN
     (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?))`, JSON.stringify(products));
   data.shops = await rows(db, `SELECT ${shop} FROM orgs WHERE orgId IN (${links})`,
     JSON.stringify([...refs("shop"), ...products.map(p=>p[0]), ...data.products.map(p=>p.globalSource).filter(Boolean), ...data.orders.map(o=>o.orgId)]));
@@ -289,6 +336,12 @@ const same = (cols,a,b) => fields(cols).every(k=>a[k]===b[k]);
 async function receive(env, pair, body, actor) {
   const db = env.DB, d = await open(pair,body.file,body.code);
   check(body.op!=="sync" || body.expected===d.packageId,"Unexpected package.");
+  if(d.planning) {
+    check(body.op==="preview"&&!pair.peer,"This report is for preview only. Export the first migration file to begin.");
+    const report={planning:true};
+    await importMigration({db,m:d.migration,report,body,link:()=>{}});
+    return {summary:report};
+  }
   const report = summary(d);
   check(d.currency === "USD" && Number.isSafeInteger(d.through) && d.through>d.after &&
     d.changes.at(-1).seq === d.through && JSON.stringify(totals(d)) === JSON.stringify(d.totals) &&
@@ -312,6 +365,12 @@ async function receive(env, pair, body, actor) {
   };
   add("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND (peer IS NULL OR peer=?) THEN 1 ELSE -1 END WHERE id=1",
     d.after,body.file.envelope[2]);
+  if(d.migration) {
+    report.phase=d.changes[0].kind;
+    report.records=d.changes.length;
+    await importMigration({db,m:d.migration,add,insert,link,mapped,report,warnings,body,period});
+    if(d.migration.options) link("migration","options",JSON.stringify(d.migration.options));
+  }
   const shops = new Map();
   for (const s of d.shops) {
     const prior = await mapped("shop",s.orgId);
@@ -322,12 +381,13 @@ async function receive(env, pair, body, actor) {
       link("shop",s.orgId,id);
     } else add("UPDATE orgs SET name=?,updatedAt=? WHERE orgId=?",s.name,s.updatedAt,id);
   }
-  const mutable = fields(product).slice(2).join(",");
+  const productCols=d.v4?product+",configurable":product;
+  const mutable = fields(productCols).slice(2).join(",");
   for (const p of d.products) {
     const globalSource = p.globalSource ? shops.get(p.globalSource) : null;
     check(!p.globalSource || (globalSource && p.globalFamily), "Missing source shop for global product " + p.productId);
-    add(`INSERT INTO products(${product}) VALUES(${placeholders(product)}) ON CONFLICT(orgId,productId) DO UPDATE SET ${fields(mutable).map(k=>k+"=excluded."+k).join(",")}`,
-      ...values(product,{...p,orgId:shops.get(p.orgId),globalSource,globalFamily:p.globalFamily ?? null}));
+    add(`INSERT INTO products(${productCols}) VALUES(${placeholders(productCols)}) ON CONFLICT(orgId,productId) DO UPDATE SET ${fields(mutable).map(k=>k+"=excluded."+k).join(",")}`,
+      ...values(productCols,{...p,orgId:shops.get(p.orgId),globalSource,globalFamily:p.globalFamily ?? null}));
   }
   const existing = new Map();
   report.newOrders = 0;
@@ -338,7 +398,7 @@ async function receive(env, pair, body, actor) {
   for (const o of d.orders) {
     const local = shops.get(o.orgId);
     if (o.desktopCollection) {
-      check(historicalOrders.has(o.orderId) || ["Venmo","Zelle","Check","Pay later"].includes(o.paymentMethod), "Unexpected collection method on " + o.orderId);
+      check((d.v4 && (o.net30 || o.payOnDelivery || o.net30HeldAt || o.paymentMethod==="Cash")) || historicalOrders.has(o.orderId) || ["Venmo","Zelle","Check","Pay later"].includes(o.paymentMethod), "Unexpected collection method on " + o.orderId);
       collections.add(o.orderId);
     }
     check(local && d.items.some(i=>i.orderId===o.orderId), "Missing shop or lines for " + o.orderId);
@@ -346,10 +406,11 @@ async function receive(env, pair, body, actor) {
     if (!prior) {
       period(o.placedAt);
       for (const date of [o.shippedAt,o.completedAt]) if (date) period(date);
-      insert("orders", order+","+initial+",source",{...o,orgId:local,source:"web"});
+      const customerId=d.migration && o.customerId && (o.net30||o.net30HeldAt) ? await mapped("customer",o.customerId) : null;
+      insert("orders", order+","+initial+(d.v4 ? ","+termsFields+",customerId" : "")+",source",{...o,customerId,orgId:local,source:"web"});
       link("order",o.orderId,o.orderId);
       if (o.desktopCollection) link("collection",o.orderId,o.orderId);
-      if (o.desktopCollection && historicalOrders.has(o.orderId) && !o.voidedAt) refreshCollections.add(o.orderId);
+      if (!d.migration && o.desktopCollection && historicalOrders.has(o.orderId) && !o.voidedAt) refreshCollections.add(o.orderId);
       report.newOrders++;
     } else {
       check(await mapped("order",o.orderId) === o.orderId && prior.orgId===local &&
@@ -382,6 +443,7 @@ async function receive(env, pair, body, actor) {
       if (!same(incoming,o,prior)) add("UPDATE orders SET "+assignments(incoming)+" WHERE orderId=?",...values(incoming,o),o.orderId);
     }
   }
+  if(d.migration) importProofs({m:d.migration,shops,insert,warnings});
   for (const i of d.items) {
     const row = {...i, orgId:shops.get(i.orgId)};
     if (existing.has(i.orderId)) {
@@ -396,7 +458,7 @@ async function receive(env, pair, body, actor) {
         warnings.push("Line cancelled online — review work and inventory for "+i.orderId);
       }
     } else {
-      insert("order_items",item+","+itemInitial+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt",row);
+      insert("order_items",item+","+itemInitial+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt"+(d.migration ? ","+stockFields : ""),row);
       add("INSERT INTO exchange_links(kind,remote,local,revision) SELECT 'item',?,MAX(id),? FROM order_items",String(i.id),d.through);
     }
   }
@@ -434,8 +496,9 @@ async function receive(env, pair, body, actor) {
     let account;
     if (p.accountType) {
       const candidates = accounts.filter(a=>a.type===p.accountType);
-      account = candidates.find(a=>a.name.toLowerCase()===p.accountName.toLowerCase());
-      if (!account && candidates.length===1) {
+      const assigned=d.v4 && await mapped("account",p.accountName);
+      account = assigned ? candidates.find(a=>a.id===Number(assigned)) : candidates.find(a=>a.name.toLowerCase()===p.accountName.toLowerCase());
+      if (!assigned && !account && candidates.length===1) {
         account = candidates[0];
         const warning = "Review account mapping from " + p.accountName + " to " + account.name + ".";
         if (!warnings.includes(warning)) warnings.push(warning);
@@ -459,6 +522,16 @@ async function receive(env, pair, body, actor) {
       (p.historical ? manualMethods.has(p.method) : p.method==="card" && !collections.has(p.orderId)),
       "Unexpected online payment on order " + p.orderId + ". Review its payment history.");
     const id = await mapped("payment",p.id);
+    if(p.giftCardId!=null) {
+      check(d.v4 && p.historical && p.method==="other","Unexpected gift card payment.");
+      p.giftCardId=await mapped("gift",p.giftCardId);
+      check(p.giftCardId,"Missing gift card for order "+p.orderId);
+      if(id && /^gcpay:/.test(p.externalRef)) {
+        const parent=await mapped("payment",p.externalRef.split(":")[1]);
+        check(parent,"Missing gift card refund parent.");
+        p.externalRef=p.externalRef.replace(/^gcpay:\d+/,"gcpay:"+parent);
+      }
+    }
     const prior = id && await db.prepare("SELECT * FROM order_payments WHERE id=?").bind(id).first();
     // The historical snapshot is posted once. A later export must not undo
     // a desktop correction, void or reconciliation.
@@ -477,12 +550,33 @@ async function receive(env, pair, body, actor) {
       add("UPDATE order_payments SET "+assignments(updates)+" WHERE id=?",...values(updates,p),id);
       warnings.push("Payment correction on " + p.orderId);
     } else {
-      check(!id && (!p.externalRef || !await db.prepare("SELECT 1 FROM order_payments WHERE externalRef=?").bind(p.externalRef).first()),
+      check(!id && (!p.externalRef || (p.giftCardId && /^gcpay:/.test(p.externalRef)) || !await db.prepare("SELECT 1 FROM order_payments WHERE externalRef=?").bind(p.externalRef).first()),
         "Payment already recorded outside this exchange on " + p.orderId);
-      const accountId = p.historical ? await historyAccount(p) : stripe.id;
-      insert("order_payments", payment+",accountId",{ ...p,accountId });
+      const accountId = p.giftCardId ? null : p.historical ? await historyAccount(p) : stripe.id;
+      const ref=p.giftCardId && /^gcpay:(\d+)(.*)$/.exec(p.externalRef);
+      if(ref) {
+        // Parent payment is inserted earlier in this same atomic batch.
+        const cols=payment.replace(",externalRef","")+",accountId,giftCardId";
+        add(`INSERT INTO order_payments(${cols},externalRef) VALUES(${placeholders(cols)},
+          'gcpay:'||(SELECT local FROM exchange_links WHERE kind='payment' AND remote=?)||?)`,
+          ...values(cols,{...p,accountId}),ref[1],ref[2]);
+      } else insert("order_payments", payment+",accountId,giftCardId",{ ...p,accountId,giftCardId:p.giftCardId??null });
       add("INSERT INTO exchange_links(kind,remote,local,revision) SELECT 'payment',?,MAX(id),? FROM order_payments",String(p.id),d.through);
       report.newPayments++;
+    }
+    // Stripe may later refund the original sale of a migrated gift card.
+    // Use the remaining desktop liability, which can differ from the web.
+    if(d.v4 && !d.migration && p.method==="card" && p.kind!=="payment") {
+      const card=await soldGiftCard_(db,p.orderId);
+      if(card && !prior && !p.voidedAt) statements.push(...giftCardTakeBackStmts_(db,card,p.orderId,p.kind));
+      if(card && prior && !prior.voidedAt && p.voidedAt) {
+        add(`INSERT INTO gift_card_ledger(cardId,kind,deltaCents,orderId,paymentId,note,at,by)
+          SELECT g.id,'adjust',-SUM(l.deltaCents),?,?,'Refund voided',?,''
+          FROM gift_cards g JOIN gift_card_ledger l ON l.cardId=g.id
+          WHERE g.id=? AND g.status='active' AND l.paymentId=? AND l.kind='adjust'
+          GROUP BY g.id HAVING SUM(l.deltaCents)<0`,p.orderId,id,now(),card.id,id);
+        add("UPDATE gift_cards SET balanceCents=balanceCents+(SELECT deltaCents FROM gift_card_ledger WHERE id=last_insert_rowid()) WHERE id=? AND changes()>0",card.id);
+      }
     }
     if (p.kind!=="payment") warnings.push("Review " + p.kind + " on " + p.orderId + " before continuing production.");
   }
@@ -518,6 +612,25 @@ async function receive(env, pair, body, actor) {
     insert("exchange_requests","requestId,orderId,message,createdAt",r);
     warnings.push("Review request for " + r.orderId + " — " + r.message);
   }
+  if(d.v4 && !d.migration) {
+    const options=JSON.parse(await mapped("migration","options") || "{}");
+    if(options.stock && d.items.length) {
+      const lines=d.items.filter(i=>!i.cancelDate).map(i=>{
+        const prod=d.products.find(p=>p.orgId===i.orgId && p.productId===i.productId);
+        return {...i,orgId:shops.get(i.orgId),known:prod?.productId,pricingMode:prod?.pricingMode,
+          configurable:prod?.configurable,fromStock:0,files:d.files.some(f=>f.itemId===i.id)};
+      });
+      statements.push(...await reserveHybridStock(db,lines));
+    }
+    for(const r of d.giftRequests || []) {
+      check(options.gifts && collections.has(r.orderId),"Unexpected gift card request.");
+      if(await mapped("giftRequest",r.orderId)) continue;
+      link("giftRequest",r.orderId,r.sealed);
+      insert("exchange_requests","requestId,orderId,message,createdAt",{requestId:"gift/"+r.orderId,
+        orderId:r.orderId,message:"Review gift card request before collecting payment. Confirm the remaining balance with the customer.",createdAt:now()});
+      warnings.push("Gift card review needed on "+r.orderId);
+    }
+  }
   report.accountMappings = [...destinations];
   report.warnings = warnings;
   if (body.op==="preview") return { summary:report };
@@ -544,21 +657,68 @@ async function receive(env, pair, body, actor) {
 export async function exchange(env,body,actor) {
   const db = env.DB, desktop = isDesktopEdition(env);
   let pair = await pairOf(db);
-  if (!pair && body.op==="pair") {
+  if(body.op==="assess") return assessment(db);
+  if(!pair && !desktop && body.op==="plan") return setupPair(db,false,body);
+  if(!pair && !desktop && body.op==="inspectFiles") {
+    const after=Number(body.after || 0);
+    check(Number.isSafeInteger(after)&&after>=0,"Invalid attachment position.");
+    const files=await rows(db,`SELECT f.id,f.fileKey,i.orderId FROM order_item_files f JOIN order_items i ON f.itemId=i.id
+      JOIN orders o ON o.orderId=i.orderId WHERE o.isTest=0 AND f.id>? ORDER BY f.id LIMIT 26`,after);
+    const issues=[];
+    for(const f of files.slice(0,25)) {
+      const obj=f.fileKey.startsWith("order-files/") && await env.DESIGNS?.head?.(f.fileKey);
+      if(!obj||obj.size>MAX_ATTACHMENT) issues.push(f.orderId);
+    }
+    return {issues,more:files.length>25,after:files[24]?.id};
+  }
+  if (!pair && (body.op==="pair" || (!desktop && body.op==="stage"))) {
     await setupPair(db,desktop,body);
     pair = await pairOf(db);
   }
   const side = desktop ? "desktop":"web";
   check(!pair || pair.side===side,"This pairing belongs to another edition.");
-  if (body.op==="status" || body.op==="pair") {
+  if (body.op==="status" || body.op==="pair" || body.op==="stage") {
     if (!pair) return { side, paired:false };
-    const request = desktop ? { version:VERSION,workspace:pair.workspace,publicKey:pair.publicKey } : undefined;
+    const migration=desktop && await db.prepare("SELECT COUNT(*) n,MAX(remote='verified') complete FROM exchange_links WHERE kind='migration'").first();
+    const request = desktop ? { migration:4, version:VERSION,workspace:pair.workspace,publicKey:pair.publicKey } : undefined;
     const receipts = desktop ? await rows(db,"SELECT * FROM exchange_receipts ORDER BY throughSeq DESC LIMIT 10") : [];
     const requests=desktop ? await rows(db,"SELECT * FROM exchange_requests WHERE reviewedAt IS NULL ORDER BY createdAt LIMIT 50") : [];
     const {acknowledged,remoteUrl,minutes,lastSync,revoked}=pair;
-    return { side, paired:true, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
+    return { side, paired:true, migrating:!!migration?.n&&!migration.complete,verified:!!migration?.complete, staged:!!pair.staged, exported:!!pair.exported, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
   }
   check(pair,"Pair these installations first.");
+  if(pair.staged) {
+    if(body.op==="cancelStage" && body.confirm===true) {
+      check(!pair.exported,"Files have already been issued. Resume migration or restore both backups together.");
+      await db.batch([
+        db.prepare("UPDATE exchange_stage SET exported=CASE WHEN exported=0 THEN 0 ELSE NULL END WHERE id=1"),
+        db.prepare("DELETE FROM exchange_feed WHERE EXISTS(SELECT 1 FROM exchange_stage WHERE id=1)"),
+        db.prepare("DELETE FROM exchange_links WHERE EXISTS(SELECT 1 FROM exchange_stage WHERE id=1)"),
+        db.prepare("DELETE FROM exchange_stage WHERE id=1"),
+        db.prepare("UPDATE global_settings SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) WHERE key='catalogVersion'")
+      ]);
+      return {cancelled:true};
+    }
+    check(["export","accept"].includes(body.op),"Finish the migration before using hybrid operations.");
+  }
+  if(desktop && body.op==="applyGift") {
+    check(!pair.revoked && body.confirm===true,"Confirm the gift card request.");
+    const req=await db.prepare(`SELECT r.orderId,l.local FROM exchange_requests r JOIN exchange_links l
+      ON l.kind='giftRequest' AND l.remote=r.orderId JOIN orders o ON o.orderId=r.orderId
+      JOIN exchange_links c ON c.kind='collection' AND c.local=o.orderId
+      WHERE r.requestId=? AND r.requestId='gift/'||r.orderId AND r.reviewedAt IS NULL
+      AND o.paymentMethod='Pay later' AND o.voidedAt IS NULL`).bind(body.id).first();
+    check(req,"Check that this request is still open.");
+    const {orderId}=req;
+    const {code}=await channel(pair,"gift/"+orderId,JSON.parse(req.local),true);
+    check(!await isMonthClosed(db,await orderMonth(db,orderId)) &&
+      !await isMonthClosed(db,monthOf(now(),await termsZone_(db))),"Review the closed accounting period.");
+    const result=await redeemGiftCard(db,{orderId,code,by:actor,amountCents:100000000,
+      requestKey:"exchange/"+await hex(bytes(pair.workspace+"/"+orderId))});
+    check(result.ok,result.reason || "Cannot redeem this card. Check the balance and contact the customer.");
+    await db.prepare("UPDATE exchange_requests SET reviewedAt=? WHERE requestId=?").bind(now(),body.id).run();
+    return {takenCents:result.takenCents};
+  }
   if (desktop && body.op==="review") {
     await db.prepare("UPDATE exchange_requests SET reviewedAt=? WHERE requestId=?").bind(now(),body.id).run();
     return {};
@@ -590,7 +750,16 @@ export async function exchange(env,body,actor) {
     return {file:await channel(pair,"return",back),through:back.through,more:back.more,count:back.updates.length};
   }
   if (!desktop && body.op==="accept") return acceptReturn(db,pair,await channel(pair,"return",body.file,true));
-  if (!desktop && body.op==="export") return makePackage(env,pair,body);
+  if (!desktop && body.op==="export") {
+    if(!pair.staged) {
+      const cut=await db.prepare("SELECT revision FROM exchange_links WHERE kind='migration' AND remote='web'").first();
+      check(!cut||body.after>=cut.revision,"Use the last reconciled desktop position. A completed migration cannot be replayed on another workspace.");
+    }
+    const result=await makePackage(env,pair,body);
+    if(pair.staged) check(await db.prepare("UPDATE exchange_stage SET exported=1 WHERE id=1 AND json_extract(material,'$.channel')=? RETURNING id").bind(pair.channel).first(),
+      "Migration changed. Refresh the page.");
+    return result;
+  }
   check(desktop && ["preview","import"].includes(body.op), "That operation belongs to the other installation.");
   return receive(env,pair,body,actor);
 }
@@ -606,6 +775,32 @@ async function channel(pair, purpose, value, decrypt=false) {
   return {iv:encode(iv),data:encode(await crypto.subtle.encrypt(alg,key,bytes(JSON.stringify(value))))};
 }
 
+// A checkout submits an instruction, never a web-side debit. Never expose
+// the code, validity or balance in a public response or a receipt.
+export async function sealGiftRequest(db,orderId,code) {
+  const pair=await pairOf(db);
+  if(pair?.side!=="web" || pair.revoked || pair.staged ||
+    !await db.prepare("SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='web' AND json_extract(local,'$.gifts')=1").first()) return null;
+  return JSON.stringify(await channel(pair,"gift/"+orderId,{code}));
+}
+
+async function availability(db) {
+  const mark=await db.prepare(`SELECT revision FROM exchange_links WHERE kind='migration'
+    AND remote='options' AND json_extract(local,'$.stock')=1`).first();
+  if(!mark) return;
+  const held=await getFinishedSetAside(db);
+  const levels=await rows(db,`SELECT x.remote AS shop,r.orgId,r.productId,r.size,r.variant,r.quantity
+    FROM ready_to_ship r JOIN exchange_links x ON x.kind='shop' AND x.local=r.orgId WHERE r.quantity>0`);
+  const snapshot=levels.map(r=>[r.shop,r.productId,r.size,r.variant,
+    Math.max(0,r.quantity-(held[JSON.stringify([r.orgId,r.productId,r.size,r.variant])]?.n||0))]);
+  const digest=await hex(bytes(JSON.stringify(snapshot)));
+  // A retry resends the same revision. The web skips unchanged snapshots
+  // without spending its daily write allowance on the entire stock list.
+  const row=await db.prepare(`INSERT INTO exchange_links(kind,remote,local,revision) VALUES('snapshot','stock',?,1)
+    ON CONFLICT(kind,remote) DO UPDATE SET local=excluded.local,revision=revision+(local<>excluded.local) RETURNING revision`).bind(digest).first();
+  return {revision:row.revision,levels:snapshot};
+}
+
 const statusFields = "manufacturedAt,readyForPickupAt,shippedAt,deliveredAt,completedAt,trackingNumber";
 async function returning(db,pair,after) {
   check(Number.isSafeInteger(after) && after>=0, "Enter the return position shown on the web.");
@@ -617,7 +812,11 @@ async function returning(db,pair,after) {
     WHERE f.kind='status' AND f.seq>? ORDER BY f.seq LIMIT 26`,after);
   const more=updates.length>25;
   if (more) updates.pop();
-  return {after,through:updates.at(-1)?.seq ?? after,updates,more,receipt:pair.cursor,sent:Date.now()};
+  const migrating=await db.prepare("SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='started'").first();
+  const verified=await db.prepare("SELECT local FROM exchange_links WHERE kind='migration' AND remote='verified'").first();
+  if(migrating&&!verified) return {after,through:after,updates:[],receipt:pair.cursor,sent:Date.now(),more:false};
+  return {after,through:updates.at(-1)?.seq ?? after,updates,more,receipt:pair.cursor,sent:Date.now(),
+    verified:verified?.local,stock:verified ? await availability(db) : undefined};
 }
 
 async function acceptReturn(db,pair,data) {
@@ -625,9 +824,46 @@ async function acceptReturn(db,pair,data) {
   check([after,through,receipt].every(n=>Number.isSafeInteger(n)&&n>=0) && through>=after &&
     updates.length<=25 && (updates.at(-1)?.seq ?? after)===through, "Invalid receipt.");
   check(after<=pair.cursor,"Export again from web return position "+pair.cursor+".");
-  if (through<=pair.cursor && receipt<=pair.acknowledged) return {duplicate:true,cursor:pair.cursor};
+  if(pair.staged) {
+    const end=await db.prepare("SELECT seq FROM exchange_feed WHERE kind='finish'").first();
+    if(receipt!==end?.seq || !data.verified) {
+      // Incremental transfer acknowledgements are safe to resume. They
+      // cannot activate the web or consume any queued status changes.
+      check(receipt<end?.seq,"A verified desktop receipt is required.");
+      await db.prepare("UPDATE exchange_stage SET material=json_set(material,'$.acknowledged',MAX(json_extract(material,'$.acknowledged'),?)) WHERE id=1 AND json_extract(material,'$.channel')=?").bind(receipt,pair.channel).run();
+      return {cursor:0,pending:true};
+    }
+    check(data.verified===JSON.stringify(await reconcile(db)),"Desktop and web totals differ. Keep both backups and review the migration.");
+  }
+  const stock=data.stock;
+  const publish=stock && Number.isSafeInteger(stock.revision) && (pair.staged ? pair.stock :
+    await db.prepare("SELECT 1 FROM exchange_links WHERE kind='publication' AND remote='stock' AND revision<?").bind(stock.revision).first());
+  if (!publish && through<=pair.cursor && receipt<=pair.acknowledged) return {duplicate:true,cursor:pair.cursor};
 
-  const statements=[db.prepare("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND revoked=0 THEN 1 ELSE -1 END WHERE id=1").bind(pair.cursor)];
+  const statements=[];
+  if(pair.staged) {
+    statements.push(
+      db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,'web',?,?,?,?,?)")
+        .bind(pair.workspace,pair.privateKey,pair.publicKey,pair.peer,pair.channel),
+      db.prepare("UPDATE exchange_pair SET cursor=CASE WHEN EXISTS(SELECT 1 FROM exchange_stage WHERE json_extract(material,'$.channel')=?) THEN 0 ELSE -1 END").bind(pair.channel),
+      db.prepare("DELETE FROM exchange_stage"),
+      db.prepare(linkSql).bind("migration","web",JSON.stringify({stock:pair.stock,gifts:pair.gifts}),receipt),
+      db.prepare("UPDATE ready_to_ship SET quantity=0 WHERE quantity<>0"),
+      db.prepare("UPDATE global_settings SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) WHERE key='catalogVersion'")
+    );
+  }
+  statements.push(db.prepare("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND revoked=0 THEN 1 ELSE -1 END WHERE id=1").bind(pair.cursor));
+  if(pair.staged && pair.stock) statements.push(db.prepare(linkSql).bind("publication","stock","stock",0));
+  if(publish) {
+    // Ignore out-of-order stock snapshots even when status paging overlaps.
+    statements.push(
+      db.prepare("DELETE FROM exchange_availability WHERE EXISTS(SELECT 1 FROM exchange_links WHERE kind='publication' AND remote='stock' AND revision<?)").bind(stock.revision),
+      db.prepare(`INSERT INTO exchange_availability(orgId,productId,size,variant,quantity)
+        SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]'),json_extract(value,'$[4]')
+        FROM json_each(?) WHERE EXISTS(SELECT 1 FROM exchange_links WHERE kind='publication' AND remote='stock' AND revision<?)`)
+        .bind(JSON.stringify(stock.levels),stock.revision),
+      db.prepare("UPDATE exchange_links SET revision=MAX(revision,?) WHERE kind='publication' AND remote='stock'").bind(stock.revision));
+  }
   // Never call fulfillment actions here. Those also consume stock and send mail.
   if (through>pair.cursor) for (const u of updates) {
     if (u.seq<=pair.cursor) continue;
@@ -643,7 +879,7 @@ async function acceptReturn(db,pair,data) {
   statements.push(db.prepare("UPDATE exchange_pair SET applying=0,cursor=MAX(cursor,?),acknowledged=MAX(acknowledged,?),lastSync=? WHERE id=1")
     .bind(through,receipt,now()));
   await db.batch(statements);
-  return {cursor:Math.max(pair.cursor,through)};
+  return {cursor:Math.max(pair.cursor,through),duplicate:through<=pair.cursor && receipt<=pair.acknowledged};
 }
 
 // No admin cookie on this route. Only a fresh, authenticated desktop request
@@ -654,6 +890,7 @@ export async function transport(env,file) {
   const data=await channel(pair,"pull",file,true);
   check(Math.abs(Date.now()-data.sent)<300000,"Check the clocks on both installations.");
   const applied=await acceptReturn(env.DB,pair,data);
+  if(pair.staged && !applied.pending) return {proof:await channel(pair,"reply",{nonce:file.iv,cursor:applied.cursor,id:""})};
   const next=await env.DB.prepare("SELECT 1 FROM exchange_feed WHERE seq>? LIMIT 1").bind(data.receipt).first();
   let page={};
   if (next) try {

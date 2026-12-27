@@ -2610,6 +2610,7 @@ function stockVariantKey_(color, picks){
 function readyBadgeHtml_(p, color, size, key){
   const done = key ? Number(((p && p.stockVariants && p.stockVariants[key]) || {})[size || ""] || 0)
     : p && p.stock ? Number(p.stock[size] || 0) : 0;
+  if(done > 0 && typeof currentOrg!=="undefined" && currentOrg?.desktopStock) return `<span class="stock-badge">${done} at last update · subject to confirmation</span>`;
   if(done > 0) return `<span class="stock-badge">${done} in stock</span>`;
   const bySize = p && p.blankStock ? (p.blankStock[color || ""] || {}) : {};
   const ready = Number(bySize[size || ""] || 0);
@@ -4646,6 +4647,7 @@ function renderTicket(org, orgId){
   // elements entirely, which would otherwise wipe them on every cart
   // change or payment-method switch.
   const savedPayment = paymentEl ? paymentEl.value : "";
+  const savedHybridCode=document.getElementById("hybridGiftCode")?.value;
   const nameEl = document.getElementById("custName");
   const contactEl = document.getElementById("custContact");
   const savedName = nameEl ? nameEl.value : "";
@@ -4686,6 +4688,9 @@ function renderTicket(org, orgId){
         <option value="">How will you pay?</option>
         ${opts}
       </select>
+      ${currentOrg.giftRequest ? `<label id="hybridGiftBox" ${savedPayment==="Pay later"?"":"hidden"}>Gift card number (optional)
+        <input type="password" maxlength="32" autocomplete="off" id="hybridGiftCode">
+        The shop will verify your card and apply it up to the balance due. Wait for confirmation before paying.</label>` : ""}
       ${net30 ? net30PoHtml_(savedPayment === NET30_METHOD_) : ""}
       <div class="form-hint" id="paymentHint">Choose how you'll pay — you'll see how to pay after you place the order.</div>`;
       })()}
@@ -4697,6 +4702,8 @@ function renderTicket(org, orgId){
 
   // Restore the payment method selection (if the select exists — it's omitted
   // when no payment methods are enabled) and update the hint.
+  const giftInput=document.getElementById("hybridGiftCode");
+  if(giftInput && savedHybridCode) giftInput.value=savedHybridCode;
   if(savedPayment){
     const newSelect = document.getElementById("custPaymentMethod");
     if(newSelect){
@@ -4883,6 +4890,8 @@ async function placeOrder(orgId){
   const order = {
     orderId: orderIdForAttempt_(_orderPrefix, _attemptSig),
     orgId, customerName: name, contact, paymentMethod,
+    ...(currentOrg.giftRequest && paymentMethod==="Pay later" && document.getElementById("hybridGiftCode")?.value.trim()
+      ? {hybridGiftCode:document.getElementById("hybridGiftCode").value.trim()} : {}),
     // The design previews are this page's own object URLs — never sent.
     items: cart.map(({ cdPreviews, ...line }) => line),
     subtotal: cartSubtotal,
@@ -4927,6 +4936,10 @@ async function placeOrder(orgId){
   let saved = null;
   try{
     saved = await saveOrder(order);
+    if(order.hybridGiftCode) {
+      delete order.hybridGiftCode;
+      order.giftRequested=true;
+    }
     clearOrderAttempt_();   // saved: the next checkout is a new order
     lastShipAddr_ = null;   // and the address box starts empty for it
     // Tax added on top: the confirmation (and the Venmo/Zelle amount) uses the recorded total.
@@ -5064,6 +5077,8 @@ function updatePaymentHint(method, skipTicketRender){
   };
   hints[NET30_METHOD_] = "No payment now. Net 30 is for approved accounts: we'll email the address on your account to confirm the order before we start, then send an invoice.";
   // The PO box belongs to Net 30: shown while it's chosen (what was typed is kept if the customer switches back).
+  const giftBox=document.getElementById("hybridGiftBox");
+  if(giftBox) giftBox.hidden=method!=="Pay later";
   const poWrap = document.getElementById("net30PoWrap");
   if(poWrap) poWrap.hidden = method !== NET30_METHOD_;
   const baseHint = hints[method] || "Choose how you'll pay — you'll see how to pay after you place the order.";
@@ -5106,6 +5121,7 @@ function confirmationPaymentBase_(order){
   if(order.manualShipping) return "The shipping cost still has to be worked out — we'll email you the total and how to pay.";
   if(order.owed === 0) return Number(order.giftTaken) > 0 ? "Your order is in. Your gift card covers it — there's nothing to pay." : "Your order is in. Your discount covers it — there's nothing to pay.";
   if(m === "Card") return order.cardStartFailed ? "Your order is saved, but the card payment couldn't be started. Try it again below, or contact the shop to pay another way — there's no need to order again." : "Your order is saved.";
+  if(order.giftRequested) return "Your gift card request is with the shop. Wait for confirmation of your balance before paying.";
   if(m === "Pay later") return "Your order is in. No payment was taken. Arrange payment directly with the shop.";
   if(["Venmo","Zelle","Check"].includes(m) && typeof currentOrg !== "undefined" && currentOrg?.enabledPayments?.includes("Pay later"))
     return "Your order is in. Use the details below to pay. The shop verifies payments manually. If you already paid, please don’t pay again.";

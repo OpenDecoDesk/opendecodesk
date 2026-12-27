@@ -16,7 +16,7 @@ import { getUpdateCheckSetting, buildUpdateCheckSetting, updateCheckStatus, upda
 import { selfUpdateStatus, connectSelfUpdate, disconnectSelfUpdate, startSelfUpdate, stepSelfUpdate, cancelSelfUpdate } from "../_lib/selfUpdate.js";
 import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
-import { exchange, transport } from "../_lib/exchange.js";
+import { exchange, transport, sealGiftRequest } from "../_lib/exchange.js";
 import { desktopOwns } from "../_lib/exchangePolicy.js";
 import { requireAdmin, adminActor, adminUser, adminCan } from "../_lib/adminAuth.js";
 import { ACTION_PERM, stageFn } from "../_lib/permissions.js";
@@ -2066,6 +2066,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     return jsonResponse({ status: "error", message: "This web address isn't a shop here." }, 404);
   }
 
+  if (catalogData.migrationPaused && (!body.action || body.action==="buyGiftCard"))
+    return jsonResponse({status:"error",message:"The shop is temporarily paused for maintenance. Please try again later."},503);
+
   if (body.action === "hybridExchange" && body.op === "pull") {
     if (host.kind !== "admin") return forbidden_("Use the admin address.");
     try { return jsonResponse({ status:"ok", ...await transport(env,body.file) }); }
@@ -2076,7 +2079,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     try {
       const result = await exchange(env, body, adminActor(request));
-      if (body.op === "pair") invalidateCatalogVersionCache();
+      if (["pair","accept","stage","cancelStage"].includes(body.op)) invalidateCatalogVersionCache();
       if (body.op !== "status" && body.op !== "preview")
         audit({ orgId: null, orderId: null, action: "hybrid." + body.op, detail: { packageId: result.summary?.packageId, through: result.summary?.through } });
       return jsonResponse({ status: "ok", ...result });
@@ -12579,6 +12582,14 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (!orgRow || !orgRow.ready) {
     return jsonResponse({ status: "error", message: "This shop is not currently accepting orders." }, 403);
   }
+  let exchangeGift=null;
+  if(body.hybridGiftCode) {
+    const code=normalizeGiftCardCode_(body.hybridGiftCode);
+    if(!code || splitSide!=="web" || paymentMethod!=="Pay later" || !await giftCardsAvailable_(orgRow))
+      return forbidden_("Check the gift card number and choose Pay later.");
+    exchangeGift=await sealGiftRequest(env.DB,orderId,code);
+    if(!exchangeGift) return forbidden_("This shop does not accept gift card requests.");
+  }
   if (splitSide === "web" && paymentMethod !== "Pay later") {
     const key = paymentMethod.toLowerCase();
     if (catalogData.globalSettings?.enabledPayments?.[key] === false || orgRow.enabledPayments?.[key] === false ||
@@ -12979,7 +12990,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   let placed;
   try {
     // A line for a product + size in the shop's finished stock is filled from it (migrations/0060).
-    placed = (await insertOrder(env.DB, order, pricedItems, { fillFromStock: true, lookups })) || {};
+    placed = (await insertOrder(env.DB, order, pricedItems, { fillFromStock: splitSide!=="web", lookups, exchangeGift })) || {};
   } catch (e) {
     // No order, so the use claimed above for it is given back (only one this request took) — unless another copy of
     // this order (sent twice at once) has just written it with the discount: the use is keyed by the order id, so it

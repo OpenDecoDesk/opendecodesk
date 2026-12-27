@@ -6093,7 +6093,7 @@ export function methodFromPaymentMethod(paymentMethod) {
 // order's id, `tm` its tax mode (as paidRefreshSql_). The raw payments (paymentsSql_) are still what
 // addOrderPayment's expectReceivedCents compares.
 const paymentsSql_ = (oid) => `COALESCE((SELECT SUM(amountCents) FROM order_payments WHERE orderId = ${oid} AND kind = 'payment' AND voidedAt IS NULL), 0)`;
-const balanceReceivedSql_ = (oid, tm) => `(${paymentsSql_(oid)} - MAX(0, MIN(
+export const balanceReceivedSql_ = (oid, tm) => `(${paymentsSql_(oid)} - MAX(0, MIN(
     COALESCE((SELECT -SUM(amountCents) FROM order_payments WHERE orderId = ${oid} AND kind IN ('refund', 'dispute') AND voidedAt IS NULL), 0),
     COALESCE((SELECT SUM(MIN(refundCents, lineTotalCents + (CASE WHEN ${tm} = 'exclusive' THEN COALESCE(taxCents, 0) ELSE 0 END)))
       FROM order_items WHERE orderId = ${oid} AND cancelDate IS NOT NULL AND refundCents > 0), 0))))`;
@@ -6210,7 +6210,7 @@ export async function addOrderPayment(db, orderId, amount, note, externalRef = "
 
 // ---- A gift card sold online whose payment is given back ----
 // The card its order sold, or null (most orders; no migrations/0120 yet).
-async function soldGiftCard_(db, orderId) {
+export async function soldGiftCard_(db, orderId) {
   try { return await db.prepare("SELECT id, last4, (SELECT MAX(id) FROM order_payments WHERE orderId = ?1) AS lastEntry FROM gift_cards WHERE sourceOrderId = ?1 AND sourceOrderId <> ''").bind(String(orderId)).first(); }
   catch (e) { if (noGiftCardsYet_(e)) return null; throw e; }
 }
@@ -6219,7 +6219,7 @@ async function soldGiftCard_(db, orderId) {
 // retry takes nothing, and neither does a refund from before cards followed refunds, which staff may have settled by hand.
 // A card with nothing left still gets its row, for $0, so its history says the money went back; what had been spent
 // already goes in the morning roll-up.
-function giftCardTakeBackStmts_(db, card, orderId, kind) {
+export function giftCardTakeBackStmts_(db, card, orderId, kind) {
   const now = new Date().toISOString(), taken = "SELECT deltaCents FROM gift_card_ledger WHERE id = last_insert_rowid()";
   return [
     db.prepare(`INSERT INTO gift_card_ledger (cardId, kind, deltaCents, orderId, paymentId, note, at, by)
@@ -17030,6 +17030,8 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
     }
   }
 
+  if (opts.exchangeGift) stmts.push(db.prepare("INSERT INTO exchange_links(kind,remote,local,revision) VALUES('giftRequest',?,?,0)")
+    .bind(order.orderId,opts.exchangeGift));
   await db.batch(stmts);
   // What was recorded, in dollars: `total` is what the customer owes (tax included either way) and `salesTax` the
   // tax in it — the rush fee and its tax counted in both, as getOrderById reads the same order back (the storefront
@@ -18719,7 +18721,11 @@ function snapshotHeadSubdomain_(h) {
 async function publishedSubdomainMap_(db, ownership) {
   const all = (sql) => db.prepare(sql).all().then(r => r.results || []);
   const [orgRows, heads] = await Promise.all([
-    all("SELECT orgId, subdomain, (SELECT side FROM exchange_pair WHERE id=1) AS splitSide FROM orgs ORDER BY orgId")
+    all("SELECT orgId, subdomain, (SELECT side FROM exchange_pair WHERE id=1) AS splitSide, EXISTS(SELECT 1 FROM exchange_stage WHERE id=1) AS paused FROM orgs ORDER BY orgId")
+      .catch(e => {
+        if (!/no such table: (?:main\.)?exchange_stage/i.test(String(e.message))) throw e;
+        return all("SELECT orgId, subdomain, (SELECT side FROM exchange_pair WHERE id=1) AS splitSide FROM orgs ORDER BY orgId");
+      })
       .catch(e => {
         if (!/no such table: (?:main\.)?exchange_pair/i.test(String(e.message))) throw e;
         return all("SELECT orgId, subdomain FROM orgs ORDER BY orgId");
@@ -18730,7 +18736,10 @@ async function publishedSubdomainMap_(db, ownership) {
         json_type(json, '$.products') AS productsType, json_type(json, '$.parts') AS partsType, json_extract(json, '$.parts') AS parts
       FROM catalog_snapshots WHERE json_valid(json)`).catch(() => []),   // before 0076: none
   ]);
-  if (ownership) ownership.web = orgRows[0]?.splitSide === "web";
+  if (ownership) {
+    ownership.web = orgRows[0]?.splitSide === "web";
+    ownership.paused = !!orgRows[0]?.paused;
+  }
   const headOf = new Map(heads.map(h => [h.orgId, h]));
   const map = {};
   for (const row of orgRows) map[(snapshotHeadSubdomain_(headOf.get(row.orgId)) || row).subdomain] = row.orgId;
@@ -18741,7 +18750,7 @@ async function publishedSubdomainMap_(db, ownership) {
 export async function getPublicCatalogMeta(db) {
   const ownership = {};
   const [subdomainMap, site] = await Promise.all([publishedSubdomainMap_(db,ownership), catalogSiteParts_(db)]);
-  return { status: "ok", subdomainMap, ...site, ...(ownership.web ? {hybridWeb:true} : {}), version: "d1" };
+  return { status: "ok", subdomainMap, ...site, ...(ownership.web ? {hybridWeb:true} : {}), ...(ownership.paused ? {migrationPaused:true} : {}), version: "d1" };
 }
 // One shop as published (catalogCache.js caches each apart): the same object getPublicCatalogData gives for it,
 // built from that shop's rows alone. null = no such shop (as the whole-install build, which only has the orgs rows'
@@ -22009,7 +22018,12 @@ async function stockLines_(db, orderIds) {
 // `lines` (stockLines_) of orders not cleared yet: give back what they are marked with, then take what is free now.
 // (An order given back in full claims stock again as soon as its new payment's row is in, so it isn't asked to be uncleared.)
 // `explicit`: the time staff set the order to use stock; the pieces are then held although it is still unpaid.
-async function takeStockStmts_(db, lines, { explicit = null, skip = [] } = {}) {
+// A paid web sale can arrive already cleared. Test the live desktop stock
+// and reserve it inside the same transaction as the order and its receipt.
+export async function reserveHybridStock(db, lines) {
+  return takeStockStmts_(db,lines,{imported:true});
+}
+async function takeStockStmts_(db, lines, { explicit = null, skip = [], imported=false } = {}) {
   const cleared = await claimsStockSql_(db), holds = await stockHeldSql_(db), own = await hasOwnGarmentColumn_(db), picks = await hasStandInColumns_(db), made = await hasNet30Column_(db);
   const stmts = [];
   for (const it of lines) {
@@ -22021,13 +22035,13 @@ async function takeStockStmts_(db, lines, { explicit = null, skip = [] } = {}) {
     // Never a line that is cancelled, begun or made, or whose blanks are ordered or in; and only as it was just read.
     stmts.push(db.prepare(
       `UPDATE order_items SET fromStock = 1, stockVariant = ?${explicit ? ", blankOrderedAt = ?, blankReceivedAt = ?, blankVendor = 'In stock', blankCondition = 'Good'" : ""}
-       WHERE id = ? AND fromStock = 0 AND cancelDate IS NULL AND COALESCE(manufacturedQty, 0) = 0 AND blankOrderedAt IS NULL AND blankReceivedAt IS NULL AND transfersAppliedAt IS NULL
+       WHERE id = ${imported ? "(SELECT local FROM exchange_links WHERE kind='item' AND remote=CAST(? AS TEXT))" : "?"} AND fromStock = 0 AND cancelDate IS NULL AND COALESCE(manufacturedQty, 0) = 0 AND blankOrderedAt IS NULL AND blankReceivedAt IS NULL AND transfersAppliedAt IS NULL
          AND productId = ? AND size = ? AND qty = ? AND personalized = 0 AND COALESCE(configJson, '') = ?${own ? " AND customerOwned = 0" : ""}${picks ? " AND blankPickId IS NULL" : ""}${made ? " AND decStartedAt IS NULL AND decMadeAt IS NULL" : ""}
          AND NOT EXISTS (SELECT 1 FROM production_runs pr WHERE pr.itemId = order_items.id AND pr.status IN ('running', 'done'))
-         AND EXISTS (SELECT 1 FROM orders o WHERE o.orderId = order_items.orderId${Number(it.givenBack) ? "" : ` AND COALESCE(${cleared("o")}, 0) = 0`} AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL
+         AND EXISTS (SELECT 1 FROM orders o WHERE o.orderId = order_items.orderId${imported ? ` AND ${cleared("o")}` : Number(it.givenBack) ? "" : ` AND COALESCE(${cleared("o")}, 0) = 0`} AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL
            AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL AND (o.blankOrderedAt IS NULL OR EXISTS (SELECT 1 FROM order_items b WHERE b.orderId = o.orderId AND b.blankOrderedAt IS NOT NULL)))
          AND COALESCE((SELECT quantity FROM ready_to_ship WHERE orgId = ? AND productId = ? AND size = ? AND variant = ?), 0) - ${held.sql} >= ?${explicit ? " RETURNING id, name, qty, size" : ""}`
-    ).bind(combo.key, ...(explicit ? [explicit, explicit] : []), Number(it.id), it.productId, it.size, Number(it.qty), String(it.configJson || ""),
+    ).bind(combo.key, ...(explicit ? [explicit, explicit] : []), imported ? String(it.id) : Number(it.id), it.productId, it.size, Number(it.qty), String(it.configJson || ""),
       it.orgId, it.productId, sz, combo.key, ...held.binds, Number(it.qty)));
   }
   return stmts;

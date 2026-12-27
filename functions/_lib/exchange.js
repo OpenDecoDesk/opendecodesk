@@ -396,8 +396,9 @@ async function receive(env, pair, body, actor) {
   report.newPayments = 0;
   report.newPayouts = 0;
   const historicalOrders = new Set(d.payments.filter(p=>p.historical).map(p=>p.orderId));
+  // Pre-pairing terminal payments have no processor reference. A checkout alone has no ledger row.
   const cardReceipts = new Set(d.payments.filter(p => p.method === "card" && p.kind === "payment" &&
-    p.externalRef && p.amountCents > 0 && !p.voidedAt).map(p => p.orderId));
+    p.amountCents > 0 && !p.voidedAt).map(p => p.orderId));
   const collections = new Set(), refreshCollections = new Set();
   for (const o of d.orders) {
     const local = shops.get(o.orgId);
@@ -816,7 +817,10 @@ async function returning(db,pair,after) {
   check(Number.isSafeInteger(after) && after>=0, "Enter the return position shown on the web.");
   const updates = await rows(db,`SELECT f.seq,o.orderId,${statusFields},CASE WHEN c.local IS NOT NULL THEN o.paid END AS collected,
     CASE WHEN c.local IS NOT NULL THEN o.paidAt END AS collectedAt,
-    CASE WHEN c.local IS NOT NULL THEN o.paidForWork END AS workCovered
+    CASE WHEN c.local IS NOT NULL THEN o.paidForWork END AS workCovered,
+    CASE WHEN c.local IS NOT NULL AND o.paymentMethod='Net 30' AND o.net30HeldAt IS NULL
+      THEN json_object('net30',o.net30,'poNumber',o.poNumber,'poTypedAt',o.poTypedAt,
+        'poAcceptedAt',o.poAcceptedAt,'termsDays',o.termsDays,'invoicedAt',o.invoicedAt) END AS termsDecision
     FROM exchange_feed f JOIN orders o ON o.orderId=f.ref
     LEFT JOIN exchange_links c ON c.kind='collection' AND c.local=o.orderId
     WHERE f.kind='status' AND f.seq>? ORDER BY f.seq LIMIT 26`,after);
@@ -881,7 +885,16 @@ async function acceptReturn(db,pair,data) {
       "Unknown online order. Check the backup and pairing.");
     statements.push(db.prepare("UPDATE orders SET "+assignments(statusFields)+" WHERE orderId=?")
       .bind(...values(statusFields,u),u.orderId));
-    // Return a receipt status only. Never create a web payment or overwrite Stripe state.
+    // Only desktop can resolve a checkout hold. Older receipts omit this field.
+    if (u.termsDecision && (u.collected===0 || u.collected===1)) {
+      const decision=JSON.parse(u.termsDecision);
+      const cols="net30,poNumber,poTypedAt,poAcceptedAt,termsDays,invoicedAt";
+      statements.push(db.prepare(`UPDATE orders SET ${assignments(cols)},net30HeldAt=NULL,
+        net30ConfirmHash='',net30ConfirmSentAt=NULL WHERE orderId=? AND paymentMethod='Net 30'
+        AND voidedAt IS NULL AND EXISTS(SELECT 1 FROM exchange_links WHERE kind='collection' AND local=orders.orderId)`)
+        .bind(...values(cols,decision),u.orderId));
+    }
+    // Never create a web payment or overwrite Stripe state.
     if (u.collected===0 || u.collected===1) statements.push(db.prepare(`UPDATE orders SET paid=?,paidAt=?,paidForWork=?
       WHERE orderId=? AND voidedAt IS NULL AND EXISTS(SELECT 1 FROM exchange_links WHERE kind='collection' AND local=orders.orderId)`)
       .bind(u.collected,u.collected ? u.collectedAt || null : null,u.workCovered===1 ? 1 : 0,u.orderId));

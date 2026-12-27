@@ -17,3 +17,14 @@ BEGIN
     ) THEN '' ELSE paymentMethod END
   WHERE orderId = NEW.orderId;
 END;
+
+-- Return terms decisions even when the balance remains unpaid.
+DROP TRIGGER IF EXISTS exchange_collection_status;
+CREATE TRIGGER IF NOT EXISTS exchange_collection_status AFTER UPDATE OF paid,paidAt,paidForWork,
+  net30HeldAt,net30,poNumber,poTypedAt,poAcceptedAt,termsDays,invoicedAt ON orders
+WHEN EXISTS(SELECT 1 FROM exchange_pair WHERE side='desktop' AND applying=0)
+  AND EXISTS(SELECT 1 FROM exchange_links WHERE kind='collection' AND local=NEW.orderId)
+BEGIN
+  INSERT INTO exchange_feed(kind,ref) VALUES('status',NEW.orderId)
+    ON CONFLICT(kind,ref) DO UPDATE SET seq=excluded.seq;
+END;

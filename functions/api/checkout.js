@@ -110,6 +110,10 @@ export async function onRequestPost(context){
     return jsonResponse({status:"error", message:"This payment link is no longer valid. Please place the order again, or use the link in your email."}, 403);
   }
 
+  if (catalogData.hybridWeb && (!env.STRIPE_WEBHOOK_SECRET || await env.DB.prepare(
+    "SELECT 1 FROM exchange_links WHERE kind='collection' AND local=?").bind(String(orderId)).first()))
+    return jsonResponse({status:"error", message:"Online card payment is unavailable for this order. Contact the shop."}, 403);
+
   // Look up the REAL total from D1 — never trust a client-supplied amount.
   // Both real orders and the admin "Create test transaction" button write
   // the order row BEFORE calling this endpoint, so this lookup covers both.

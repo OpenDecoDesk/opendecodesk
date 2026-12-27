@@ -1,9 +1,12 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { isDesktopEdition } from "./hostConfig.js";
-import { orderAmounts, getMoneyDefaults, monthOf, termsZone_ } from "./db.js";
+import { orderAmounts, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
 
 const VERSION = 1;
+// Only pages that need the desktop collection rules require a newer reader.
+// Pairing files, earlier pages and the return channel stay compatible.
+const COLLECTION_VERSION = 2;
 const encoder = new TextEncoder();
 const bytes = s => encoder.encode(s);
 const encode = data => {
@@ -80,7 +83,8 @@ async function seal(pair, data, attachment) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv}, key, raw);
   const wrapped = await crypto.subtle.encrypt(wrap, await load(pair.peer, wrap, "encrypt"), await crypto.subtle.exportKey("raw",key));
-  const envelope = [VERSION, pair.workspace, pair.publicKey, encode(wrapped), encode(iv), encode(encrypted)];
+  const version = data.orders.some(o=>o.desktopCollection) ? COLLECTION_VERSION : VERSION;
+  const envelope = [version, pair.workspace, pair.publicKey, encode(wrapped), encode(iv), encode(encrypted)];
   const signature = await crypto.subtle.sign(sign, await load(pair.privateKey, sign, "sign", true), bytes(JSON.stringify(envelope)));
   const file={envelope,signature:encode(signature)};
   if (attachment) {
@@ -93,7 +97,7 @@ async function seal(pair, data, attachment) {
 async function open(pair, file, code) {
   const { envelope, signature } = file;
   const [version, workspace, signer, wrapped, iv, cipher] = envelope;
-  check(version === VERSION && workspace === pair.workspace, "Wrong desktop or incompatible exchange version.");
+  check((version === VERSION || version === COLLECTION_VERSION) && workspace === pair.workspace, "Wrong desktop or incompatible exchange version.");
   check(pair.peer ? signer === pair.peer : code === await fingerprint(signer), "Compare the web pairing code on the original site.");
   check(cipher.length <= MAX_BYTES * 1.34 && await crypto.subtle.verify(sign, await load(signer, sign, "verify"),
     decode(signature), bytes(JSON.stringify(envelope))), "The signature does not match. Export a new file.");
@@ -115,6 +119,7 @@ const product = "orgId,productId,type,name,sub,weightOz,personalizationPriceCent
 // A line cancellation can recalculate discounts, tax and the order total.
 const recalculated = "subtotalCents,totalCents,discountCents,discountTaxCents,shippingDiscountCents";
 const facts = "voidedAt,voidReason,paid,paidAt,paidForWork,refundedAt,disputeStatus";
+const collectionColumn = "EXISTS(SELECT 1 FROM exchange_links WHERE kind='collection' AND local=orders.orderId) AS desktopCollection";
 const fixedOrder = "orderId,orgId,customerName,contact,paymentMethod,shippingCostCents,shippingAddress,placedAt,taxExempt,taxRateBps,taxMode,rushFeeCents,rushFeeTaxCents";
 const order = fixedOrder + "," + recalculated + "," + facts;
 const initial = "shippingMethod,totalWeightOz,deliveryDate,deliveryLabel,rushRequested,largeOrderCents,discountNote,rushFeeTaxable,dueDate,manufacturedAt,blankOrderedAt,blankReceivedAt,digitizingCompleteAt,designApprovedAt,qaPackedAt,shippedAt,deliveredAt,completedAt,readyForPickupAt,trackingNumber,shippingPaidCents";
@@ -146,7 +151,7 @@ async function makePackage(env, pair, body) {
   const data = { channel:pair.channel, packageId: crypto.randomUUID(), createdAt: now(), currency: "USD", after, through, more, changes };
   const byOrder = " WHERE orderId IN (" + links + ")";
   data.requests = await rows(db,"SELECT requestId,orderId,message,createdAt FROM exchange_requests WHERE requestId IN ("+links+")", JSON.stringify(refs("request")));
-  data.orders = await rows(db, "SELECT " + order + "," + initial + " FROM orders" + byOrder + " AND isTest=0", ids);
+  data.orders = await rows(db, "SELECT " + order + "," + initial + "," + collectionColumn + " FROM orders" + byOrder + " AND isTest=0", ids);
   // Filter dependent rows through the exported non-test headers as well.
   ids = JSON.stringify(data.orders.map(o=>o.orderId));
   data.items = await rows(db, "SELECT id," + item + ","+itemInitial+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt FROM order_items" + byOrder + " ORDER BY id", ids);
@@ -291,22 +296,38 @@ async function receive(env, pair, body, actor) {
   report.newOrders = 0;
   report.newPayments = 0;
   report.newPayouts = 0;
+  const collections = new Set(), refreshCollections = new Set();
   for (const o of d.orders) {
     const local = shops.get(o.orgId);
+    if (o.desktopCollection) {
+      check(["Venmo","Zelle","Check","Pay later"].includes(o.paymentMethod), "Unexpected collection method on " + o.orderId);
+      collections.add(o.orderId);
+    }
     check(local && d.items.some(i=>i.orderId===o.orderId), "Missing shop or lines for " + o.orderId);
-    const prior = await db.prepare("SELECT * FROM orders WHERE orderId=?").bind(o.orderId).first();
+    const prior = await db.prepare("SELECT *, " + collectionColumn + " FROM orders WHERE orderId=?").bind(o.orderId).first();
     if (!prior) {
       period(o.placedAt);
       for (const date of [o.shippedAt,o.completedAt]) if (date) period(date);
       insert("orders", order+","+initial+",source",{...o,orgId:local,source:"web"});
       link("order",o.orderId,o.orderId);
+      if (o.desktopCollection) link("collection",o.orderId,o.orderId);
       report.newOrders++;
     } else {
       check(await mapped("order",o.orderId) === o.orderId && prior.orgId===local &&
         same(fixedOrder,prior,{...o,orgId:local}), "Order conflict on " + o.orderId + ". Review the original sale.");
+      if (!!o.desktopCollection !== !!prior.desktopCollection) {
+        // Repair only a missing link on the same signed sale, never reassign an
+        // existing ledger or let an older snapshot take collection back.
+        check(o.desktopCollection && !prior.paid && !prior.paidAt && !prior.refundedAt &&
+          !await db.prepare("SELECT 1 FROM order_payments WHERE orderId=? LIMIT 1").bind(o.orderId).first(),
+          "Payment ownership conflict on " + o.orderId);
+        link("collection",o.orderId,o.orderId);
+        warnings.push("Restored desktop payment collection for " + o.orderId);
+      }
       if (!same(recalculated,o,prior)) {
         check(d.items.some(i=>i.orderId===o.orderId && i.cancelDate),"Order conflict on "+o.orderId+". Review the original sale.");
         period(o.placedAt);
+        if (o.desktopCollection && !o.voidedAt) refreshCollections.add(o.orderId);
         const cols=recalculated+",largeOrderCents,discountNote";
         add("UPDATE orders SET "+assignments(cols)+" WHERE orderId=?",...values(cols,o),o.orderId);
       }
@@ -316,8 +337,10 @@ async function receive(env, pair, body, actor) {
         period(o.voidedAt);
         warnings.push("Voided online — review work and inventory for "+o.orderId);
       }
-      existing.set(o.orderId,prior);
-      if (!same(facts,o,prior)) add("UPDATE orders SET "+assignments(facts)+" WHERE orderId=?",...values(facts,o),o.orderId);
+      existing.set(o.orderId,o);
+      // A web snapshot may predate a desktop payment or reversal. Never restore its receipt flags.
+      const incoming = o.desktopCollection ? "voidedAt,voidReason" : facts;
+      if (!same(incoming,o,prior)) add("UPDATE orders SET "+assignments(incoming)+" WHERE orderId=?",...values(incoming,o),o.orderId);
     }
   }
   for (const i of d.items) {
@@ -329,6 +352,7 @@ async function receive(env, pair, body, actor) {
         check(!prior.cancelDate && i.cancelDate, "Cannot undo a cancellation on "+i.orderId);
         period(existing.get(i.orderId).placedAt);
         period(i.cancelDate);
+        if (collections.has(i.orderId) && !existing.get(i.orderId).voidedAt) refreshCollections.add(i.orderId);
         add("UPDATE order_items SET "+assignments(cancellation)+" WHERE id=?",...values(cancellation,i),prior.id);
         warnings.push("Line cancelled online — review work and inventory for "+i.orderId);
       }
@@ -362,7 +386,8 @@ async function receive(env, pair, body, actor) {
       String(f.itemId),key,...values(files,f));
     link("file",f.id,String(f.id));
   }
-  const stripe = await db.prepare("SELECT id FROM accounts WHERE type='stripe' AND active=1 ORDER BY id LIMIT 1").first();
+  check(!d.payments.some(p=>collections.has(p.orderId)), "Unexpected online payment for a desktop collection.");
+  const stripe = (d.payments.length || d.payouts.length) && await db.prepare("SELECT id FROM accounts WHERE type='stripe' AND active=1 ORDER BY id LIMIT 1").first();
   check(stripe || !(d.payments.length || d.payouts.length), "Activate a Stripe balance account before importing.");
   for (const p of d.payments) {
     check(p.method==="card" && Number.isSafeInteger(p.amountCents) && Number.isSafeInteger(p.feeCents), "Only card transactions are supported.");
@@ -433,6 +458,9 @@ async function receive(env, pair, body, actor) {
   add("INSERT INTO exchange_receipts(packageId,throughSeq,importedAt,actor,summary) VALUES(?,?,?,?,?)",d.packageId,d.through,now(),actor,JSON.stringify(report));
   add(`UPDATE exchange_pair SET applying=0, peer=?, channel=?, cursor=CASE WHEN EXISTS(SELECT 1 FROM closed_periods WHERE month IN (${links})) THEN -1 ELSE ? END WHERE id=1`,
     body.file.envelope[2],d.channel,JSON.stringify([...months]),d.through);
+  // All line changes are visible here. Clear applying first so the status
+  // trigger queues the new balance state, still in the same atomic batch.
+  for (const id of refreshCollections) statements.push(await paidRefreshStmt_(db,id));
   await db.batch(statements);
   return { summary:report, cursor:d.through };
 }
@@ -505,7 +533,11 @@ async function channel(pair, purpose, value, decrypt=false) {
 const statusFields = "manufacturedAt,readyForPickupAt,shippedAt,deliveredAt,completedAt,trackingNumber";
 async function returning(db,pair,after) {
   check(Number.isSafeInteger(after) && after>=0, "Enter the return position shown on the web.");
-  const updates = await rows(db,`SELECT f.seq,o.orderId,${statusFields} FROM exchange_feed f JOIN orders o ON o.orderId=f.ref
+  const updates = await rows(db,`SELECT f.seq,o.orderId,${statusFields},CASE WHEN c.local IS NOT NULL THEN o.paid END AS collected,
+    CASE WHEN c.local IS NOT NULL THEN o.paidAt END AS collectedAt,
+    CASE WHEN c.local IS NOT NULL THEN o.paidForWork END AS workCovered
+    FROM exchange_feed f JOIN orders o ON o.orderId=f.ref
+    LEFT JOIN exchange_links c ON c.kind='collection' AND c.local=o.orderId
     WHERE f.kind='status' AND f.seq>? ORDER BY f.seq LIMIT 26`,after);
   const more=updates.length>25;
   if (more) updates.pop();
@@ -527,6 +559,10 @@ async function acceptReturn(db,pair,data) {
       "Unknown online order. Check the backup and pairing.");
     statements.push(db.prepare("UPDATE orders SET "+assignments(statusFields)+" WHERE orderId=?")
       .bind(...values(statusFields,u),u.orderId));
+    // Return a receipt status only. Never create a web payment or overwrite Stripe state.
+    if (u.collected===0 || u.collected===1) statements.push(db.prepare(`UPDATE orders SET paid=?,paidAt=?,paidForWork=?
+      WHERE orderId=? AND voidedAt IS NULL AND EXISTS(SELECT 1 FROM exchange_links WHERE kind='collection' AND local=orders.orderId)`)
+      .bind(u.collected,u.collected ? u.collectedAt || null : null,u.workCovered===1 ? 1 : 0,u.orderId));
   }
   statements.push(db.prepare("UPDATE exchange_pair SET applying=0,cursor=MAX(cursor,?),acknowledged=MAX(acknowledged,?),lastSync=? WHERE id=1")
     .bind(through,receipt,now()));

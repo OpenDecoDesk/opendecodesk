@@ -21,15 +21,30 @@ async function renderExchange_(app) {
   const status=node("p","Checking this installation…");
   status.setAttribute("role","status");
   const message=node("p","");
-  message.setAttribute("role","alert");
+  message.setAttribute("role","status");
+  const error=node("div","");
+  error.setAttribute("role","alert");
+  error.tabIndex=-1;
+  error.className="admin-error";
+  error.style.cssText="padding:12px;background:#fff1f0;color:#8a2017;border-left:4px solid currentColor;scroll-margin:80px 0";
+  error.hidden=true;
+  function showError(after,e) {
+    after.after(error);
+    error.textContent=e?.message || "The request failed. Please try again.";
+    error.hidden=false;
+    error.focus({preventScroll:true});
+    error.scrollIntoView?.({block:"nearest"});
+  }
   function button(label,fn,parent=page) {
     const b=node("button",label,parent);
     b.type="button";
     b.className="admin-btn";
     b.onclick=async()=>{
       message.textContent="";
+      error.hidden=true;
+      error.textContent="";
       b.disabled=true;
-      try { await fn(); } catch(e) { message.textContent=e.message; }
+      try { await fn(); } catch(e) { showError(b,e); }
       finally { b.disabled=false; }
     };
   }
@@ -65,10 +80,11 @@ async function renderExchange_(app) {
     const state=await ask("status"), desktop=state.side==="desktop";
     title.textContent+=" · "+(desktop?"Desktop":"Web");
     status.textContent=state.paired ? "Hybrid enabled. "+(desktop?"Last imported position "+state.cursor+".":"All online shops are included.") : "Standalone installation";
-    node("p","The web owns storefronts, online order details and card transactions. Desktop owns local sales, production, inventory and the books. Optional returns share receipts, production status and tracking with the web.");
+    node("p","The web owns storefronts, online order details and card transactions. Desktop owns local sales, production, inventory and the books. Optional returns share paid status for desktop collections, production status and tracking with the web.");
     if(!state.paired) {
       node("h2",desktop?"1. Prepare the desktop":"2. Connect the online shops");
-      node("p","Back up both installations first. Pairing changes who can edit records. There is no automatic undo. Use card-only, made-to-order shops with matching business time zones and no shared gift cards. Finish pending proofs and close quotes first. Customer proof and quote links will be disabled.");
+      node("p","Back up both installations first. Pairing changes who can edit records. There is no automatic undo. Use made-to-order shops with matching business time zones and no shared gift cards. Finish pending proofs and close quotes first. Customer proof and quote links will be disabled.");
+      node("p","Stripe is optional. Card checkout needs both the Stripe key and webhook. Pay later, check, Venmo and Zelle orders arrive unpaid. Verify funds and record payments on desktop. Venmo and Zelle do not confirm payments automatically.");
       const request=!desktop && field("Desktop pairing file","file");
       const code=!desktop && field("Code shown on the desktop","text");
       const confirm=field("I have backups and approve the ownership change.","checkbox");
@@ -171,5 +187,5 @@ async function renderExchange_(app) {
         await renderExchange_(app);
       });
     }
-  } catch(e) { status.textContent=e.message; }
+  } catch(e) { status.textContent="Could not load hybrid exchange."; showError(status,e); }
 }

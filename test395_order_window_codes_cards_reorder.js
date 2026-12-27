@@ -163,6 +163,15 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
 
   // ==============================================================================================================
   console.log("\n=== The Payments window: Gift card as a way to pay ===");
+  for (const paymentMethod of ["Venmo","Zelle"]) {
+    const orderId = "HYBRID-" + paymentMethod;
+    w._ordersCache.club.push({...w._ordersCache.club.find(o=>o.orderId===oPay),orderId,source:"web",paymentMethod});
+    const hybrid = await openPay(orderId);
+    ok(paymentMethod + " is a preference until verified on desktop", $("#pmMethod").value===paymentMethod.toLowerCase() &&
+      text($("#pmContent")).includes("Verify the deposit in " + paymentMethod));
+    await closePay(hybrid);
+    w._ordersCache.club = w._ordersCache.club.filter(o=>o.orderId!==orderId);
+  }
   let pm = await openPay(oPay);
   const method = $("#pmMethod");
   const opts = [...method.options].map(o => o.value + "=" + o.textContent.trim());

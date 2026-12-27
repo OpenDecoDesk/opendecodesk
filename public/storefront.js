@@ -5054,6 +5054,7 @@ function updatePaymentHint(method, skipTicketRender){
   if(!hint) return;
 
   const hints = {
+    "Pay later": "Place your order without paying now. Arrange payment directly with the shop.",
     "Card": "You’ll be redirected to Stripe’s secure checkout to enter your card details.",
     "Venmo": "After placing your order, you’ll get a pre-filled Venmo link to send payment.",
     "Zelle": business.zelle ? `Send payment to ${business.zelle} — include your order number in the memo.` : "After placing your order, you’ll be contacted with Zelle details.",
@@ -5103,6 +5104,9 @@ function confirmationPaymentBase_(order){
   if(order.manualShipping) return "The shipping cost still has to be worked out — we'll email you the total and how to pay.";
   if(order.owed === 0) return Number(order.giftTaken) > 0 ? "Your order is in. Your gift card covers it — there's nothing to pay." : "Your order is in. Your discount covers it — there's nothing to pay.";
   if(m === "Card") return order.cardStartFailed ? "Your order is saved, but the card payment couldn't be started. Try it again below, or contact the shop to pay another way — there's no need to order again." : "Your order is saved.";
+  if(m === "Pay later") return "Your order is in. No payment was taken. Arrange payment directly with the shop.";
+  if(["Venmo","Zelle","Check"].includes(m) && typeof currentOrg !== "undefined" && currentOrg?.enabledPayments?.includes("Pay later"))
+    return "Your order is in. Use the details below to pay. The shop verifies payments manually. If you already paid, please don’t pay again.";
   if(m === "Venmo" || m === "Zelle" || m === "Check") return "Your order is in. Please pay using the details below — we'll email you once your payment is received.";
   if(m === NET30_METHOD_){
     // Held until Net 30 is confirmed (migrations/0128): the same words for every address.

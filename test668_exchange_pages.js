@@ -27,8 +27,13 @@ async function install(desktop) {
   const dom=new JSDOM("<main></main>"), doc=dom.window.document, saved=[];
   const url={createObjectURL(blob){saved.push(blob);return "blob:test";},revokeObjectURL(){}};
   dom.window.HTMLAnchorElement.prototype.click=()=>{};
+  const uiApi=async body=>{
+    const r=await send(body);
+    if(r.status!==200) throw new Error(r.body.message);
+    return r.body;
+  };
   const render=new Function("document","adminApi_","URL","location","showToast","setTimeout",
-    fs.readFileSync("public/admin-exchange.js","utf8")+"\nreturn renderExchange_;")(doc,api,url,{reload(){}},()=>{},f=>f());
+    fs.readFileSync("public/admin-exchange.js","utf8")+"\nreturn renderExchange_;")(doc,uiApi,url,{reload(){}},()=>{},f=>f());
   const app=doc.querySelector("main");
   await render(app);
   const input=type=>app.querySelector("input[type="+type+"]");
@@ -40,7 +45,7 @@ async function install(desktop) {
   function select(data) {
     Object.defineProperty(input("file"),"files",{configurable:true,value:[{size:120,text:async()=>JSON.stringify(data)}]});
   }
-  return {app,db,send,api,input,click,select,code:()=>app.querySelector("code")?.textContent,
+  return {app,db,send,api,env,input,click,select,code:()=>app.querySelector("code")?.textContent,
     file:async()=>JSON.parse(await saved.pop().text()),close:()=>dom.window.close()};
 }
 (async()=>{
@@ -57,7 +62,22 @@ async function install(desktop) {
   online.select(await local.file());
   online.input("text").value=local.code();
   online.input("checkbox").checked=true;
+  const code=local.code();
+  online.input("text").value="bad code";
+  online.env.STRIPE_WEBHOOK_SECRET=online.env.STRIPE_SECRET_KEY="";
   await online.click("Enable hybrid exchange");
+  const alert=online.app.querySelector('[role="alert"]');
+  assert.equal(alert.hidden,false);
+  assert.equal(alert.previousElementSibling.textContent,"Enable hybrid exchange");
+  assert.equal(alert.previousElementSibling.disabled,false);
+  assert.equal(alert.ownerDocument.activeElement,alert);
+  assert.match(alert.textContent,/compare its code/);
+  assert.doesNotMatch(alert.textContent,/STRIPE_SECRET_KEY|sk_test_example|whsec_example/);
+  assert.equal(online.input("text").value,"bad code");
+  assert.equal(online.db.q("SELECT * FROM exchange_pair").length,0);
+  online.input("text").value=code;
+  await online.click("Enable hybrid exchange");
+  assert.equal(alert.isConnected,false);
   assert.equal((await online.api({action:"listOrgs"})).splitSide,"web");
   for(const action of ["getAccountantExport","recordRefund","createLocalSale","bulkSetFulfillmentStage","buyGiftCard"]) {
     const r=await online.send({action});

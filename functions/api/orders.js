@@ -2074,10 +2074,6 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (body.action === "hybridExchange") {
     const denied = await requireAdmin(env, host, body.key, request, "Only an administrator can exchange records.", ACTION_PERM_[body.action]);
     if (denied) return denied;
-    if (body.op === "pair" && !isDesktopEdition(env) && (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET ||
-        catalogData.globalSettings?.enabledPayments?.card === false ||
-        Object.values(catalogData.orgs || {}).some(o => o.ready && o.enabledPayments?.card === false)))
-      return jsonResponse({ status:"error", message:"Configure Stripe checkout and webhooks and enable card payments on every open shop before pairing." }, 400);
     try {
       const result = await exchange(env, body, adminActor(request));
       if (body.op === "pair") invalidateCatalogVersionCache();
@@ -2096,9 +2092,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     ? (listBefore?.splitSide ?? await exchangeSide(env.DB)) : "";
   if (splitSide === "web" && needsOwner)
     return forbidden_("Managed on the paired desktop. Open the desktop app to work with these records.");
-  if (splitSide === "web" && !body.action && (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET ||
-      catalogData.globalSettings?.enabledPayments?.card === false || body.paymentMethod !== "Card" || giftCardsOf_(body).cards?.length))
-    return forbidden_("This shop accepts card checkout only.");
+  if (splitSide === "web" && !body.action && (!["Card","Venmo","Zelle","Check","Pay later"].includes(body.paymentMethod) || giftCardsOf_(body).cards?.length))
+    return forbidden_("Choose an available payment method or Pay later.");
 
   // Features: the switches arrive with the cached catalog (no extra read). Anything but an explicit
   // false is on, so a catalog cached before the setting existed changes nothing.
@@ -4132,6 +4127,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     const note = String(body.note || "").trim().slice(0, 500);
     const before = await getOrderById(env.DB, orderId);
     if (!before) return jsonResponse({ status: "error", message: "That order wasn't found." }, 404);
+    if (body.discountRemainder && isDesktopEdition(env) && await env.DB.prepare(
+      "SELECT 1 FROM exchange_links WHERE kind='order' AND local=?").bind(orderId).first())
+      return forbidden_("The online shop owns this order total. Record the payment without waiving the balance.");
     // Waiving the rest as a discount is a manual discount, which can't sit with a code on the order (phase 6): refused
     // before the payment is recorded, so nothing is half done.
     if (body.discountRemainder && before.discountCode) return jsonResponse({ status: "error", message: ORDER_HAS_CODE_MSG_ }, 409);
@@ -12578,8 +12576,14 @@ async function handleOrdersPost_(context, listBefore = null) {
   // The shop's published catalog is read once for the whole order (priceLookups): its row here, every line's product below.
   const lookups = priceLookups();
   const orgRow = await getPublishedOrg(env.DB, orgId, lookups);
-  if (!orgRow || !orgRow.ready || (splitSide === "web" && orgRow.enabledPayments?.card === false)) {
+  if (!orgRow || !orgRow.ready) {
     return jsonResponse({ status: "error", message: "This shop is not currently accepting orders." }, 403);
+  }
+  if (splitSide === "web" && paymentMethod !== "Pay later") {
+    const key = paymentMethod.toLowerCase();
+    if (catalogData.globalSettings?.enabledPayments?.[key] === false || orgRow.enabledPayments?.[key] === false ||
+        (key === "card" && (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET)))
+      return forbidden_("That payment method is unavailable. Refresh the shop or choose Pay later.");
   }
   if (orgRow.orderDeadline && orgRow.allowOrdersAfterDeadline === false) {
     // The end of the deadline day in the business's time zone (Global settings → Region): 11:59:59 pm there, the
@@ -12625,11 +12629,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (!prior) return null;
     const norm = (s) => String(s || "").trim().toLowerCase();
     const lines = (list) => (list || []).map(i => [i.productId || "", i.size || "", Number(i.qty) || 0].join("|")).sort().join(",");
-    const same = !prior.voidedAt && prior.orgId === orgId && norm(prior.customerName) === norm(customerName) && norm(prior.contact) === norm(contact)
+    const same = !prior.voidedAt && (splitSide !== "web" || prior.paymentMethod === paymentMethod) && prior.orgId === orgId && norm(prior.customerName) === norm(customerName) && norm(prior.contact) === norm(contact)
       && lines(prior.items) === lines(items) && Date.now() - Date.parse(prior.placedAt) < 24 * 3600e3;
     if (!same) return jsonResponse({ status: "error", message: "This order has already been received." }, 409);
     await saveNewsChoice_();   // the first try may have been cut off before it
-    const checkoutToken = await signOrderToken(env, orderId);
+    const checkoutToken = splitSide === "web" && paymentMethod !== "Card" ? undefined : await signOrderToken(env, orderId);
     // A code used on it: the same discount, total and what's still owed the first answer gave.
     const withCode = prior.discountCode ? { discount: prior.discountAmount, discountCode: prior.discountCode, discountCodes: prior.discountCodes || [], total: prior.effectiveTotal, owed: prior.balanceDue } : {};
     // Gift cards already spent on it: what is still to pay is the first answer's too (the card step is skipped when nothing is).
@@ -13069,7 +13073,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   }
 
   // checkoutToken: what lets THIS customer start a card payment for this order (see http.js).
-  const checkoutToken = await signOrderToken(env, orderId);
+  const checkoutToken = splitSide === "web" && paymentMethod !== "Card" ? undefined : await signOrderToken(env, orderId);
   // emailOn: whether this install can email at all, so the confirmation promises a copy only when one can go.
   let emailOn = true;
   try { if (typeof emailCanSend === "function") emailOn = await emailCanSend(env); } catch (_) {}

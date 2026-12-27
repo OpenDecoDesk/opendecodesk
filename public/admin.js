@@ -8953,6 +8953,7 @@ async function showPaymentsModal(orgId, orderId, section) {
         ${o.voidedAt ? `<div class="pm-voided" style="border-top:1px solid #e5e7eb;padding-top:14px;margin-bottom:14px;font-size:13px;color:#666;">This order is voided, so no payment or discount can be put on it.${amountReceived > 0 ? " A refund can still be recorded." : ""}</div>` : ""}
         <div data-need="orders.payments:edit"${o.voidedAt ? " hidden" : ""} style="border-top:1px solid #e5e7eb;padding-top:14px;margin-bottom:14px;">
           <div style="font-size:13px;font-weight:600;margin-bottom:8px;">Record payment</div>
+          ${o.source === "web" && ["Venmo","Zelle"].includes(o.paymentMethod) && balanceDue > 0 ? `<p class="admin-note">Verify the deposit in ${escapeHtml(o.paymentMethod)} before recording it. The customer selected this method at checkout. Payment is not confirmed automatically.</p>` : ""}
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
             <div>
               <label style="display:block;font-size:12px;margin-bottom:3px;">Amount ($)</label>
@@ -9301,7 +9302,9 @@ async function showPaymentsModal(orgId, orderId, section) {
           } catch(e) { if(ov.querySelector("#pmError")) ov.querySelector("#pmError").textContent = "No answer from the server — the payment may have been recorded. Press Save again: it won't be added twice."; }
         });
 
-        if (remainder > 0.005) {
+        if (remainder > 0.005 && o.source === "web") {
+          if (await askConfirm_(`Record this partial payment and leave ${adminMoney_(remainder)} due? The online shop controls the order total.`)) await doSave(false, "");
+        } else if (remainder > 0.005) {
           // Ask: apply remainder as discount, leave as partial, or cancel
           showBalanceMismatchPrompt(amount, remainder, doSave, errEl);
         } else if (remainder < -0.005) {

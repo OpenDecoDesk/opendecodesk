@@ -6135,7 +6135,7 @@ const paidRefreshSql_ = (tm, shipDisc = false) => {
     paid = CASE WHEN ${owed} = 0 THEN paid WHEN ${received} >= ${owed} THEN 1 ELSE 0 END
   WHERE orderId = ?`;
 };
-async function paidRefreshStmt_(db, orderId) {
+export async function paidRefreshStmt_(db, orderId) {
   if (db.__ordersHaveTaxMode === undefined || db.__ordersHaveShipDisc === undefined) await askColumns_(db);
   if (db.__ordersHaveTaxMode === undefined || db.__ordersHaveShipDisc === undefined) {
     try {

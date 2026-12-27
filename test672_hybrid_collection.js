@@ -56,6 +56,7 @@ const { countD1, startWorker } = require("./testlib/query-count");
   await ok(shop.shop(card));
   const transfer = async after => {
     const pkg = await web("export",{after});
+    assert.equal(pkg.file.envelope[0],2,"A legacy desktop must reject collection packages");
     const data = {file:pkg.file,code:online.code,confirm:pkg.summary.packageId};
     await local("preview",data);
     const r = await local("import",data);
@@ -108,6 +109,52 @@ const { countD1, startWorker } = require("./testlib/query-count");
   await web("accept",{file:receipt.file});
   assert.equal(d1.q("SELECT paid FROM orders WHERE orderId=?",ids.Check)[0].paid,0);
   assert.equal(d1.q("SELECT paid FROM orders WHERE orderId=?",card.orderId)[0].paid,0);
+  // Simulate the missing ownership link left by a pre-collection desktop.
+  const split=make("Pay later");
+  split.items.push(shop.line(3));
+  await ok(shop.shop(split));
+  const next=await transfer((await local("status")).cursor);
+  const id=split.orderId;
+  DB._raw.run("DELETE FROM exchange_links WHERE kind='collection' AND local=?",[id]);
+  d1._raw.run("UPDATE orders SET paid=0 WHERE orderId=?",[id]);
+  const repaired=await transfer(next);
+  assert.equal(DB.q("SELECT local FROM exchange_links WHERE kind='collection' AND local=?",id).length,1);
+  const [keep,cancel]=d1.q("SELECT id,lineTotalCents,taxCents FROM order_items WHERE orderId=? ORDER BY id",id);
+  const partial={...pay,method:"cash",orderId:id,amount:(keep.lineTotalCents+keep.taxCents)/100,requestId:"split-partial-payment"};
+  await ok(send(partial));
+  assert.equal(get(id).paid,0);
+  const firstReceipt=DB.q("SELECT receivedAt FROM order_payments WHERE orderId=?",id)[0];
+  await ok(shop.admin({action:"cancelLineItem",org:"club",sheetRow:cancel.id,reason:"Customer request"}));
+  // A conflicting ledger must never be silently adopted.
+  DB._raw.run("DELETE FROM exchange_links WHERE kind='collection' AND local=?",[id]);
+  const changed=await web("export",{after:repaired});
+  const conflict=await send({action:"hybridExchange",op:"preview",file:changed.file});
+  assert.match(conflict.body.message,/ownership conflict/);
+  assert.equal((await local("status")).cursor,repaired);
+  DB._raw.run("INSERT INTO exchange_links(kind,remote,local,revision) VALUES('collection',?,?,?)",[id,id,repaired]);
+  const beforeCancel=(await local("return",{after:0})).through;
+  // The import, cursor advance, paid refresh and status feed must commit together.
+  DB._raw.exec(`CREATE TRIGGER fail_refresh BEFORE UPDATE OF paid ON orders
+    WHEN NEW.paid=1 BEGIN SELECT RAISE(ABORT,'Simulated payment refresh failure'); END;`);
+  const failed=await send({action:"hybridExchange",op:"import",file:changed.file,confirm:changed.summary.packageId});
+  assert.notEqual(failed.status,200);
+  assert.equal((await local("status")).cursor,repaired);
+  assert.equal(get(id).paid,0);
+  assert.ok(get(id).totalCents>Math.round(partial.amount*100));
+  assert.equal((await local("return",{after:beforeCancel})).count,0);
+  DB._raw.exec("DROP TRIGGER fail_refresh");
+  await transfer(repaired);
+  assert.equal(get(id).totalCents,Math.round(partial.amount*100));
+  assert.equal(get(id).paid,1);
+  assert.equal(get(id).paidForWork,1);
+  assert.equal(get(id).paidAt,firstReceipt.receivedAt);
+  assert.equal(DB.q("SELECT * FROM order_payments WHERE orderId=?",id).length,1);
+  const update=await local("return",{after:beforeCancel});
+  assert.equal(update.count,1);
+  // Apply the complete stream from the web's actual position.
+  await web("accept",{file:(await local("return",{after:(await web("status")).cursor})).file});
+  assert.equal(d1.q("SELECT paid FROM orders WHERE orderId=?",id)[0].paid,1);
+  assert.equal(d1.q("SELECT * FROM order_payments").length,0);
   d1._raw.exec(`UPDATE orgs SET enabledPayments='{"venmo":false,"card":false}' WHERE orgId='club'`);
   await shop.db.publishShop(d1,"club","test");
   await shop.db.setGlobalSettings(d1,{enabledPayments:{zelle:false}});

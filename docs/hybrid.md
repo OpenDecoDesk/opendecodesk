@@ -14,6 +14,8 @@ Experimental. Test with disposable installations before using real sales. Leave 
 
 Update both installations through migration 0146 before taking new orders. Pairing still checks for incompatible history. Earlier orders keep their existing payment ownership. The new desktop collection workflow applies to orders placed after pairing and the update.
 
+Update desktop first when possible. An older desktop refuses a file or automatic transfer that includes a desktop collection order. Update it and retry from the same position. No new pairing is needed. If an earlier preview build already imported an order without collection rights, the next export containing that order restores the link only when the desktop has no payment history for it. Review any ownership conflict before proceeding.
+
 * **Pay later** lets a customer order without paying at checkout. Agree on payment directly with the customer. It does not grant Net 30 terms or automatically release the order for production.
 * **Venmo, Zelle and check** follow the global and shop payment switches. Venmo and Zelle provide no automatic confirmation. Verify the funds in the receiving account. The customer's choice of payment method is not proof of payment.
 * On desktop, open **Orders → Payments** for the imported order. Record each payment once with the actual amount, date, method, account and reference. Match the entry to the bank statement in **Reconcile**. A partial payment leaves the remainder due.

@@ -1,9 +1,12 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { isDesktopEdition } from "./hostConfig.js";
-import { orderAmounts, getMoneyDefaults, monthOf, termsZone_ } from "./db.js";
+import { orderAmounts, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
 
 const VERSION = 1;
+// Only pages that need the desktop collection rules require a newer reader.
+// Pairing files, earlier pages and the return channel stay compatible.
+const COLLECTION_VERSION = 2;
 const encoder = new TextEncoder();
 const bytes = s => encoder.encode(s);
 const encode = data => {
@@ -80,7 +83,8 @@ async function seal(pair, data, attachment) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv}, key, raw);
   const wrapped = await crypto.subtle.encrypt(wrap, await load(pair.peer, wrap, "encrypt"), await crypto.subtle.exportKey("raw",key));
-  const envelope = [VERSION, pair.workspace, pair.publicKey, encode(wrapped), encode(iv), encode(encrypted)];
+  const version = data.orders.some(o=>o.desktopCollection) ? COLLECTION_VERSION : VERSION;
+  const envelope = [version, pair.workspace, pair.publicKey, encode(wrapped), encode(iv), encode(encrypted)];
   const signature = await crypto.subtle.sign(sign, await load(pair.privateKey, sign, "sign", true), bytes(JSON.stringify(envelope)));
   const file={envelope,signature:encode(signature)};
   if (attachment) {
@@ -93,7 +97,7 @@ async function seal(pair, data, attachment) {
 async function open(pair, file, code) {
   const { envelope, signature } = file;
   const [version, workspace, signer, wrapped, iv, cipher] = envelope;
-  check(version === VERSION && workspace === pair.workspace, "Wrong desktop or incompatible exchange version.");
+  check((version === VERSION || version === COLLECTION_VERSION) && workspace === pair.workspace, "Wrong desktop or incompatible exchange version.");
   check(pair.peer ? signer === pair.peer : code === await fingerprint(signer), "Compare the web pairing code on the original site.");
   check(cipher.length <= MAX_BYTES * 1.34 && await crypto.subtle.verify(sign, await load(signer, sign, "verify"),
     decode(signature), bytes(JSON.stringify(envelope))), "The signature does not match. Export a new file.");
@@ -292,7 +296,7 @@ async function receive(env, pair, body, actor) {
   report.newOrders = 0;
   report.newPayments = 0;
   report.newPayouts = 0;
-  const collections = new Set();
+  const collections = new Set(), refreshCollections = new Set();
   for (const o of d.orders) {
     const local = shops.get(o.orgId);
     if (o.desktopCollection) {
@@ -311,10 +315,19 @@ async function receive(env, pair, body, actor) {
     } else {
       check(await mapped("order",o.orderId) === o.orderId && prior.orgId===local &&
         same(fixedOrder,prior,{...o,orgId:local}), "Order conflict on " + o.orderId + ". Review the original sale.");
-      check(!!o.desktopCollection === !!prior.desktopCollection, "Payment ownership conflict on " + o.orderId);
+      if (!!o.desktopCollection !== !!prior.desktopCollection) {
+        // Repair only a missing link on the same signed sale, never reassign an
+        // existing ledger or let an older snapshot take collection back.
+        check(o.desktopCollection && !prior.paid && !prior.paidAt && !prior.refundedAt &&
+          !await db.prepare("SELECT 1 FROM order_payments WHERE orderId=? LIMIT 1").bind(o.orderId).first(),
+          "Payment ownership conflict on " + o.orderId);
+        link("collection",o.orderId,o.orderId);
+        warnings.push("Restored desktop payment collection for " + o.orderId);
+      }
       if (!same(recalculated,o,prior)) {
         check(d.items.some(i=>i.orderId===o.orderId && i.cancelDate),"Order conflict on "+o.orderId+". Review the original sale.");
         period(o.placedAt);
+        if (o.desktopCollection && !o.voidedAt) refreshCollections.add(o.orderId);
         const cols=recalculated+",largeOrderCents,discountNote";
         add("UPDATE orders SET "+assignments(cols)+" WHERE orderId=?",...values(cols,o),o.orderId);
       }
@@ -324,7 +337,7 @@ async function receive(env, pair, body, actor) {
         period(o.voidedAt);
         warnings.push("Voided online — review work and inventory for "+o.orderId);
       }
-      existing.set(o.orderId,prior);
+      existing.set(o.orderId,o);
       // A web snapshot may predate a desktop payment or reversal. Never restore its receipt flags.
       const incoming = o.desktopCollection ? "voidedAt,voidReason" : facts;
       if (!same(incoming,o,prior)) add("UPDATE orders SET "+assignments(incoming)+" WHERE orderId=?",...values(incoming,o),o.orderId);
@@ -339,6 +352,7 @@ async function receive(env, pair, body, actor) {
         check(!prior.cancelDate && i.cancelDate, "Cannot undo a cancellation on "+i.orderId);
         period(existing.get(i.orderId).placedAt);
         period(i.cancelDate);
+        if (collections.has(i.orderId) && !existing.get(i.orderId).voidedAt) refreshCollections.add(i.orderId);
         add("UPDATE order_items SET "+assignments(cancellation)+" WHERE id=?",...values(cancellation,i),prior.id);
         warnings.push("Line cancelled online — review work and inventory for "+i.orderId);
       }
@@ -444,6 +458,9 @@ async function receive(env, pair, body, actor) {
   add("INSERT INTO exchange_receipts(packageId,throughSeq,importedAt,actor,summary) VALUES(?,?,?,?,?)",d.packageId,d.through,now(),actor,JSON.stringify(report));
   add(`UPDATE exchange_pair SET applying=0, peer=?, channel=?, cursor=CASE WHEN EXISTS(SELECT 1 FROM closed_periods WHERE month IN (${links})) THEN -1 ELSE ? END WHERE id=1`,
     body.file.envelope[2],d.channel,JSON.stringify([...months]),d.through);
+  // All line changes are visible here. Clear applying first so the status
+  // trigger queues the new balance state, still in the same atomic batch.
+  for (const id of refreshCollections) statements.push(await paidRefreshStmt_(db,id));
   await db.batch(statements);
   return { summary:report, cursor:d.through };
 }

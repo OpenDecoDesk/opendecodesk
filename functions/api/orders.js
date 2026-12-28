@@ -2084,7 +2084,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         audit({ orgId: null, orderId: null, action: "hybrid." + body.op, detail: { packageId: result.summary?.packageId, through: result.summary?.through } });
       return jsonResponse({ status: "ok", ...result });
     } catch (error) {
-      if (error?.exchange) return jsonResponse({ status:"error", message:error.message }, 400);
+      if (error?.exchange) return jsonResponse({ status:"error", message:error.message, ...(error.history ? {code:"exchange_history"} : {}) }, 400);
       // Only report known operations and error categories. SQL errors can include customer data.
       const step = new Map([
         ["assess","Migration analysis"], ["plan","Migration report"], ["stage","Starting migration"],

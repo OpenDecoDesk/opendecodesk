@@ -29,7 +29,7 @@ async function install(desktop) {
   dom.window.HTMLAnchorElement.prototype.click=()=>{};
   const uiApi=async body=>{
     const r=await send(body);
-    if(r.status!==200) throw new Error(r.body.message);
+    if(r.status!==200) throw Object.assign(new Error(r.body.message),{code:r.body.code});
     return r.body;
   };
   const render=new Function("document","adminApi_","URL","location","showToast","setTimeout",
@@ -45,7 +45,7 @@ async function install(desktop) {
   function select(data) {
     Object.defineProperty(input("file"),"files",{configurable:true,value:[{size:120,text:async()=>JSON.stringify(data)}]});
   }
-  return {app,db,send,api,env,input,click,select,code:()=>app.querySelector("code")?.textContent,
+  return {app,db,send,api,env,input,click,select,refresh:()=>render(app),code:()=>app.querySelector("code")?.textContent,
     file:async()=>JSON.parse(await saved.pop().text()),close:()=>dom.window.close()};
 }
 (async()=>{
@@ -123,6 +123,30 @@ async function install(desktop) {
     const synced=await local.api({action:"hybridExchange",op:"sync"});
     assert.equal(synced.summary.newOrders,0);
     assert.equal(local.db.q("SELECT paid FROM orders")[0].paid,1);
+    online.db._raw.exec("SAVEPOINT matching; UPDATE exchange_links SET local='different-'||local WHERE kind='sentCheckpoint'");
+    const stopped=await local.send({action:"hybridExchange",op:"sync"});
+    assert.equal(stopped.status,400);
+    assert.equal(stopped.body.code,"exchange_history");
+    await local.refresh();
+    assert.match(local.app.textContent,/Automatic retries are paused/);
+    assert.match(local.app.textContent,/web history.*restore/);
+    online.db._raw.exec("ROLLBACK TO matching; RELEASE matching");
+    await local.click("Sync now");
+    assert.doesNotMatch(local.app.textContent,/Automatic retries are paused/);
+    // Enable the same shared-stock markers as a completed staged migration.
+    local.db._raw.exec(`SAVEPOINT shared;
+      INSERT INTO exchange_links VALUES('migration','verified','verified',1);
+      INSERT INTO exchange_links VALUES('migration','options','{"stock":1}',1)`);
+    online.db._raw.exec("SAVEPOINT shared; INSERT INTO exchange_links VALUES('publication','stock','old',7)");
+    await local.click("Sync now");
+    assert.match(local.app.textContent,/Republish verified stock/);
+    await local.click("Republish verified stock");
+    assert.match(local.app.textContent,/Confirm the inventory check first/);
+    local.input("checkbox").checked=true;
+    await local.click("Republish verified stock");
+    assert.equal(online.db.q("SELECT revision FROM exchange_links WHERE kind='publication'")[0].revision,8);
+    assert.doesNotMatch(local.app.textContent,/Republish verified stock|Automatic retries are paused/);
+    for(const site of [online,local]) site.db._raw.exec("ROLLBACK TO shared; RELEASE shared");
   } finally { global.fetch=originalFetch; }
   // A stale desktop form cannot make an imported product global.
   online.db._raw.exec("INSERT INTO products(orgId,productId,type,name,pricingMode,flatPriceCents,createdAt,updatedAt) VALUES('club','tee','shirt','Online tee','flat',1500,'t','t')");

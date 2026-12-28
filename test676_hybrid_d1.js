@@ -94,6 +94,21 @@ const { exchange } = require("./functions/_lib/exchange.js");
     const done=await desktop.call("status");
     assert.ok(done.lastSync && done.cursor>before.cursor);
     assert.equal(done.receipts.length,before.receipts.length+1);
-    console.log("D1 migration, activation and connected desktop sync passed");
+    // Run the history check through the real HTTP handler, including an idle
+    // response with the right counter but a different identity.
+    const source=await mf.getD1Database("WEB");
+    const sent="SELECT local FROM exchange_links WHERE kind='sentCheckpoint' AND revision=?";
+    const receipt=await source.prepare(sent).bind(done.cursor).first();
+    const change="UPDATE exchange_links SET local=? WHERE kind='sentCheckpoint' AND revision=?";
+    await source.prepare(change).bind(crypto.randomUUID(),done.cursor).run();
+    assert.match((await sync()).error,/web history.*restore/);
+    const stopped=await desktop.call("status");
+    assert.match(stopped.historyWarning,/web history/);
+    assert.equal(stopped.lastSync,done.lastSync);
+    assert.equal(stopped.cursor,done.cursor);
+    await source.prepare(change).bind(receipt.local,done.cursor).run();
+    assert.equal((await sync()).more,false);
+    assert.ok(!(await desktop.call("status")).historyWarning);
+    console.log("D1 migration, activation, restore detection and connected desktop sync passed");
   } finally { await mf.dispose(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -5054,7 +5054,7 @@ export async function listCacheVersions_(db, ownership = false) {
   let rows;
   // A write already checks these versions. Get its ownership gate in the same
   // statement, while keeping the cached list keys independent of pairing.
-  const side = ownership ? ", (SELECT side FROM exchange_pair WHERE id=1) AS splitSide" : "";
+  const side = ownership ? ", (SELECT side FROM exchange_pair WHERE id=1) AS splitSide, EXISTS(SELECT 1 FROM exchange_stage WHERE id=1) AS staged" : "";
   try { rows = (await db.prepare("SELECT name, version" + side + " FROM list_cache_versions").all()).results || []; }
   catch (e) { if (/no such table/i.test(String(e && e.message))) return null; throw e; }
   const versions = {};
@@ -17033,7 +17033,11 @@ export async function insertOrder(db, order, pricedItems, opts = {}) {
     }
   }
 
-  if (opts.exchangeGift) stmts.push(db.prepare("INSERT INTO exchange_links(kind,remote,local,revision) VALUES('giftRequest',?,?,0)")
+  // A device replacement may have retired the key while checkout was being priced.
+  // A missing recipient violates local NOT NULL so the whole order rolls back.
+  if (opts.exchangeGift) stmts.push(db.prepare(`INSERT INTO exchange_links(kind,remote,local,revision)
+    VALUES('giftRequest',?1,(SELECT json_remove(?2,'$.recipient') FROM exchange_pair
+      WHERE id=1 AND side='web' AND revoked=0 AND peer=json_extract(?2,'$.recipient')),0)`)
     .bind(order.orderId,opts.exchangeGift));
   await db.batch(stmts);
   // What was recorded, in dollars: `total` is what the customer owes (tax included either way) and `salesTax` the
@@ -25741,17 +25745,20 @@ const RUN_SETTING_RE_ = /^SELECT value FROM global_settings WHERE key\s*=\s*(?:'
 const RUN_SETTING_SET_RE_ = /^INSERT OR REPLACE INTO global_settings \(key, value\) VALUES \((?:'([^']+)'|\?), \?\)$/;
 export function runDatabase(db, { max = 50, scheduled = false } = {}) {
   if (!db || typeof db.prepare !== "function" || typeof db.queriesLeft === "function") return db;
-  let used = 0, settings = null, scheduledSide;
+  let used = 0, settings = null, scheduledSide, staged;
   const loadSettings = async () => {
     if (!settings) {
       used++;
       // A long value (a cached page of figures, say) isn't fetched here; it is read on its own when asked for.
       // Scheduled tracking has a fixed budget. Read ownership with its settings
       // and keep it out of the editable settings map.
-      const side = scheduled ? ", (SELECT side FROM exchange_pair WHERE id=1) AS splitSide" : "";
+      const side = scheduled ? ", (SELECT side FROM exchange_pair WHERE id=1) AS splitSide, EXISTS(SELECT 1 FROM exchange_stage WHERE id=1) AS staged" : "";
       settings = db.prepare("SELECT key, CASE WHEN length(value) <= 20000 THEN value END AS value" + side + " FROM global_settings").all()
         .then(r => {
-          if (scheduled && r.results?.length) scheduledSide = r.results[0].splitSide || "";
+          if (scheduled && r.results?.length) {
+            scheduledSide = r.results[0].splitSide || "";
+            staged = r.results[0].staged;
+          }
           return new Map((r.results || []).map(x => [x.key, x.value]));
         });
     }
@@ -25804,6 +25811,7 @@ export function runDatabase(db, { max = 50, scheduled = false } = {}) {
       try { return await db.batch(list.map(s => s.runInner_ || s)); } finally { for (const s of list) await wrote(String(s.runSql_ || ""), [], false); }
     },
     scheduledExchangeSide: () => scheduledSide,
+    scheduledMigration: () => staged,
     queriesUsed: () => used,
     queriesLeft: () => max - used,
     forgetSettings: () => { settings = null; },   // before saving some: read them as they are now, not as the request found them

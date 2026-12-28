@@ -1,5 +1,9 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
+import { stageReadinessGuard } from "./hybridReadiness.js";
+import { comparisonPage,comparePage } from "./hybridCompare.js";
+import { hybridHealth, clearRestoreReview } from "./hybridHealth.js";
+import { WEB_VERSION } from "./version.js";
 import { requireHistory, outgoingHistory, verifyHistory, recordHistory } from "./exchangeHistory.js";
 import { isDesktopEdition } from "./hostConfig.js";
 import {assessment,sourceConflicts,guardStage,reconcile,beforeSales,afterSales,migrationPage,importMigration,importProofs,termsFields,stockFields} from "./exchangeMigration.js";
@@ -42,7 +46,7 @@ function attachmentParams(iv,id) {
   nonce[0]^=1;
   return {name:"AES-GCM",iv:nonce,additionalData:bytes("artwork/"+id)};
 }
-async function pairOf(db) {
+export async function pairOf(db) {
   const active=await db.prepare(`SELECT *,privateMaterial AS privateKey,publicMaterial AS publicKey,
     (SELECT local FROM exchange_links WHERE kind='syncWarning' AND remote='history') AS historyWarning,
     (SELECT revision FROM exchange_links WHERE kind='syncWarning' AND remote='history') AS stockRecovery
@@ -51,7 +55,14 @@ async function pairOf(db) {
   const stage=await db.prepare("SELECT material,exported FROM exchange_stage WHERE id=1").first();
   return stage ? {...JSON.parse(stage.material),exported:stage.exported,staged:true} : null;
 }
-async function setupPair(db, desktop, body) {
+// Race the grant against cancellation inside each web write, including the
+// final transaction. Never let a stale request reactivate a retired migration.
+const liveGrant=`EXISTS(SELECT 1 FROM exchange_links WHERE kind='guidedApproval' AND remote='current'
+  AND json_extract(local,'$.identity.id')=? AND json_extract(local,'$.redeemed')=1 AND revision>?)`;
+function grantGuard(db,id) {
+  return db.prepare(`UPDATE exchange_stage SET exported=NULL WHERE id=1 AND NOT ${liveGrant}`).bind(id,Date.now());
+}
+export async function setupPair(db, desktop, body, guided=null) {
   check(body.confirm === true, "Back up both installations and confirm the ownership change.");
   const planning=!desktop && body.op==="plan";
   const stage=!desktop && (body.op==="stage" || planning);
@@ -104,11 +115,15 @@ async function setupPair(db, desktop, body) {
     return {file,code:await fingerprint(publicKey)};
   }
   const channelKey=desktop ? null : encode(crypto.getRandomValues(new Uint8Array(32)));
+  if (guided?.trial) return {workspace,side:"web",privateKey:secret,publicKey,peer:request.publicKey,
+    channel:channelKey,cursor:0,acknowledged:0,stock:!!body.stock,gifts:!!body.gifts,staged:true,trial:true};
   const statements = stage ? [db.prepare("INSERT INTO exchange_stage(id,material,startedAt) VALUES(1,?,?)")
-    .bind(JSON.stringify({workspace,side:"web",privateKey:secret,publicKey,peer:request.publicKey,channel:channelKey,
+    .bind(JSON.stringify({...guided,workspace,side:"web",privateKey:secret,publicKey,peer:request.publicKey,channel:channelKey,
       cursor:0,acknowledged:0,stock:!!body.stock,gifts:!!body.gifts}),now())] : [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,?,?,?,?,?,?)")
     .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, channelKey)];
   if(stage) statements.push(guardStage(db));
+  if(guided) statements.push(grantGuard(db,guided.guided),stageReadinessGuard(db,body.expected));
+  if(!desktop) statements.push(db.prepare("INSERT OR IGNORE INTO exchange_links(kind,remote,local,revision) VALUES('hybridHealth','paired',?,0)").bind(now()));
   if (!desktop) statements.push(db.prepare(`INSERT INTO global_settings(key,value) VALUES('catalogVersion','1')
     ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT)`));
   // Freeze the set of manual entries at cutover. A later web write must never
@@ -184,6 +199,11 @@ const product = "orgId,productId,type,name,sub,weightOz,personalizationPriceCent
 // A line cancellation can recalculate discounts, tax and the order total.
 const recalculated = "subtotalCents,totalCents,discountCents,discountTaxCents,shippingDiscountCents";
 const facts = "voidedAt,voidReason,paid,paidAt,paidForWork,refundedAt,disputeStatus";
+const trialCollection = `(NOT EXISTS(SELECT 1 FROM order_payments p WHERE p.orderId=orders.orderId AND p.method='card')
+  AND ((EXISTS(SELECT 1 FROM order_payments p WHERE p.orderId=orders.orderId AND p.method<>'card')
+    AND NOT EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.orderId=orders.orderId))
+    OR ((payOnDelivery=1 OR net30=1 OR net30HeldAt IS NOT NULL OR paymentMethod IN ('Venmo','Zelle','Check','Pay later','Cash'))
+      AND NOT EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.orderId=orders.orderId AND (datetime(c.expiresAt) IS NULL OR datetime(c.expiresAt)>datetime('now')))))) AS desktopCollection`;
 const collectionColumn = "EXISTS(SELECT 1 FROM exchange_links WHERE kind='collection' AND local=orders.orderId) AS desktopCollection";
 const fixedOrder = "orderId,orgId,customerName,contact,paymentMethod,shippingCostCents,shippingAddress,placedAt,taxExempt,taxRateBps,taxMode,rushFeeCents,rushFeeTaxCents";
 const order = fixedOrder + "," + recalculated + "," + facts;
@@ -198,10 +218,10 @@ const values = (s,r) => fields(s).map(k => r[k]);
 const pick = (s,r) => Object.fromEntries(fields(s).map(k => [k,r[k]]));
 const links = "SELECT value FROM json_each(?)";
 
-async function makePackage(env, pair, body) {
+export async function makePackage(env, pair, body) {
   const db = env.DB, after = body.after, size = body.size ?? 25;
   check(Number.isSafeInteger(after) && after >= 0 && Number.isInteger(size) && size >= 1 && size <= 50, "Check the desktop position and choose 1–50 records.");
-  const changes = await rows(db, "SELECT * FROM exchange_feed WHERE seq>? ORDER BY seq LIMIT ?", after, size + 1);
+  const changes = pair.trial ? pair.changes.slice(0,size+1) : await rows(db, "SELECT * FROM exchange_feed WHERE seq>? ORDER BY seq LIMIT ?", after, size + 1);
   if (!changes.length && after) await outgoingHistory(db,pair,after,after);
   check(changes.length, "No newer records at this position.");
   // Group consecutive artwork records within the same size budget. Keep
@@ -217,10 +237,11 @@ async function makePackage(env, pair, body) {
   const refs = kind => changes.filter(c => c.kind === kind).map(c => c.ref);
   let ids = JSON.stringify(refs("order"));
   const data = { channel:pair.channel, packageId: crypto.randomUUID(), createdAt: now(), currency: "USD", after, through, more, changes };
+  if(pair.trial || pair.guided) data.guided=pair.trial?"practice":"transfer";
   const byOrder = " WHERE orderId IN (" + links + ")";
   data.requests = await rows(db,"SELECT requestId,orderId,message,createdAt FROM exchange_requests WHERE requestId IN ("+links+")", JSON.stringify(refs("request")));
   const extended=pair.staged || !!await db.prepare("SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='web'").first();
-  data.orders = await rows(db, "SELECT " + termsFields + "," + (extended ? "customerId," : "") + order + "," + initial + "," + collectionColumn + " FROM orders" + byOrder + " AND isTest=0", ids);
+  data.orders = await rows(db, "SELECT " + termsFields + "," + (extended ? "customerId," : "") + order + "," + initial + "," + (pair.trial ? trialCollection : collectionColumn) + " FROM orders" + byOrder + " AND isTest=0", ids);
   // Quick pairs also need the PO and pending hold.
   if (extended || data.orders.some(o => o.paymentMethod === "Net 30" && o.desktopCollection)) data.v4=true;
   else for (const o of data.orders) for (const field of fields(termsFields)) delete o[field];
@@ -237,9 +258,9 @@ async function makePackage(env, pair, body) {
   data.items = await rows(db, "SELECT id," + (extended?stockFields+",":"") + item + ","+itemInitial+",cogsCents,cogsSource,manufacturedQty,blankOrderedAt,blankReceivedAt FROM order_items" + byOrder + " ORDER BY id", ids);
   // Account IDs belong to one installation. Only the name and type travel.
   data.payments = await rows(db, `SELECT p.id,p.${fields(payment).join(",p.")},p.giftCardId,
-    h.remote IS NOT NULL AS historical,a.name AS accountName,a.type AS accountType
+    ${pair.trial?"p.method<>'card'":"h.remote IS NOT NULL"} AS historical,a.name AS accountName,a.type AS accountType
     FROM order_payments p LEFT JOIN exchange_links h ON h.kind='history' AND h.remote=CAST(p.id AS TEXT)
-    LEFT JOIN accounts a ON h.remote IS NOT NULL AND a.id=p.accountId
+    LEFT JOIN accounts a ON ${pair.trial?"p.method<>'card'":"h.remote IS NOT NULL"} AND a.id=p.accountId
     WHERE p.orderId IN (${links}) ORDER BY p.id`,ids);
   for (const p of data.payments) {
     check(p.giftCardId==null || (extended && p.historical), "Gift card payment on order " + p.orderId + " cannot be transferred.");
@@ -260,7 +281,7 @@ async function makePackage(env, pair, body) {
     check(data.files.length===changes.length,"A staged order attachment is unavailable. Restore the missing file before exporting.");
   } else {
     data.files=await rows(db,`SELECT id,itemId,fileKey,${files},
-      EXISTS(SELECT 1 FROM exchange_feed WHERE kind='artwork' AND ref=CAST(f.id AS TEXT)) AS staged
+      ${pair.trial?"EXISTS(SELECT 1 FROM exchange_extra_files WHERE fileId=f.id)":"EXISTS(SELECT 1 FROM exchange_feed WHERE kind='artwork' AND ref=CAST(f.id AS TEXT))"} AS staged
       FROM order_item_files f WHERE itemId IN (SELECT id FROM order_items${byOrder})`,ids);
   }
   const positions=new Map(changes.map((c,i)=>[c.kind+"/"+c.ref,i]));
@@ -295,7 +316,8 @@ async function makePackage(env, pair, body) {
     // Consume each body before opening another storage connection.
     const buf = await obj.arrayBuffer();
     f.hash = await hex(buf);
-    if (binary) {
+    if (pair.guided && pair.useCache) f.cached=true;
+    else if (binary) {
       check(!attachment,"Only one large staff attachment can travel per page.");
       attachment={id:f.id,buf};
       f.binary=true;
@@ -303,10 +325,11 @@ async function makePackage(env, pair, body) {
     delete f.fileKey;
   }
   // If a selected row moved during the reads, do not issue a torn order.
-  const again = await rows(db, "SELECT seq FROM exchange_feed WHERE seq>? AND seq<=? ORDER BY seq", after, through);
+  const again = pair.trial ? changes : await rows(db, "SELECT seq FROM exchange_feed WHERE seq>? AND seq<=? ORDER BY seq", after, through);
   check(again.length === changes.length, "Records changed during export. Try again.");
-  data.history=await outgoingHistory(db,pair,after,through);
+  data.history=pair.trial ? {start:pair.start,end:crypto.randomUUID(),seen:null,cursor:0,overlap:[]} : await outgoingHistory(db,pair,after,through);
   data.totals = totals(data);
+  if(typeof env.pilotPhase==="function") env.pilotPhase(changes[0].kind,total);
   return { file: await seal(pair,data,attachment), summary: summary(data) };
 }
 
@@ -329,7 +352,7 @@ function totals(d) {
   return t;
 }
 function summary(d) {
-  return { packageId:d.packageId, createdAt:d.createdAt, after:d.after, through:d.through, more:d.more,
+  return { ...(d.guided==="practice"?{position:d.changes.at(-1).position}:{}), packageId:d.packageId, createdAt:d.createdAt, after:d.after, through:d.through, more:d.more,
     artworkOnly:d.changes[0].kind==="artwork", requests:d.requests.length, orders:d.orders.length, payments:d.payments.length, files:d.files.length, products:d.products.length,
     historicalPayments:d.payments.filter(p=>p.historical).length, shops:d.shops.length, totals:d.totals };
 }
@@ -339,8 +362,9 @@ const placeholders = cols => fields(cols).map(()=>"?").join(",");
 const assignments = cols => fields(cols).map(k=>k+"=?").join(",");
 const same = (cols,a,b) => fields(cols).every(k=>a[k]===b[k]);
 
-async function receive(env, pair, body, actor) {
+export async function receive(env, pair, body, actor, guided=null) {
   const db = env.DB, d = await open(pair,body.file,body.code);
+  check((d.guided||null)===guided,"Use the approved migration workspace for this page.");
   check(body.op!=="sync" || body.expected===d.packageId,"Unexpected package.");
   if(d.planning) {
     check(body.op==="preview"&&!pair.peer,"This report is for preview only. Export the first migration file to begin.");
@@ -373,8 +397,8 @@ async function receive(env, pair, body, actor) {
     check(/^\d{4}-\d{2}$/.test(m) && !closed.has(m), "Review the closed or invalid accounting period " + m + " before importing.");
     months.add(m);
   };
-  add("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND (peer IS NULL OR peer=?) THEN 1 ELSE -1 END WHERE id=1",
-    d.after,body.file.envelope[2]);
+  add("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND workspace=? AND channel IS ? AND (peer IS NULL OR peer=?) THEN 1 ELSE -1 END WHERE id=1",
+    d.after,pair.workspace,pair.channel,body.file.envelope[2]);
   if(d.migration) {
     report.phase=d.changes[0].kind;
     report.records=d.changes.length;
@@ -493,7 +517,12 @@ async function receive(env, pair, body, actor) {
       check(saved,"Restore the earlier artwork transfer before importing this order.");
       add("DELETE FROM exchange_links WHERE kind='artwork' AND remote=?",String(f.id));
     } else {
-      const data=f.binary ? f.content : decode(f.content);
+      const cacheKey="guided-cache/"+f.hash;
+      const cached=f.cached && guided==="transfer" && await env.DESIGNS.get(cacheKey);
+      check(!f.cached || cached,"Refresh changed artwork.");
+      const data=cached ? await cached.arrayBuffer() : f.binary ? f.content : decode(f.content);
+      if (cached && await hex(data)!==f.hash) check(false,"Refresh changed artwork.");
+      if (guided==="practice") uploads.push({key:cacheKey,data,name:f.fileName});
       check(await hex(data)===f.hash,"Damaged artwork. Export again.");
       key="order-files/hybrid/"+(await hex(bytes(f.id+"/"+f.hash))).slice(0,32)+"."+f.fileExt;
       uploads.push({key,data,name:f.fileName});
@@ -653,7 +682,7 @@ async function receive(env, pair, body, actor) {
   report.accountMappings = [...destinations];
   report.warnings = warnings;
   if (body.op==="preview") return { summary:report };
-  check(body.op==="sync" || body.confirm === d.packageId, "Preview this package before importing.");
+  check(guided || body.op==="sync" || body.confirm === d.packageId, "Preview this package before importing.");
   // Deterministic object names make retries safe. No database row references a
   // missing upload, even if the process stops between file and database writes.
   for (const f of uploads) await env.DESIGNS.put(f.key,f.data,{customMetadata:{name:f.name}});
@@ -697,16 +726,25 @@ export async function exchange(env,body,actor) {
   const side = desktop ? "desktop":"web";
   check(!pair || pair.side===side,"This pairing belongs to another edition.");
   if (body.op==="status" || body.op==="pair" || body.op==="stage") {
-    if (!pair) return { side, paired:false };
+    const deferred=desktop ? [] : (await rows(db,`SELECT local FROM exchange_links l
+      WHERE kind='deferredStripe' AND NOT EXISTS(SELECT 1 FROM stripe_events WHERE eventId=l.remote)
+      ORDER BY revision LIMIT 50`)).map(r=>JSON.parse(r.local));
+    if (!pair) return { side, paired:false, ...(deferred.length?{deferred}:{}) };
     const migration=desktop && await db.prepare("SELECT COUNT(*) n,MAX(remote='verified') complete FROM exchange_links WHERE kind='migration'").first();
     const request = desktop ? { migration:4, version:VERSION,workspace:pair.workspace,publicKey:pair.publicKey } : undefined;
     const receipts = desktop ? await rows(db,"SELECT * FROM exchange_receipts ORDER BY throughSeq DESC LIMIT 10") : [];
     const requests=desktop ? await rows(db,"SELECT * FROM exchange_requests WHERE reviewedAt IS NULL ORDER BY createdAt LIMIT 50") : [];
     const {acknowledged,remoteUrl,minutes,lastSync,revoked}=pair;
-    return { side, paired:true, historyWarning:pair.historyWarning, stockRecovery:pair.stockRecovery, migrating:!!migration?.n&&!migration.complete,verified:!!migration?.complete, staged:!!pair.staged, exported:!!pair.exported, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
+    return { side, paired:true, deferred, health:await hybridHealth(db,pair), guided:!!pair.guided, expectedReopen:pair.expectedReopen, historyWarning:pair.historyWarning, stockRecovery:pair.stockRecovery, migrating:!!migration?.n&&!migration.complete,verified:!!migration?.complete, staged:!!pair.staged, exported:!!pair.exported, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
   }
   check(pair,"Pair these installations first.");
+  if (desktop && body.op==="resumeAfterRestore") {
+    check(body.confirm===true,"Review this restored workspace first.");
+    await clearRestoreReview(db,body.restoredAt);
+    return {};
+  }
   if(pair.staged) {
+    check(!pair.guided,"Use the approved desktop to resume or cancel this transfer.");
     if(body.op==="cancelStage" && body.confirm===true) {
       check(!pair.exported,"Files have already been issued. Resume migration or restore both backups together.");
       await db.batch([
@@ -760,8 +798,24 @@ export async function exchange(env,body,actor) {
     const url=body.minutes ? new URL(body.url) : null;
     check(!url || (url.protocol==="https:" && !url.username && !url.password && url.pathname==="/" && !url.search && !url.hash),
       "Use the HTTPS address of the web admin home page.");
-    await db.prepare("UPDATE exchange_pair SET remoteUrl=?,minutes=? WHERE id=1").bind(url?.origin || "",body.minutes).run();
+    await db.prepare("UPDATE exchange_pair SET remoteUrl=COALESCE(?,remoteUrl),minutes=? WHERE id=1").bind(url?.origin || null,body.minutes).run();
     return {};
+  }
+  if(desktop && body.op==="compare") {
+    check(pair.remoteUrl && pair.peer && !pair.revoked,"Configure a connection to compare these copies.");
+    const position=body.position || {};
+    const file=await channel(pair,"compare",{position,sent:Date.now()});
+    const response=await fetch(pair.remoteUrl+"/api/orders",{method:"POST",redirect:"manual",
+      signal:AbortSignal.timeout(60000),headers:{"content-type":"application/json",origin:pair.remoteUrl},
+      body:JSON.stringify({action:"hybridExchange",op:"pull",compare:true,file})});
+    check(response.ok,"Check the approved address and both versions before comparing.");
+    const reply=await channel(pair,"comparison",(await response.json()).proof,true);
+    check(reply.nonce===file.iv,"Unexpected comparison response.");
+    return comparePage(db,reply.rows,position);
+  }
+  if(desktop && ["sync","recoverStock"].includes(body.op)) {
+    check(!await db.prepare("SELECT 1 FROM exchange_links WHERE kind='hybridHealth' AND remote='restore'").first(),
+      "Complete the restore review before syncing.");
   }
   if (desktop && body.op==="recoverStock") {
     check(body.confirm===true && pair.stockRecovery>0 && body.revision===pair.stockRecovery,
@@ -808,7 +862,8 @@ export async function sealGiftRequest(db,orderId,code) {
   const pair=await pairOf(db);
   if(pair?.side!=="web" || pair.revoked || pair.staged ||
     !await db.prepare("SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='web' AND json_extract(local,'$.gifts')=1").first()) return null;
-  return JSON.stringify(await channel(pair,"gift/"+orderId,{code}));
+  // The insert checks this public key in the same transaction as the order.
+  return JSON.stringify({...await channel(pair,"gift/"+orderId,{code}),recipient:pair.peer});
 }
 
 async function availability(db) {
@@ -889,21 +944,27 @@ async function acceptReturn(db,pair,data,connected=false) {
     throw Object.assign(new Error("Sync stopped. Desktop stock history differs from the web copy. Check for a backup restore and compare inventory."),
       {exchange:true,history:true,stockRecovery:publication.revision});
   }
-  if (!publish && through<=pair.cursor && receipt<=pair.acknowledged) return {duplicate:true,cursor:pair.cursor};
+  if (!publish && through<=pair.cursor && receipt<=pair.acknowledged) {
+    if (connected && !pair.staged && (!pair.lastSync || Date.parse(pair.lastSync)<Date.now()-3600000))
+      await db.prepare("UPDATE exchange_pair SET lastSync=? WHERE id=1 AND (lastSync IS NULL OR lastSync<?)").bind(now(),new Date(Date.now()-3600000).toISOString()).run();
+    return {duplicate:true,cursor:pair.cursor};
+  }
 
   const statements=[];
   if(pair.staged) {
+    if(pair.guided) statements.push(grantGuard(db,pair.guided));
     statements.push(
       db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,'web',?,?,?,?,?)")
         .bind(pair.workspace,pair.privateKey,pair.publicKey,pair.peer,pair.channel),
       db.prepare("UPDATE exchange_pair SET cursor=CASE WHEN EXISTS(SELECT 1 FROM exchange_stage WHERE json_extract(material,'$.channel')=?) THEN 0 ELSE -1 END").bind(pair.channel),
       db.prepare("DELETE FROM exchange_stage"),
+      db.prepare("DELETE FROM exchange_links WHERE kind IN ('guidedApproval','guidedNonce','guided')"),
       db.prepare(linkSql).bind("migration","web",JSON.stringify({stock:pair.stock,gifts:pair.gifts}),receipt),
       db.prepare("UPDATE ready_to_ship SET quantity=0 WHERE quantity<>0"),
       db.prepare("UPDATE global_settings SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) WHERE key='catalogVersion'")
     );
   }
-  statements.push(db.prepare("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND revoked=0 THEN 1 ELSE -1 END WHERE id=1").bind(pair.cursor));
+  statements.push(db.prepare("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND revoked=0 AND channel=? THEN 1 ELSE -1 END WHERE id=1").bind(pair.cursor,pair.channel));
   if(through>pair.cursor) statements.push(recordHistory(db,through,data.history));
   if(pair.staged && pair.stock) statements.push(db.prepare(linkSql).bind("publication","stock","stock",0));
   if(data.recoverStock) {
@@ -946,18 +1007,29 @@ async function acceptReturn(db,pair,data,connected=false) {
       WHERE orderId=? AND voidedAt IS NULL AND EXISTS(SELECT 1 FROM exchange_links WHERE kind='collection' AND local=orders.orderId)`)
       .bind(u.collected,u.collected ? u.collectedAt || null : null,u.workCovered===1 ? 1 : 0,u.orderId));
   }
-  statements.push(db.prepare("UPDATE exchange_pair SET applying=0,cursor=MAX(cursor,?),acknowledged=MAX(acknowledged,?),lastSync=? WHERE id=1")
-    .bind(through,receipt,now()));
+  statements.push(db.prepare("UPDATE exchange_pair SET applying=0,cursor=MAX(cursor,?),acknowledged=MAX(acknowledged,?),lastSync=CASE WHEN lastSync IS NULL OR lastSync<? THEN ? ELSE lastSync END WHERE id=1")
+    .bind(through,receipt,new Date(Date.now()-3600000).toISOString(),now()));
   await db.batch(statements);
   return {cursor:Math.max(pair.cursor,through),duplicate:through<=pair.cursor && receipt<=pair.acknowledged};
 }
 
 // No admin cookie on this route. Only a fresh, authenticated desktop request
 // can fetch a sealed page or submit the narrow return projection.
-export async function transport(env,file) {
+export async function transport(env,file,compare=false) {
   const pair=await pairOf(env.DB);
   check(pair?.side==="web" && !isDesktopEdition(env),"Connect to the paired web installation.");
+  if(compare) {
+    check(!pair.staged,"Use the migration comparison before activation.");
+    const data=await channel(pair,"compare",file,true);
+    check(Math.abs(Date.now()-data.sent)<300000,"Check both clocks.");
+    const rows=await comparisonPage(env.DB,false,data.position);
+    check(await env.DB.prepare("SELECT 1 FROM exchange_pair WHERE channel=? AND revoked=0").bind(pair.channel).first(),"Device disconnected.");
+    return {proof:await channel(pair,"comparison",{nonce:file.iv,rows})};
+  }
   const data=await channel(pair,"pull",file,true);
+  if(pair.guided) check(data.activate===pair.guided && pair.webVersion===WEB_VERSION && data.verified &&
+    await env.DB.prepare("SELECT 1 WHERE "+liveGrant).bind(pair.guided,Date.now()).first(),
+    "Check the web version and approval before activation.");
   const reply = payload => channel(pair,"reply",{...payload,nonce:file.iv,historyChecked:true});
   check(Math.abs(Date.now()-data.sent)<300000,"Check the clocks on both installations.");
   let applied;
@@ -967,20 +1039,29 @@ export async function transport(env,file) {
     if(!e.exchange) throw e;
     return {proof:await reply({error:e.message,history:!!e.history,stockRecovery:e.stockRecovery})};
   }
+  if(pair.staged && !applied.pending && typeof env.pilotPhase==="function") env.pilotPhase("activated",0);
   if(pair.staged && !applied.pending) return {proof:await reply({cursor:applied.cursor,id:""})};
   const next=await env.DB.prepare("SELECT 1 FROM exchange_feed WHERE seq>? LIMIT 1").bind(data.receipt).first();
   let page={};
   if (next) try {
     page=await makePackage(env,pair,{after:data.receipt,size:25});
+    if(pair.staged) check(await dbMarkExport(env.DB,pair),"Migration cancelled before transfer.");
   } catch (e) {
     // Only the authenticated device can see order-specific export errors.
     const error=e.exchange ? e.message : "The web export failed. Check web storage and try again.";
     return {proof:await reply({cursor:applied.cursor,error})};
   }
+  if(!pair.staged) check(await env.DB.prepare("SELECT 1 FROM exchange_pair WHERE channel=? AND revoked=0").bind(pair.channel).first(),"Device disconnected.");
   return {file:page.file,proof:await reply({cursor:applied.cursor,id:page.summary?.packageId || ""})};
 }
 
-async function sync(env,pair,actor,recoverStock=0) {
+export async function dbMarkExport(db,pair) {
+  const args=[now(),pair.channel];
+  if(pair.guided) args.push(pair.guided,Date.now());
+  return db.prepare(`UPDATE exchange_stage SET exported=1,material=json_set(material,'$.lastProgress',?)
+    WHERE id=1 AND json_extract(material,'$.channel')=? ${pair.guided?"AND "+liveGrant:""} RETURNING id`).bind(...args).first();
+}
+export async function sync(env,pair,actor,recoverStock=0,activate=null) {
   const db=env.DB;
   check(pair.remoteUrl && pair.minutes,"Enable automatic exchange first.");
   const lease=Date.now()+120000;
@@ -989,6 +1070,7 @@ async function sync(env,pair,actor,recoverStock=0) {
   check(got,"Exchange already in progress or paused.");
   try {
     const back=await returning(db,pair,pair.acknowledged);
+    if(activate) back.activate=activate;
     if (recoverStock) {
       check(back.stock && back.stock.revision<=recoverStock,"Inventory changed. Choose Sync now to check again.");
       back.recoverStock=recoverStock;
@@ -1023,7 +1105,7 @@ async function sync(env,pair,actor,recoverStock=0) {
       WHERE kind='snapshot' AND remote='stock' AND local=? AND revision<?`)
       .bind(back.stock.revision,back.stock.digest,back.stock.revision).run();
     const result=reply.file ? await receive(env,pair,{file:reply.file,op:"sync",expected:proof.id},actor) : {};
-    await db.prepare("UPDATE exchange_pair SET acknowledged=MAX(acknowledged,?),lastSync=? WHERE id=1").bind(proof.cursor,now()).run();
+    check(await db.prepare("UPDATE exchange_pair SET acknowledged=MAX(acknowledged,?),lastSync=? WHERE id=1 AND channel=? RETURNING id").bind(proof.cursor,now(),pair.channel).first(),"Device disconnected.");
     if (pair.historyWarning) await db.prepare("DELETE FROM exchange_links WHERE kind='syncWarning' AND remote='history'").run();
     return {...result,more:!!(back.more || result.summary?.more || result.summary)};
   } catch (error) {

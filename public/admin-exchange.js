@@ -48,6 +48,23 @@ async function renderExchange_(app) {
       finally { b.disabled=false; }
     };
   }
+  function compareRecords(op) {
+    const report=node("div");
+    report.setAttribute("aria-live","polite");
+    let position=null;
+    button("Compare records without making changes",async()=>{
+      if(!position) report.replaceChildren();
+      const {issues,next}=await ask(op,{position});
+      for(const item of issues){
+        const detail=item.missing ? "Missing on "+item.missing :
+          item.changes.map(c=>c.field+" (web "+(c.web??"blank")+", desktop "+(c.desktop??"blank")+")").join(", ");
+        node("p",item.area+" · "+item.ref+" — "+detail,report);
+      }
+      if(!issues.length) node("p","No differences on this page.",report);
+      position=next;
+      node("p",next?"Choose Compare again to continue with "+next.area+".":"Comparison complete. A match does not restore missing checkpoints.",report);
+    });
+  }
   function save(name,data) {
     const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/octet-stream"}));
     const a=document.createElement("a");
@@ -108,6 +125,24 @@ async function renderExchange_(app) {
     title.textContent+=" · "+(desktop?"Desktop":"Web");
     status.textContent=state.paired ? "Hybrid enabled. "+(desktop?"Last imported position "+state.cursor+".":"All online shops are included.") : "Standalone installation";
     node("p","The web owns storefronts, online order details and card transactions. Desktop owns local sales, production, inventory and the books. Optional returns share paid status for desktop collections, production status and tracking with the web.");
+    if(state.deferred?.length) {
+      node("h2","Stripe deliveries awaiting confirmation");
+      node("p","After reopening, compare refunds and payouts in Stripe with the desktop ledger. Resend missing events from Stripe. Each event disappears here after processing. Up to 50 are shown.");
+      for(const event of state.deferred) node("p",[event.type,event.ref,event.eventId].filter(Boolean).join(" · "));
+    }
+    if(typeof renderHybridApproval_==="function")
+      await renderHybridApproval_({node,button,ask,page,app,state});
+    if(desktop && typeof renderHybridGuide_==="function" &&
+        await renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords})) return;
+    if(state.paired && typeof renderHybridHealth_==="function") await renderHybridHealth_(state,node,button,ask,app);
+    if(desktop && state.remoteUrl && !state.revoked && (state.health?.restoredAt || state.historyWarning)) {
+      node("p","Review linked orders, payment totals and transfers against the website. Keep independent backups to check for records missing on both sides.");
+      compareRecords("compare");
+    }
+    if(state.guided) {
+      status.textContent="Web orders and edits are paused. Resume or cancel on the approved desktop. Target reopening "+new Date(state.expectedReopen).toLocaleString()+".";
+      return;
+    }
     if(state.migrating) {
       status.textContent="Migration in progress through position "+state.cursor+". Keep both installations idle until the final totals match.";
     }
@@ -218,7 +253,7 @@ async function renderExchange_(app) {
           message.textContent=r.count+" status updates through "+r.through+(r.more?". More remain.":".");
         });
         node("h2","Automatic exchange");
-        node("p","While a desktop administrator is signed in, send receipts, status and tracking and import all new pages automatically. Review warnings in receipts. Set minutes to 0 for offline use.");
+        node("p","Checks run while the desktop app is open, even when minimized. Quitting stops checks. Choose 0 to pause.");
         if(state.historyWarning) {
           node("strong",state.historyWarning).setAttribute("role","alert");
           if (state.stockRecovery>0 && state.minutes) {
@@ -233,7 +268,6 @@ async function renderExchange_(app) {
             });
           } else node("p","Automatic retries are paused. Keep both backups. If only incoming orders are missing on desktop, export from its last imported position on the web and import the missing pages. If outgoing history was lost, recover the original database with its checkpoints. Retyping records cannot restore them. Choose Sync now to verify recovery.");
         }
-        node("p","Last successful check — "+(state.lastSync || "Never"));
         const url=field("Web admin address","url",state.remoteUrl);
         const minutes=field("Minutes (0, 5, 15, 30 or 60)","number",state.minutes);
         button("Save schedule",async()=>{

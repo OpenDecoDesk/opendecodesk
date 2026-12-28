@@ -42,6 +42,9 @@ import * as uploadVerify from "../functions/api/upload-verify.js";
 import * as upload from "../functions/api/upload.js";
 import * as verify from "../functions/api/verify.js";
 import * as unsubscribe from "../functions/api/unsubscribe.js";
+import { automaticSync, migrationAlert } from "../functions/_lib/hybridHealth.js";
+import { exchange } from "../functions/_lib/exchange.js";
+import { sendDailyDigestEmail } from "../functions/_lib/email.js";
 import { runCampaignQueue } from "../functions/_lib/campaigns.js";
 import { recordSystemIssue, exchangeSide, resolveTimeZone, getDigestRun, ensureSigningSecret, cleanUpOrderPresence, runDatabase, workersQueryLimit } from "../functions/_lib/db.js";
 import { getSettingRaw, setSettingRaw, dropStoredSigningSecret } from "../functions/_lib/db.js";
@@ -156,6 +159,14 @@ export async function handleRequest(request, env, ctx) {
     // Not an API route. Static files are served by the assets layer before this Worker is called;
     // anything that still reaches us (an unknown /api/ path) is a 404.
     return text("Not found", 404);
+  }
+  if (isDesktopEdition(env) && env.HYBRID_WORKSPACE) {
+    const route=match[1];
+    // The migration has a disposable local database, never disposable external side effects.
+    // Keep only the shell and sign-in requests. orders.js narrows actions separately.
+    const allowed=route==="orders" || route==="admin-session" || route==="catalog" && ["GET","HEAD"].includes(request.method)
+      || route==="admin-users" && (await request.clone().json().catch(()=>null))?.action==="me";
+    if (!allowed) return apiHeaders_(Response.json({status:"error",message:"Finish or cancel the migration first."},{status:409}));
   }
   // Separate endpoints can also authorize a chargeable shipping label,
   // commit a quote or send a job to a production machine.
@@ -310,6 +321,11 @@ export async function handleScheduled(event, env) {
   env = await withSigningSecret(env);
   // The queries this run makes are counted from here (withSigningSecret may have made three).
   if (env && env.DB && !isDesktopEdition(env)) env = { ...env, DB: runDatabase(env.DB, { scheduled: true, max: workersQueryLimit(env) - 3 }) };
+  if (isDesktopEdition(env) && env.HYBRID_WORKSPACE) return { ran:false, reason:"migration workspace" };
+  if (isDesktopEdition(env) && (event?.cron === "hybrid" || event?.cron === "hybrid-wake")) {
+    await automaticSync(env, exchange, event.cron === "hybrid-wake");
+    return {ran:true,desktop:true};
+  }
   const runCampaigns = async () => {
     try { return await runCampaignQueue(env); }
     catch (e) { console.error("Email campaigns run failed:", e); return { error: String(e && e.message) }; }
@@ -371,6 +387,11 @@ export async function handleScheduled(event, env) {
   // (functions/_lib/updateCheck.js). Off in Global settings → Updates, or a "dev" build: nothing is asked.
   await runUpdateCheck(env, { now: when.getTime() });
   const timeZone = await resolveTimeZone(env);
+  // Settings carry the migration flag. Keep the tracking query allowance intact on ordinary days.
+  if (env.DB && env.DB.scheduledMigration?.() !== 0 && typeof migrationAlert === "function") {
+    try { await migrationAlert(env, when.getTime(), sendDailyDigestEmail); }
+    catch (e) { console.error("Migration alert could not be checked", e); }
+  }
   // Each job runs at its hour or, if that try failed or its tick never came, at a later tick the same day, up
   // to 3 tries (functions/_lib/schedule.js scheduledJobDue). The record is the scheduled runs' own: a roll-up
   // sent by hand (Communications) neither counts as a try nor stops one. Never both jobs on one tick: the

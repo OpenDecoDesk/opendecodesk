@@ -322,30 +322,97 @@ let adminPending = null;
 // Who is signed in: { name, email, role, roleName }, or null.
 let adminMe = null;
 let splitEdition_ = "";
-let hybridTimer_, hybridRunning_=false;
-function scheduleHybrid_(delay=1000) {
-  clearTimeout(hybridTimer_);
-  hybridTimer_=setTimeout(async()=>{
-    if (hybridRunning_ || !adminKey || adminMe?.role!=="admin" || splitEdition_!=="desktop") return;
-    hybridRunning_=true;
-    let next=0;
-    try {
-      const call=op=>adminApi_({action:"hybridExchange",op});
-      const state=await call("status");
-      if (!state.minutes) return;
-      if (state.historyWarning) { showToast(state.historyWarning,true); return; }
-      const result=await call("sync");
-      if(result.summary?.warnings?.length) showToast("Check the latest Hybrid exchange receipt for items to review.",true);
-      next=result.more ? 3000 : state.minutes*60000;
-    } catch (e) {
-      if (e.code==="exchange_history") { showToast(e.message,true); return; }
-      showToast("Hybrid sync failed. "+e.message+" Retrying in five minutes.",true);
-      next=300000;
-    } finally {
-      hybridRunning_=false;
-      if(next) scheduleHybrid_(next);
+// Scheduling is native. This only asks the main process to re-read a changed schedule.
+function scheduleHybrid_(delay=0) {
+  if (typeof window.oddDesktop?.checkHybrid === "function") {
+    if (delay) setTimeout(() => window.oddDesktop.checkHybrid(),delay);
+    else window.oddDesktop.checkHybrid();
+  }
+}
+function hybridTime_(stamp) {
+  return stamp && Number.isFinite(Date.parse(stamp)) ? new Date(stamp).toLocaleString() : "Never";
+}
+async function renderHybridHealth_(state,node,button,ask,app) {
+  if (!state.paired || state.revoked) return;
+  const h=state.health || {};
+  const box=node("section");
+  box.style.cssText="border:1px solid #cbd5e1;border-radius:8px;padding:0 16px 10px;margin:12px 0";
+  node("h2","Exchange status",box);
+  if (h.warning && h.warning!==state.historyWarning) node("strong",h.warning,box).setAttribute("role","alert");
+  if (state.side==="web") {
+    if (state.staged) {
+      if (h.lastProgress) node("p","Last progress — "+hybridTime_(h.lastProgress),box);
+      if (h.expectedReopen) node("p","Expected reopening — "+hybridTime_(h.expectedReopen),box);
+    } else node("p","Last recorded desktop contact — "+hybridTime_(h.lastContact)+". Updated at most once an hour.",box);
+    return;
+  }
+  const native=typeof window.oddDesktop?.checkHybrid === "function";
+  node("p","Last successful sync — "+hybridTime_(state.lastSync),box);
+  const next=!native ? "Open the desktop app to run automatic checks" : h.active ? "In progress" :
+    !h.nextCheck ? "Paused" : Date.parse(h.nextCheck)<=Date.now() ? "Due now" : hybridTime_(h.nextCheck);
+  node("p","Next check — "+next+". Unresolved requests — "+(h.unresolved || 0)+".",box);
+  if (h.restoredAt) {
+    node("p","Use this review to resume on the same computer. For a replacement computer, complete device replacement instead.",box);
+    const label=node("label",null,node("p",null,box));
+    const confirm=node("input",null,label);
+    confirm.type="checkbox";
+    label.append(" I compared the backup restored on "+hybridTime_(h.restoredAt)+" with the web orders, payments and fulfillment records. I have a recovery copy.");
+    button("Complete restore review",async()=>{
+      if (!confirm.checked) throw new Error("Confirm the review before resuming.");
+      await ask("resumeAfterRestore",{confirm:true,restoredAt:h.restoredAt});
+      scheduleHybrid_();
+      await renderExchange_(app);
+    },box);
+  }
+  button("Refresh status",()=>renderExchange_(app),box);
+  if (state.pinned && state.remoteUrl && !state.migrating) button(state.minutes ? "Pause sync" : "Resume sync every 5 minutes",async()=>{
+    await ask("connect",{minutes:state.minutes ? 0 : 5,url:state.remoteUrl});
+    scheduleHybrid_();
+    await renderExchange_(app);
+  },box);
+  if (window.oddDesktop?.backupStatus) {
+    let backup=null;
+    try { backup=await window.oddDesktop.backupStatus(); } catch (_) {}
+    node("p","Last desktop backup — "+(backup ? hybridTime_(backup.lastBackupAt) : "Unavailable")+
+      ". Last backup on a different volume — "+(backup?.lastOtherVolumeAt ? hybridTime_(backup.lastOtherVolumeAt) : "None recorded")+".",box);
+    if (!(Date.now()-Date.parse(backup?.lastOtherVolumeAt)<86400000))
+      node("p","Back up daily to a separate drive or synced folder. Check synced copies yourself. This app cannot verify the upload.",box);
+    if (window.oddDesktop.backUp) button("Back up now…",()=>window.oddDesktop.backUp(),box);
+    if (window.oddDesktop.dailyBackup && backup) {
+      const daily=backup.daily;
+      node("p",daily ? "Daily backups on. Last verified copy — "+hybridTime_(daily.lastAt)+"." : "Daily backups are off.",box);
+      if (daily?.failed) node("strong","Daily backup failed. Check the drive and available space. The app retries in an hour while idle.",box).setAttribute("role","alert");
+      node("p","While the app is open, backups run when idle or minimized. Keep copies private and check free space. Old copies are never deleted automatically.",box);
+      const configure=async enable=>{
+        const result=await window.oddDesktop.dailyBackup(enable);
+        if (result?.error) throw new Error(result.error);
+        if (result?.ok) await renderExchange_(app);
+      };
+      button(daily?"Change daily backup folder…":"Set up daily backups…",()=>configure(true),box);
+      if (daily) button("Stop daily backups…",()=>configure(false),box);
     }
-  },delay);
+  }
+}
+async function hybridBanner_() {
+  const banner=document.getElementById("hybridStatus");
+  if (banner) banner.remove();
+  if (!splitEdition_ || adminMe?.role!=="admin") return;
+  try {
+    const state=await adminApi_({action:"hybridExchange",op:"status"});
+    if (!adminKey || adminMe?.role!=="admin" || !state.health?.warning || document.getElementById("hybridStatus")) return;
+    const nav=document.getElementById("adminNav");
+    if (!nav) return;
+    const note=document.createElement("div");
+    note.id="hybridStatus";
+    note.className="admin-note";
+    note.setAttribute("role","status");
+    note.textContent=state.health.warning+" ";
+    const link=document.createElement("a");
+    link.href="#exchange";
+    link.textContent="Review Hybrid exchange";
+    note.appendChild(link);
+    nav.after(note);
+  } catch (_) { /* A failed status read must not block the admin. */ }
 }
 // What their role may do (Users → Roles and permissions; functions/_lib/permissions.js), from
 // /api/admin-users "me": { fn: "none" | "read" | "edit" | "full" }, and the menus → items → functions
@@ -491,6 +558,7 @@ function rememberedAdminEmail_(){ try{ return localStorage.getItem(ADMIN_EMAIL_S
 function rememberAdminEmail_(email){ try{ if(email) localStorage.setItem(ADMIN_EMAIL_STORAGE_KEY, email); }catch(e){} }
 
 function clearAdminAuth(){
+  if (typeof document !== "undefined") document.getElementById?.("hybridStatus")?.remove();
   // Revoke the session server-side and clear the cookie. The cookie is
   // HttpOnly, so only the server can remove it.
   fetch("/api/admin-session", { method: "DELETE" }).catch(function(){});
@@ -831,16 +899,30 @@ async function adminRoute() {
   // A step still owed (account set-up, a new password, two-step enrolment) comes first, whatever the address says.
   if (adminPending) { renderPendingStep_(app); return; }
 
+  if (window.oddDesktop?.hybridActive) {
+    window.hybridIsolated_ = await window.oddDesktop.hybridActive();
+    if (window.hybridIsolated_) {
+      if (adminMe?.role !== "admin") {
+        app.textContent="Migration is in progress. Sign out and ask a desktop administrator to finish or cancel it.";
+        return;
+      }
+      if (raw !== "exchange") { raw="exchange"; adminSetHash(raw); }
+    }
+  }
   if (raw === "exchange" && adminMe?.role === "admin") {
     if (typeof renderExchange_ !== "function") {
       try {
-        await new Promise((resolve,reject) => {
-          const script = document.createElement("script");
-          script.src = "/admin-exchange.js";
-          script.onload = resolve;
-          script.onerror = reject;
-          document.head.appendChild(script);
-        });
+        for (const file of ["/admin-guided.js","/admin-approval.js","/admin-exchange.js"]) {
+          const pending=window._exchangeScripts ||= {};
+          if(!pending[file]) pending[file]=new Promise((resolve,reject) => {
+            const script = document.createElement("script");
+            script.src = file;
+            script.onload = resolve;
+            script.onerror = () => { delete pending[file]; reject(new Error(file)); };
+            document.head.appendChild(script);
+          });
+          await pending[file];
+        }
       } catch (_) { app.textContent = "Could not load Hybrid exchange. Reload the page to retry."; return; }
     }
     if (location.hash === "#exchange") await renderExchange_(app);
@@ -2043,6 +2125,10 @@ async function refreshAdminMe_(){
 // Inventory with DTF off — getDecorationSettings, cached a minute) and whether Email campaigns can open (Leads →
 // Email campaigns — getCampaignStatus, once per page load).
 async function navSignInLoads_(){
+  if (window.oddDesktop?.hybridActive) {
+    window.hybridIsolated_=await window.oddDesktop.hybridActive();
+    if (window.hybridIsolated_) return;
+  }
   const asks = [];
   const decoKnown = Array.isArray(window._decorationTypes) || (typeof siteDecorations !== "undefined" && Array.isArray(siteDecorations));
   if (typeof window._transferStockLeft !== "boolean" && (!decoKnown || !decorationIsOn_("dtf")) && adminItemOn_(adminPageItem_("transfers"))) asks.push(loadDecorationTypes_());
@@ -2088,7 +2174,11 @@ async function loadAdminOrgList(){
     await refreshAdminMe_();
     await navSignInLoads_();
     renderAdminNav();
-    if (splitEdition_ === "desktop" && adminMe?.role === "admin") scheduleHybrid_();
+    if (window.hybridIsolated_) {
+      _adminJustSignedIn=false;
+      return adminRoute();
+    }
+    if (splitEdition_ && adminMe?.role === "admin") hybridBanner_();
     if (adminFeatureOn_("shipping")) fetchBoxPresets(); // warm cache in background; sync loadBoxPresets() reads from it
     adminDesktopBackupNudge_();
     adminDesktopUpdateButton_();

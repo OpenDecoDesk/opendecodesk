@@ -375,6 +375,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   const root = appRoot();
   fs.mkdirSync(dataDir, { recursive: true });
   await stopLeftover(dataDir, { log });   // this program's own server, when it was stopped by force last time
+  const workspace = require("./hybrid-workspace.js").recoverWorkspace(dataDir);
   finishWipe(dataDir, { protect, unprotect, log });   // Start fresh, cut off
   const putBack = putBackUnfinished(dataDir, { log });   // a restore that was cut off
   let { cfg, secrets, fromCopy } = loadConfig(dataDir, { unprotect });
@@ -457,6 +458,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
       // sent from EMAIL_FROM, the mailbox's address. The mailbox password isn't the Worker's.
       // DESKTOP_VERSION: the program's version (version.js), shown in the admin's header.
       bindings: { EDITION: "desktop", DESKTOP_VERSION: displayVersion(require("./package.json").version), R2_PUBLIC_BASE: IMAGES_BASE, ...withoutMailbox_(secrets), ...(cfg.supplierConnections ? { DESKTOP_SUPPLIERS: "on" } : {}),
+        ...(workspace.active ? { HYBRID_WORKSPACE: JSON.stringify(workspace) } : {}),
         ...(mailer ? { DESKTOP_EMAIL: "on", EMAIL_FROM: mailer.settings.from } : {}) },
       outboundService: WORKER_OUTBOUND,
     }, {
@@ -493,6 +495,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
     result = await migrate(db, src);
     await holdCampaigns(db, cfg, log);
     written = await recordDesktopEvents(db, cfg, log);   // menu resets, restores
+    await holdHybridAfterRestore(db,cfg);
     adminMarks = await adminMarks_(db);
   } catch (e) {   // a database that can't be used: nothing is left running on it (main.js may put another one in place)
     try { await mf.dispose(); forgetServer(dataDir); } catch (_) { /* best effort */ }
@@ -508,7 +511,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   if (!((readUpdateNote_(dataDir) || {}).to > latest)) rmQuietly(updateNote_(dataDir));
   const url = "http://localhost:" + used + "/";
   return {
-    url, port: used, mf, migrations: result, fresh, putBack, copyFrom,
+    url, port: used, mf, migrations: result, fresh, putBack, copyFrom, hybridActive: workspace.active,
     // The passphrase for the program's own first sign-in (main.js); see firstRunKeyFor.
     firstRunKey: () => firstRunKeyFor(db, cfg, secrets),
     // A restored backup with no Admin who can sign in here: the sign-in screen points to Start fresh (main.js).
@@ -529,9 +532,33 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
     // and whether email is on; null when no mailbox has been saved.
     emailSettings: () => (cfg.smtp ? { ...cfg.smtp, on: !!mailer } : null),
     // When this data folder was first used and last backed up (File → Back up…), for the reminder.
-    backupStatus: () => ({ createdAt: cfg.createdAt || null, lastBackupAt: cfg.lastBackupAt || null }),
+    backupStatus: () => ({
+      createdAt: cfg.createdAt || null, lastBackupAt: cfg.lastBackupAt || null, lastOtherVolumeAt: cfg.lastOtherVolumeAt || null,
+      daily: cfg.dailyBackup ? { lastAt:cfg.dailyBackup.lastAt || null, failed:!!cfg.dailyBackup.failed } : null,
+    }),
+    // The path comes from the native picker only. Never give the renderer the file system path.
+    configureDailyBackup(folder) {
+      require("./hybrid-workspace.js").noWorkspace(dataDir);
+      const current=loadConfig(dataDir,{unprotect});
+      if (!current.secrets) throw Error("Cannot save the backup schedule.");
+      const dailyBackup=folder ? chooseBackupFolder(dataDir,folder) : null;
+      saveConfig(dataDir,{...current.cfg,dailyBackup},current.secrets,{protect});
+      cfg.dailyBackup=dailyBackup;
+    },
+    dailyBackupDue: () => !workspace.active && dailyBackupDue(cfg.dailyBackup),
     // The Worker's scheduled handler, which in the desktop version only checks tracking (src/worker.js):
     // run by main.js while the program is open, since there is no cron here.
+    async runHybrid(force) {
+      const worker=await mf.getWorker();
+      await worker.scheduled({scheduledTime:new Date(),cron:force ? "hybrid-wake" : "hybrid"});
+      const state=await db.prepare(`SELECT minutes,lastSync,
+        (SELECT local FROM exchange_links WHERE kind='hybridHealth' AND remote='automatic') automatic
+        FROM exchange_pair WHERE side='desktop' AND minutes>0 AND revoked=0`).first();
+      if (!state) return 300000;
+      const last=JSON.parse(state.automatic || "{}");
+      const next=(!state.lastSync || last.at>=state.lastSync) && last.next || Date.parse(state.lastSync)+state.minutes*60000;
+      return next>Date.now() ? Math.min(3600000,next-Date.now()) : 60000;
+    },
     async runScheduled() {
       const worker = await mf.getWorker();
       return worker.scheduled({ scheduledTime: new Date(), cron: "desktop" });
@@ -601,6 +628,7 @@ function takeBackUnread_(cfg, secrets, { unprotect, log }) {
 // password again — the desktop version of `npm run setup -- --new-passphrase`. Only while stopped.
 // The time is kept (signInResetAt) for the next start to write in the audit log (recordDesktopEvents).
 function resetSignIn(dataDir, { protect, unprotect } = {}) {
+  require("./hybrid-workspace.js").noWorkspace(dataDir);
   const { cfg, secrets } = loadConfig(dataDir, { unprotect });
   const next = { ...(secrets || makeSecrets()), PROXY_ADMIN_PASSPHRASE: newSecret() };
   // No-login ends too: its password no longer works, and the account is set up again.
@@ -641,6 +669,7 @@ function noteRestored(dataDir, { protect, unprotect } = {}) {
   const next = { ...cfg, restoredAt: new Date().toISOString(), restored: true };
   delete next.autoSignInEmail;
   delete next.autoSignInSinceRestore;
+  delete next.dailyBackup;  // The restored owner must choose where their records go.
   if (next.secrets && typeof next.secrets === "object") {
     next.secrets = { ...next.secrets };
     delete next.secrets.AUTO_SIGNIN_PASSWORD;
@@ -682,6 +711,16 @@ async function holdCampaigns(db, cfg, log = () => {}) {
   if (n) log("Email campaigns paused after the restore: " + n);
   return n;
 }
+async function holdHybridAfterRestore(db, cfg) {
+  // Persist the review gate before the transient restore event can be cleared.
+  // Do not allow an old in-flight lease to block a reviewed recovery forever.
+  if (cfg.restoredAt) await db.batch([
+    db.prepare(`INSERT OR REPLACE INTO exchange_links(kind,remote,local,revision)
+      SELECT 'hybridHealth','restore',?,0 FROM exchange_pair WHERE id=1 AND side='desktop'`).bind(cfg.restoredAt),
+    db.prepare("UPDATE exchange_pair SET lease=0 WHERE id=1 AND side='desktop'"),
+  ]);
+}
+
 async function recordDesktopEvents(db, cfg, log = () => {}) {
   const due = DESKTOP_EVENTS.filter((e) => cfg && cfg[e.key]);
   if (!due.length) return [];
@@ -781,6 +820,7 @@ function withThisSet_(cfg, secrets) {
 // `keepBackups` (finishWipe): the backups Start fresh made stay though the secrets are gone — whoever asked for them to be
 // kept still has the recovery key.
 function wipeData(dataDir, { keepPasswords = false, keepBackups = keepPasswords, protect, unprotect, rm = fs.rmSync } = {}) {
+  require("./hybrid-workspace.js").noWorkspace(dataDir);
   let kept = null;
   if (keepPasswords) {
     const { cfg, secrets } = loadConfig(dataDir, { unprotect });
@@ -885,11 +925,58 @@ function setSupplierConnections(dataDir, on, { unprotect, protect } = {}) {
   saveConfig(dataDir, next, secrets, { protect });
 }
 
+// Keep a destination marker so a disconnected drive cannot silently turn into a
+// freshly created local directory, or a different drive at the same mount point.
+function chooseBackupFolder(dataDir,folder) {
+  const target=fs.realpathSync(folder),rel=path.relative(fs.realpathSync(dataDir),target);
+  if (!path.isAbsolute(rel) && rel!==".." && !rel.startsWith(".."+path.sep))
+    throw Error("Choose a folder outside the desktop data folder.");
+  const marker=".opendecodesk-"+crypto.randomUUID();
+  fs.writeFileSync(path.join(target,marker),"OpenDecoDesk daily backup destination\n",{flag:"wx",mode:0o600});
+  return {target,marker};
+}
+function dailyBackupDue(plan,now=Date.now()) {
+  if (!plan?.target || !plan.marker) return false;
+  const last=Date.parse(plan.lastAt), attempt=Date.parse(plan.attemptAt);
+  return !(last>now-86400000) && !(attempt>now-3600000);
+}
+// Called only while stopped. A failed attempt never marks the copy as current.
+// Never rotate or overwrite an earlier backup, including an interrupted copy.
+async function runDailyBackup(dataDir,opts={}) {
+  const workspace=require("./hybrid-workspace.js");
+  workspace.noWorkspace(dataDir);
+  const {cfg,secrets}=loadConfig(dataDir,opts);
+  const plan=cfg.dailyBackup;
+  if (!secrets || !dailyBackupDue(plan)) return false;
+  plan.attemptAt=new Date().toISOString();
+  plan.failed=true;
+  saveConfig(dataDir,cfg,secrets,opts);
+  if (fs.realpathSync(plan.target)!==plan.target || !fs.lstatSync(path.join(plan.target,plan.marker)).isFile())
+    throw Error("Connect the daily backup drive or choose its folder again.");
+  const dest=path.join(plan.target,"OpenDecoDesk daily backup "+stamp()+"-"+crypto.randomUUID().slice(0,8));
+  const temp=dest+PARTIAL;
+  if (!copyState(dataDir,temp,{secrets})) throw Error("No desktop data to copy.");
+  const key=secrets.RECOVERY_KEY;
+  if (!key || !openWithKey(temp,key).secrets) throw Error("The recovery key did not open the daily backup.");
+  await workspace.verifyFiles(statePaths(dataDir).state,temp);
+  renameFolder(temp,dest);
+  plan.lastAt=new Date().toISOString();
+  plan.failed=false;
+  saveConfig(dataDir,cfg,secrets,opts);
+  recordBackup(dataDir,opts,dest);
+  return true;
+}
+
 // File → Back up… finished: remember when, for the reminder in the admin. Only while stopped.
-function recordBackup(dataDir, { protect, unprotect } = {}) {
+function recordBackup(dataDir, { protect, unprotect } = {}, destination) {
   const { cfg, secrets } = loadConfig(dataDir, { unprotect });
   if (!secrets) return;
-  saveConfig(dataDir, { ...cfg, lastBackupAt: new Date().toISOString() }, secrets, { protect });
+  const lastBackupAt = new Date().toISOString();
+  // Different volumes are observable. An upload by a sync client is not.
+  let otherVolume = false;
+  try { otherVolume = !!destination && fs.statSync(destination).dev !== fs.statSync(dataDir).dev; }
+  catch (_) { /* the drive was disconnected since the copy completed */ }
+  saveConfig(dataDir, { ...cfg, lastBackupAt, ...(otherVolume ? { lastOtherVolumeAt:lastBackupAt } : {}) }, secrets, { protect });
 }
 
 // Whether a state folder (or a copy of one) holds a database: a file with something in it somewhere
@@ -919,6 +1006,7 @@ function restoreState(dataDir, from, opts = {}) {
 // earlier set of secrets the backup goes with ({ key, secrets, shown }, for adoptSecrets), or null.
 // `check` is checkDatabase, replaced in the tests: "" or what is wrong with the backup.
 async function restoreChecked(dataDir, from, { check = checkDatabase, unprotect, ...opts } = {}) {
+  require("./hybrid-workspace.js").noWorkspace(dataDir);
   const read = readSealed(from), seen = { marks: [] };
   if (read.wrong) throw new Error(NOT_RESTORED + (read.wrong === "newer" ? NEWER : "that backup is damaged: its " + RECOVERY_FILE + " can't be read. Try another backup. If this is the only one, delete that file from it and try again: " +
     "it then opens only on the computer it was made on, and the program can't tell whether part of its database is missing."));
@@ -1103,7 +1191,7 @@ function putInPlace_(dataDir, incoming, { rename = renameFolder, unfinished = fa
   return { aside };
 }
 
-module.exports = { startServer, finishWipe, takeBackUnread_, stampAfter_, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, restoreChecked, checkDatabase, undoRestore, putBackUnfinished, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, changeRecoveryKey, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, holdCampaigns, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
+module.exports = { dailyBackupDue, runDailyBackup, withDatabase_, startServer, finishWipe, takeBackUnread_, stampAfter_, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, restoreChecked, checkDatabase, undoRestore, putBackUnfinished, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, changeRecoveryKey, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, holdCampaigns, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
 
 if (require.main === module) {
   const dataDir = path.resolve(process.argv[2] || path.join(process.cwd(), "desktop-data"));

@@ -50,6 +50,8 @@
       "main.js",
       "preload.js",
       "server.js",
+      "hybrid-workspace.js",
+      "hybrid-timer.js",
       "migrate.js",
       "files.js",
       "mailer.js",

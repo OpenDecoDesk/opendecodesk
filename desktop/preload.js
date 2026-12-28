@@ -24,7 +24,12 @@ contextBridge.exposeInMainWorld("oddDesktop", {
   saveInvoicePdf: (doc) => ipcRenderer.invoke("odd:save-invoice-pdf", doc),
   // Reports → Tax packet → Save PDF…: the packet page the admin built, the same way. { ok, path } or { ok: false, canceled | message }.
   saveReportPdf: (doc) => ipcRenderer.invoke("odd:save-report-pdf", doc),
-  // The backup reminder: { createdAt, lastBackupAt } (ISO times or null), and File → Back up….
+  // Migration workspace and a request to recheck the saved sync schedule.
+  hybridActive: () => ipcRenderer.invoke("odd:hybrid-active"),
+  hybridWorkspace: (action) => ipcRenderer.invoke("odd:hybrid-workspace", action),
+  checkHybrid: () => ipcRenderer.send("odd:hybrid-check"),
+  // Last completed copies, including the most recent copy on another volume.
+  dailyBackup: (enable) => ipcRenderer.invoke("odd:daily-backup", enable),
   backupStatus: () => ipcRenderer.invoke("odd:backup-status"),
   backUp: () => ipcRenderer.invoke("odd:back-up"),
   // Open without a password on this computer (no login). autoSignIn: signs the window in as the admin who

@@ -96,7 +96,8 @@ async function run() {
   let active=false,paired=false,approval,state={},webApproved=false,drop=true;
   const desktop=browser("http://localhost/#exchange",async body=>{
     if(body.op==="status") return {...basic,side:"desktop",paired};
-    if(body.op==="guideStatus") return {active,approval,state};
+    if(body.op==="guideStatus") return {active,approval,state,review:state.reviewPages && !state.reviewed?
+      {page:1,issues:[{area:"orders",ref:"P1",changes:[{field:"tracking",web:"posted",desktop:null}]}]}:undefined};
     if(body.op==="guideConnect") { paired=true;approval={...consent}; return {}; }
     if(body.op==="approvalPoll") { approval.approved=webApproved; return approval; }
     if(body.op==="guidePractice") {
@@ -104,7 +105,10 @@ async function run() {
     } else if(body.op==="guideNext" && state.phase==="practice") {
       if(drop) { drop=false;throw Error("Network timeout"); }
       if(!body.accounts) Object.assign(state,{conflicts:["Choose a matching account."],assignments:[{name:"Till",choices:[{id:4,name:"Cash"}]}]});
-      else Object.assign(state,{phase:"rehearsed",accounts:body.accounts,report,conflicts:[]});
+      else Object.assign(state,{phase:"rehearsed",reviewPages:1,totalDifferences:[{field:"pieces",web:4,desktop:5}],accounts:body.accounts,report,conflicts:[]});
+    } else if(body.op==="guideReview") {
+      assert.ok(body.confirm && body.page===1);
+      Object.assign(state,{reviewed:1,confirmedTotals:true});
     } else if(body.op==="guideCutover") state.phase="transfer";
     else if(body.op==="guideNext" && state.phase==="transfer") Object.assign(state,{phase:"verified",totals});
     else if(body.op==="guideActivate") { state.phase="activating"; throw Error("The activation receipt was lost. Reload."); }
@@ -183,6 +187,13 @@ async function run() {
   assert.match(d.app.textContent,/estimated pause 2 min/);
   assert.match(d.app.textContent,/Stock sharing on/);
   assert.ok(!d.button("Pause web sales and transfer"));
+  assert.ok(!d.button("Discard practice records and prepare transfer"));
+  assert.match(d.app.textContent,/tracking — website posted · practice none/);
+  assert.match(d.app.textContent,/pieces — website 4 · practice 5/);
+  await d.click("Confirm practice differences");
+  assert.ok(!d.calls.some(c=>c.op==="guideReview"));
+  d.input("I reviewed these practice differences").checked=true;
+  await d.click("Confirm practice differences");
   await d.click("Discard practice records and prepare transfer");
   await d.render();
   await d.click("Pause web sales and transfer");

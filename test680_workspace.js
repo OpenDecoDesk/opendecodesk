@@ -46,6 +46,10 @@ async function check() {
       await DESIGNS.put("order-files/sample", Buffer.from("practice only"));
     });
     await assert.rejects(changeWorkspace(dir, "promote"), /migration has changed/);
+    await withWorkspace(dir, first.id, ({ DB }) => DB.prepare(
+      "UPDATE exchange_links SET local=json_set(local,'$.reviewPages',2,'$.reviewed',1) WHERE kind='guided' AND remote='state'").run());
+    await assert.rejects(changeWorkspace(dir, "reset"), /confirm all practice differences/);
+    await withWorkspace(dir, first.id, ({ DB }) => stage(DB, "rehearsed"));
     const seal = path.join(dest, "recovery.json");
     fs.renameSync(seal, seal + ".moved");
     await assert.rejects(changeWorkspace(dir, "reset"), /could not be verified/);

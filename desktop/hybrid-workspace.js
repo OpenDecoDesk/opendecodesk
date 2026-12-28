@@ -150,6 +150,8 @@ async function changeWorkspace(dir, action, opts = {}) {
   const guided = row && JSON.parse(row.local);
   if (guided?.phase !== expected) throw Error("This migration has changed. Refresh its status before continuing.");
   if (action === "reset") {
+    if (guided.reviewed < guided.reviewPages || (guided.totalDifferences?.length && !guided.confirmedTotals))
+      throw Error("Review and confirm all practice differences before continuing.");
     const base = root(dir, note.id), next = path.join(base, "incoming");
     const { recoveryKey, openWithKey, withDatabase_ } = require("./server.js");
     const dest = backupPath(dir, note.id), key = recoveryKey(dir, opts)?.key;

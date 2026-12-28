@@ -270,16 +270,14 @@ export async function importMigration(ctx) {
   if(m.finish) {
     const actual=await reconcile(db,true);
     const failed=Object.keys(m.finish).filter(k=>m.finish[k]!==actual[k]);
-    if(ctx.practice && failed.length) {
-      const sales=["orders","salesCents","salesTaxCents","entries","paymentsCents","adjustmentsCents","feesCents","outstandingCents"];
-      check(m.newSales && failed.every(k=>sales.includes(k)),
-        "Practice totals differ for "+failed.join(", ")+". Sales are still open. Review both copies before continuing.");
-      warnings.push("Practice totals changed while sales were open ("+failed.join(", ")+"). Review the differences. The paused transfer must match exactly.");
+    if(ctx.practice) {
+      report.differences=failed.map(field=>({field,web:m.finish[field],desktop:actual[field]}));
     } else check(!failed.length,"Reconciliation failed for "+failed.join(", ")+". Keep the web paused and review both backups.");
     report.reconciliation=actual;
     if(ctx.practice) report.practiced=true;
     else report.reconciled=true;
-    link("migration",ctx.practice?"practiced":"verified",JSON.stringify(actual));
+    link("migration",ctx.practice?"practiced":"verified",
+      JSON.stringify(ctx.practice?{totals:actual,differences:report.differences}:actual));
   }
 }
 export function importProofs({m,shops,insert,warnings}) {

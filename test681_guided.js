@@ -54,6 +54,8 @@ async function run(cancel) {
     ('CASH',250,'cash','2026-03-03',4),('CASH',250,'cash','2026-03-03',NULL)`);
   web(`INSERT INTO account_transfers(transferDate,fromAccountId,toAccountId,amountCents,externalRef,createdAt,updatedAt)
     SELECT '2026-03-02',id,1,200,'po_prior','t','t' FROM accounts WHERE type='stripe'`);
+  web(`INSERT INTO products(orgId,productId,type,name,createdAt,updatedAt) VALUES('shop','tee','shirt','Shirt','t','t');
+    INSERT INTO ready_to_ship(orgId,productId,quantity,updatedAt,avgCostCents) VALUES('shop','tee',5,'2026-03-02',250)`);
   const refund=()=>delivery(w,"charge.refunded",{id:"ch_A",payment_intent:"pi_A",metadata:{orderId:"A",orgId:"shop"}});
   const payout=()=>delivery(w,"payout.paid",{id:"po_A",amount:350});
   await w.DESIGNS.put("order-files/1",new Uint8Array([1,2,3]));
@@ -95,26 +97,45 @@ async function run(cancel) {
   assert.equal(state.phase,"practice");
   assert.ok(!state.position);
   assert.equal(one(d,"SELECT accountId FROM order_payments WHERE id=3").accountId,4);
-  state=(await call("guideNext")).state;
+  for(let i=0;i<10 && !one(d,"SELECT 1 FROM ready_to_ship");i++) state=(await call("guideNext")).state;
+  assert.equal(one(d,"SELECT quantity FROM ready_to_ship").quantity,5);
   assert.ok(!state.position);
-  desk("SAVEPOINT changed; UPDATE exchange_pair SET applying=1; UPDATE order_payments SET amountCents=249 WHERE id=2; UPDATE exchange_pair SET applying=0");
-  await assert.rejects(call("guideNext"),/Practice totals differ.*Sales are still open/);
-  desk("ROLLBACK TO changed; RELEASE changed");
   web(sale("B")+`UPDATE orders SET paymentMethod='Card',paid=1 WHERE orderId='B';
+    UPDATE order_items SET productId='tee',fromStock=1 WHERE orderId='B';
+    UPDATE ready_to_ship SET quantity=4;
+    UPDATE orders SET trackingNumber='in transit',deliveredAt='2026-03-05' WHERE orderId='A';
     INSERT INTO order_payments(orderId,amountCents,method,receivedAt,externalRef)
     VALUES('B',500,'card','2026-03-04','pi_B')`);
   for(let i=0;i<30 && !state.position;i++) state=(await call("guideNext")).state;
   assert.equal(state.phase,"practice");
   assert.ok(state.position);
   assert.ok(!one(d,"SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='verified'"));
-  desk("SAVEPOINT wrong; UPDATE orders SET trackingNumber='unexpected' WHERE orderId='A'");
-  const mismatch=await call("guideNext");
-  assert.deepEqual(mismatch.state.conflicts,["orders A — tracking"]);
-  desk("ROLLBACK TO wrong; RELEASE wrong");
-  const trial=await advance("guideNext",{},"rehearsed");
-
-  for(const warning of ["No source account for cash","Practice totals changed","orders B","receipts 4"])
-    assert.ok(trial.warnings.some(w=>w.includes(warning)),warning);
+  let trial=await advance("guideNext",{},"rehearsed");
+  assert.ok(trial.warnings.some(w=>w.includes("No source account for cash")));
+  assert.equal(trial.reviewPages,3);
+  // A totals-only discrepancy also requires explicit acknowledgment.
+  desk("SAVEPOINT totals; UPDATE exchange_links SET local=json_set(local,'$.reviewPages',0) WHERE kind='guided' AND remote='state'");
+  await assert.rejects(call("guideReview",{page:0}),/current practice/);
+  assert.ok((await call("guideReview",{page:0,confirm:true})).state.confirmedTotals);
+  await assert.rejects(call("guideReview",{page:0,confirm:true}),/current practice/);
+  desk("ROLLBACK TO totals; RELEASE totals");
+  for(const key of ["orders","entries","pieces","stockCostCents"])
+    assert.ok(trial.totalDifferences.some(c=>c.field===key),key);
+  await assert.rejects(call("guideReview",{page:2,confirm:true}),/current practice/);
+  await assert.rejects(call("guideReview",{page:1}),/current practice/);
+  const issues=[];
+  for(let page=1;page<=3;page++) {
+    const current=(await call("guideStatus")).review;
+    assert.equal(current.page,page);
+    issues.push(...current.issues);
+    trial=(await call("guideReview",{page,confirm:true})).state;
+    await assert.rejects(call("guideReview",{page,confirm:true}),/current practice/);
+  }
+  assert.deepEqual(issues.find(i=>i.ref==="A").changes.map(c=>c.field),["tracking","delivered"]);
+  assert.ok(issues.some(i=>i.ref==="B" && i.missing==="desktop"));
+  assert.ok(issues.some(i=>i.area==="receipts" && i.ref===4));
+  assert.deepEqual(issues.find(i=>i.area==="stock").changes,[{field:"quantity",web:4,desktop:5}]);
+  assert.equal((await call("guideStatus")).review,undefined);
   assert.ok(trial.report.ready);
   assert.equal(trial.totals.orders,2);
   assert.ok(!one(w,"SELECT 1 FROM exchange_stage"));

@@ -118,7 +118,25 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
     if(s.phase==="rehearsed") {
       const recovery=field("Recovery plan for web files","text",s.recoveryPlan);
       button("Recheck readiness",async()=>{await ask("guideReport",{recoveryPlan:recovery.value});await refresh();});
-      if(r.ready) button("Discard practice records and prepare transfer",()=>change("reset"));
+      if(info.review || (s.totalDifferences?.length && !s.confirmedTotals)) {
+        const review=info.review;
+        node("h3","Review practice differences"+(review?" · page "+review.page+" of "+s.reviewPages:""));
+        node("p","Sales are still open. These differences may reflect new activity or a problem with the copy. Investigate unexpected changes before continuing. The paused transfer must match exactly.");
+        const value=v=>v==null?"none":String(v);
+        const show=c=>node("p",c.field+" — website "+value(c.web)+" · practice "+value(c.desktop));
+        for(const difference of s.totalDifferences||[]) show(difference);
+        for(const issue of review?.issues||[]) {
+          node("strong",issue.area+" "+issue.ref);
+          if(issue.missing) node("p",issue.missing==="desktop"?"Only on the website":"Only in the practice copy");
+          else issue.changes.forEach(show);
+        }
+        const confirm=field("I reviewed these practice differences and understand the transfer will check again.","checkbox");
+        button("Confirm practice differences",async()=>{
+          requireChecked(confirm,"Check the box after reviewing this page.");
+          await ask("guideReview",{confirm:true,page:review?.page||0});
+          await refresh();
+        });
+      } else if(r.ready) button("Discard practice records and prepare transfer",()=>change("reset"));
     } else {
       node("p","Target reopening is two hours after starting. Sales stay closed until totals match and activation succeeds. Keep both installations on the same builds.");
       const ok=field("I reviewed the accounts, backups and affected links and approve pausing web orders and edits.","checkbox");

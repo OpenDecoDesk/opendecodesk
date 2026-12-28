@@ -251,12 +251,6 @@ export async function makePackage(env, pair, body) {
     `SELECT remote AS orderId,local AS sealed FROM exchange_links WHERE kind='giftRequest' AND remote IN (${links})`,ids);
   if(pair.staged) {
     data.migration=await migrationPage(db,refs,ids);
-    if(pair.trial && data.migration.finish) {
-      const activity=await db.prepare(`SELECT EXISTS(SELECT 1 FROM orders WHERE rowid>? AND isTest=0)
-        OR EXISTS(SELECT 1 FROM order_payments WHERE id>?) changed`)
-        .bind(pair.bounds.sale,pair.bounds.payment).first();
-      data.migration.newSales=!!activity.changed;
-    }
     if(data.migration.audit) data.migration.options={stock:pair.stock,gifts:pair.gifts};
     const terms=await getTerms(db);
     for(const o of data.orders) if(o.net30 && !o.termsDays) o.termsDays=terms.defaultDays;

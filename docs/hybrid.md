@@ -12,7 +12,7 @@ Experimental. Test with disposable installations before using real sales. Leave 
 
 ## Migrating an existing business
 
-Install builds with migration 0147 and version 4 exchange on both devices first. Perform a trial on disposable copies. Pause normal work on both installations during cutover. Use one desktop workspace. A new workspace is best if sales or accounting periods overlap.
+Install builds with exchange version 5 on both devices first. Perform a trial on disposable copies. Pause normal work on both installations during cutover. Use one desktop workspace. A new workspace is best if sales or accounting periods overlap.
 
 1. In **Settings → Hybrid exchange**, choose **Analyze this installation** on each device. Compare time zones, terms, payment totals and stock. On the web, run **Check order attachments** and restore missing objects. Resolve pending Stripe checkouts and confirm recent webhook activity before pausing sales.
 2. On desktop confirm backups, prepare and save the pairing file. On the web select that file, compare the desktop code, confirm backups and choose **Prepare readiness report for desktop**. Take the encrypted report and its one-time code to desktop. Preview it like an import. This checks for conflicts without pausing web sales or posting transactions. It cannot be imported.
@@ -72,6 +72,16 @@ Update desktop first when possible. An older desktop refuses a file or automatic
 **Returns after activation.** Enter the web return position on desktop and save a `.oddreturn` file. Apply it on the web to acknowledge receipt and publish desktop collection status, production, pickup, shipping, tracking, delivery and completion fields. Repeat if more remain. Returns do not include ledger details, initiate mail or allocate stock. A web administrator can queue an order change request. It appears on desktop for review and does not edit the sale.
 
 **Connected desktop.** After the first manual import enter the direct HTTPS web admin address (no redirects or sign-in gateway) and choose 5, 15, 30 or 60 minutes. Saving starts a check. Checks also start on desktop administrator sign-in and repeat while the admin page is open. Each check sends returns and imports new pages automatically. Keep the screen open to catch up. Review warnings under Latest receipts. Use **Sync now** after reconnecting or wait for the five-minute retry. Set minutes to 0 to stop future checks. USB remains available. No inbound desktop connection is needed.
+
+## Restore protection
+
+Use exchange version 5 on both installations before exchanging records. Pause scheduled sync during the upgrade. Generate fresh files after updating. Existing pairs keep their positions. Check pre-update records against your backups, since earlier transfers have no checkpoint identities.
+
+Each side saves a unique checkpoint for every batch it sends. The other side records that identity in the same database transaction as the imported records. Before accepting new work, both sides compare the last shared position and its identity. A reused position after a restore can otherwise hide a different order or tracking update. A lost network reply can be retried without reimporting the batch.
+
+If you see **Sync stopped**, keep both copies. Check which side was restored and compare the last receipts, order IDs, payments, stock and fulfillment changes on both installations. Scheduled retries pause after a history mismatch. Do not reset positions, delete receipts or create a new pairing to silence the warning. Preserve any newer records before recovering a consistent pair of copies. Once reconciled, choose **Sync now** to recheck the connection. If the copies still disagree, keep exchange paused for manual recovery.
+
+The check cannot detect two copies rolled back to the same shared state or recover records that were never transferred. Always verify the latest receipts against independent backups after restoring either installation.
 
 ## Recovery and limits
 

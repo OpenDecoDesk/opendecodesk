@@ -45,7 +45,7 @@ async function install(desktop) {
   function select(data) {
     Object.defineProperty(input("file"),"files",{configurable:true,value:[{size:120,text:async()=>JSON.stringify(data)}]});
   }
-  return {app,db,send,api,env,input,click,select,code:()=>app.querySelector("code")?.textContent,
+  return {app,db,send,api,env,input,click,select,refresh:()=>render(app),code:()=>app.querySelector("code")?.textContent,
     file:async()=>JSON.parse(await saved.pop().text()),close:()=>dom.window.close()};
 }
 (async()=>{
@@ -123,6 +123,16 @@ async function install(desktop) {
     const synced=await local.api({action:"hybridExchange",op:"sync"});
     assert.equal(synced.summary.newOrders,0);
     assert.equal(local.db.q("SELECT paid FROM orders")[0].paid,1);
+    online.db._raw.exec("SAVEPOINT matching; UPDATE exchange_links SET local='different-'||local WHERE kind='sentCheckpoint'");
+    const stopped=await local.send({action:"hybridExchange",op:"sync"});
+    assert.equal(stopped.status,400);
+    assert.equal(stopped.body.code,"exchange_history");
+    await local.refresh();
+    assert.match(local.app.textContent,/Automatic retries are paused/);
+    assert.match(local.app.textContent,/web history.*restore/);
+    online.db._raw.exec("ROLLBACK TO matching; RELEASE matching");
+    await local.click("Sync now");
+    assert.doesNotMatch(local.app.textContent,/Automatic retries are paused/);
   } finally { global.fetch=originalFetch; }
   // A stale desktop form cannot make an imported product global.
   online.db._raw.exec("INSERT INTO products(orgId,productId,type,name,pricingMode,flatPriceCents,createdAt,updatedAt) VALUES('club','tee','shirt','Online tee','flat',1500,'t','t')");

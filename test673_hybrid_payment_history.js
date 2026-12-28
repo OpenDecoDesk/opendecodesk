@@ -47,7 +47,7 @@ async function setup(mixed=false) {
   const desktop=await call(local,"pair",{confirm:true});
   const online=await call(web,"pair",{confirm:true,request:desktop.request,code:desktop.code});
   const batch=await call(web,"export",{after:0});
-  assert.equal(batch.file.envelope[0],3);
+  assert.equal(batch.file.envelope[0],5);
   assert.ok(!JSON.stringify(batch.file).includes("private receipt"));
   assert.equal(batch.summary.historicalPayments,6);
   return {web,local,invoice,ask:{file:batch.file,code:online.code,confirm:batch.summary.packageId}};

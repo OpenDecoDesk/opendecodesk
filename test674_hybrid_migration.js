@@ -106,7 +106,7 @@ async function migrate(connected) {
   } else {
     for(let i=0;i<30;i++) {
       const b=await w.call("export",{after,size:1});
-      assert.equal(b.file.envelope[0],4);
+      assert.equal(b.file.envelope[0],5);
       const params={file:b.file,confirm:b.summary.packageId};
       if(!b.summary.more) {
         d.run("UPDATE gift_cards SET balanceCents=balanceCents+1 WHERE id=2");
@@ -198,6 +198,15 @@ async function migrate(connected) {
   w.run("UPDATE order_payments SET voidedAt='2026-04-03' WHERE externalRef='re_processor'");
   await transfer();
   assert.equal(d.one("SELECT balanceCents FROM gift_cards WHERE id=2").balanceCents,300);
+  // Stock snapshots use their own counter, independent of the order feed.
+  d.run("SAVEPOINT stock_copy");
+  d.run("UPDATE ready_to_ship SET quantity=quantity+2");
+  await receipt();
+  const published=w.one("SELECT quantity FROM exchange_availability").quantity;
+  d.run("ROLLBACK TO stock_copy; RELEASE stock_copy");
+  d.run("UPDATE ready_to_ship SET quantity=quantity+4");
+  await assert.rejects(receipt(),/stock history/);
+  assert.equal(w.one("SELECT quantity FROM exchange_availability").quantity,published);
   return {w,d};
 }
 (async()=>{

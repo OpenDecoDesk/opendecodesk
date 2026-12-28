@@ -333,10 +333,12 @@ function scheduleHybrid_(delay=1000) {
       const call=op=>adminApi_({action:"hybridExchange",op});
       const state=await call("status");
       if (!state.minutes) return;
+      if (state.historyWarning) { showToast(state.historyWarning,true); return; }
       const result=await call("sync");
       if(result.summary?.warnings?.length) showToast("Check the latest Hybrid exchange receipt for items to review.",true);
       next=result.more ? 3000 : state.minutes*60000;
     } catch (e) {
+      if (e.code==="exchange_history") { showToast(e.message,true); return; }
       showToast("Hybrid sync failed. "+e.message+" Retrying in five minutes.",true);
       next=300000;
     } finally {

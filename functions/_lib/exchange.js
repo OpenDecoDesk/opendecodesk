@@ -1,14 +1,13 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
+import { requireHistory, outgoingHistory, verifyHistory, recordHistory } from "./exchangeHistory.js";
 import { isDesktopEdition } from "./hostConfig.js";
 import {assessment,sourceConflicts,guardStage,reconcile,beforeSales,afterSales,migrationPage,importMigration,importProofs,termsFields,stockFields} from "./exchangeMigration.js";
 import { soldGiftCard_, giftCardTakeBackStmts_, getTerms, reserveHybridStock, getFinishedSetAside, redeemGiftCard, isMonthClosed, orderMonth, orderAmounts, accountIdForMethod, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
 
-const VERSION = 1;
-// Require newer readers only for pages containing newer ledger features.
-// Pairing files, earlier pages and the return channel stay compatible.
-const COLLECTION_VERSION = 2;
-const HISTORY_VERSION = 3;
+// Older readers would silently discard the checkpoints. Keep the existing
+// pairing keys and the independent gift-request format across this upgrade.
+const VERSION = 5;
 const manualMethods = new Set(["venmo","zelle","check","cash","other"]);
 const encoder = new TextEncoder();
 const bytes = s => encoder.encode(s);
@@ -44,7 +43,9 @@ function attachmentParams(iv,id) {
   return {name:"AES-GCM",iv:nonce,additionalData:bytes("artwork/"+id)};
 }
 async function pairOf(db) {
-  const active=await db.prepare("SELECT *,privateMaterial AS privateKey,publicMaterial AS publicKey FROM exchange_pair WHERE id=1").first();
+  const active=await db.prepare(`SELECT *,privateMaterial AS privateKey,publicMaterial AS publicKey,
+    (SELECT local FROM exchange_links WHERE kind='syncWarning' AND remote='history') AS historyWarning
+    FROM exchange_pair WHERE id=1`).first();
   if(active) return active;
   const stage=await db.prepare("SELECT material,exported FROM exchange_stage WHERE id=1").first();
   return stage ? {...JSON.parse(stage.material),exported:stage.exported,staged:true} : null;
@@ -56,7 +57,8 @@ async function setupPair(db, desktop, body) {
   const request = body.request;
   const workspace = desktop ? crypto.randomUUID() : request?.workspace;
   if (!desktop) {
-    check(request?.version === VERSION && /^[0-9a-f-]{36}$/.test(workspace) &&
+    check(request?.version === VERSION,"Update desktop and save a new pairing file for restore protection.");
+    check(/^[0-9a-f-]{36}$/.test(workspace) &&
       body.code === await fingerprint(request.publicKey), "Check the desktop pairing file and compare its code on the desktop.");
     await load(request.publicKey, wrap, "encrypt");
     if(stage) {
@@ -145,9 +147,7 @@ async function seal(pair, data, attachment) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = await crypto.subtle.encrypt({name:"AES-GCM",iv}, key, raw);
   const wrapped = await crypto.subtle.encrypt(wrap, await load(pair.peer, wrap, "encrypt"), await crypto.subtle.exportKey("raw",key));
-  const version = data.migration || data.v4 ? 4 : data.payments.some(p=>p.historical) ? HISTORY_VERSION :
-    data.orders.some(o=>o.desktopCollection) ? COLLECTION_VERSION : VERSION;
-  const envelope = [version, pair.workspace, pair.publicKey, encode(wrapped), encode(iv), encode(encrypted)];
+  const envelope = [VERSION, pair.workspace, pair.publicKey, encode(wrapped), encode(iv), encode(encrypted)];
   const signature = await crypto.subtle.sign(sign, await load(pair.privateKey, sign, "sign", true), bytes(JSON.stringify(envelope)));
   const file={envelope,signature:encode(signature)};
   if (attachment) {
@@ -160,7 +160,8 @@ async function seal(pair, data, attachment) {
 async function open(pair, file, code) {
   const { envelope, signature } = file;
   const [version, workspace, signer, wrapped, iv, cipher] = envelope;
-  check([VERSION,COLLECTION_VERSION,HISTORY_VERSION,4].includes(version) && workspace === pair.workspace, "Wrong desktop or incompatible exchange version.");
+  check(version===VERSION,"Update both installations and export a new file for restore protection.");
+  check(workspace===pair.workspace, "Wrong desktop for this exchange.");
   check(pair.peer ? signer === pair.peer : code === await fingerprint(signer), "Compare the web pairing code on the original site.");
   check(cipher.length <= MAX_BYTES * 1.34 && await crypto.subtle.verify(sign, await load(signer, sign, "verify"),
     decode(signature), bytes(JSON.stringify(envelope))), "The signature does not match. Export a new file.");
@@ -200,6 +201,7 @@ async function makePackage(env, pair, body) {
   const db = env.DB, after = body.after, size = body.size ?? 25;
   check(Number.isSafeInteger(after) && after >= 0 && Number.isInteger(size) && size >= 1 && size <= 50, "Check the desktop position and choose 1–50 records.");
   const changes = await rows(db, "SELECT * FROM exchange_feed WHERE seq>? ORDER BY seq LIMIT ?", after, size + 1);
+  if (!changes.length && after) await outgoingHistory(db,pair,after,after);
   check(changes.length, "No newer records at this position.");
   // Group consecutive artwork records within the same size budget. Keep
   // their dependent orders on the next page so staging commits first.
@@ -302,6 +304,7 @@ async function makePackage(env, pair, body) {
   // If a selected row moved during the reads, do not issue a torn order.
   const again = await rows(db, "SELECT seq FROM exchange_feed WHERE seq>? AND seq<=? ORDER BY seq", after, through);
   check(again.length === changes.length, "Records changed during export. Try again.");
+  data.history=await outgoingHistory(db,pair,after,through);
   data.totals = totals(data);
   return { file: await seal(pair,data,attachment), summary: summary(data) };
 }
@@ -348,9 +351,13 @@ async function receive(env, pair, body, actor) {
   check(d.currency === "USD" && Number.isSafeInteger(d.through) && d.through>d.after &&
     d.changes.at(-1).seq === d.through && JSON.stringify(totals(d)) === JSON.stringify(d.totals) &&
     Object.values(d.totals).every(Number.isSafeInteger), "Invalid package totals or position.");
-  if (d.through <= pair.cursor) return { duplicate:true, cursor:pair.cursor, summary:report };
+  if (d.through <= pair.cursor) {
+    await verifyHistory(db,pair,d,body.op==="sync");
+    return { duplicate:true, cursor:pair.cursor, summary:report };
+  }
   check(d.after === pair.cursor, "Export again starting at desktop position " + pair.cursor + ". No records were applied.");
-  const statements = [], uploads = [], warnings = [];
+  await verifyHistory(db,pair,d);
+  const statements = [recordHistory(db,d.through,d.history)], uploads = [], warnings = [];
   const add = (sql,...args) => statements.push(db.prepare(sql).bind(...args));
   const insert = (table,cols,r) => add(`INSERT INTO ${table}(${cols}) VALUES(${placeholders(cols)})`, ...values(cols,r));
   const link = (kind,remote,local) => add(linkSql,kind,String(remote),String(local),d.through);
@@ -695,7 +702,7 @@ export async function exchange(env,body,actor) {
     const receipts = desktop ? await rows(db,"SELECT * FROM exchange_receipts ORDER BY throughSeq DESC LIMIT 10") : [];
     const requests=desktop ? await rows(db,"SELECT * FROM exchange_requests WHERE reviewedAt IS NULL ORDER BY createdAt LIMIT 50") : [];
     const {acknowledged,remoteUrl,minutes,lastSync,revoked}=pair;
-    return { side, paired:true, migrating:!!migration?.n&&!migration.complete,verified:!!migration?.complete, staged:!!pair.staged, exported:!!pair.exported, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
+    return { side, paired:true, historyWarning:pair.historyWarning, migrating:!!migration?.n&&!migration.complete,verified:!!migration?.complete, staged:!!pair.staged, exported:!!pair.exported, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
   }
   check(pair,"Pair these installations first.");
   if(pair.staged) {
@@ -779,11 +786,14 @@ export async function exchange(env,body,actor) {
 // Bind each message to its purpose and workspace, including manual vs network use.
 async function channel(pair, purpose, value, decrypt=false) {
   check(pair.channel && !pair.revoked, "This device is disconnected. Check the pairing on the web.");
+  if (decrypt && !purpose.startsWith("gift/"))
+    requireHistory(value?.version===VERSION,"Update both installations for restore protection and retry with a fresh file.");
   const key = await crypto.subtle.importKey("raw",decode(pair.channel),"AES-GCM",false,["encrypt","decrypt"]);
   const iv = decrypt ? decode(value.iv) : crypto.getRandomValues(new Uint8Array(12));
-  const alg = {name:"AES-GCM",iv,additionalData:bytes(JSON.stringify([VERSION,pair.workspace,purpose]))};
+  const version=purpose.startsWith("gift/") ? 1 : VERSION;
+  const alg = {name:"AES-GCM",iv,additionalData:bytes(JSON.stringify([version,pair.workspace,purpose]))};
   if (decrypt) return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt(alg,key,decode(value.data))));
-  return {iv:encode(iv),data:encode(await crypto.subtle.encrypt(alg,key,bytes(JSON.stringify(value))))};
+  return {version,iv:encode(iv),data:encode(await crypto.subtle.encrypt(alg,key,bytes(JSON.stringify(value))))};
 }
 
 // A checkout submits an instruction, never a web-side debit. Never expose
@@ -809,7 +819,7 @@ async function availability(db) {
   // without spending its daily write allowance on the entire stock list.
   const row=await db.prepare(`INSERT INTO exchange_links(kind,remote,local,revision) VALUES('snapshot','stock',?,1)
     ON CONFLICT(kind,remote) DO UPDATE SET local=excluded.local,revision=revision+(local<>excluded.local) RETURNING revision`).bind(digest).first();
-  return {revision:row.revision,levels:snapshot};
+  return {revision:row.revision,digest,levels:snapshot};
 }
 
 const statusFields = "manufacturedAt,readyForPickupAt,shippedAt,deliveredAt,completedAt,trackingNumber";
@@ -828,17 +838,20 @@ async function returning(db,pair,after) {
   if (more) updates.pop();
   const migrating=await db.prepare("SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='started'").first();
   const verified=await db.prepare("SELECT local FROM exchange_links WHERE kind='migration' AND remote='verified'").first();
-  if(migrating&&!verified) return {after,through:after,updates:[],receipt:pair.cursor,sent:Date.now(),more:false};
-  return {after,through:updates.at(-1)?.seq ?? after,updates,more,receipt:pair.cursor,sent:Date.now(),
+  const pending=migrating&&!verified;
+  const through=pending ? after : updates.at(-1)?.seq ?? after;
+  const history=await outgoingHistory(db,pair,after,through);
+  if(pending) return {after,through,history,updates:[],receipt:pair.cursor,sent:Date.now(),more:false};
+  return {after,through,history,updates,more,receipt:pair.cursor,sent:Date.now(),
     verified:verified?.local,stock:verified ? await availability(db) : undefined};
 }
 
-async function acceptReturn(db,pair,data) {
+async function acceptReturn(db,pair,data,connected=false) {
   const {after,through,updates,receipt} = data;
   check([after,through,receipt].every(n=>Number.isSafeInteger(n)&&n>=0) && through>=after &&
     updates.length<=25 && (updates.at(-1)?.seq ?? after)===through, "Invalid receipt.");
-  check(after<=pair.cursor,"Export again from web return position "+pair.cursor+".");
   if(pair.staged) {
+    await verifyHistory(db,pair,data,connected);
     const end=await db.prepare("SELECT seq FROM exchange_feed WHERE kind='finish'").first();
     if(receipt!==end?.seq || !data.verified) {
       // Incremental transfer acknowledgements are safe to resume. They
@@ -850,8 +863,18 @@ async function acceptReturn(db,pair,data) {
     check(data.verified===JSON.stringify(await reconcile(db)),"Desktop and web totals differ. Keep both backups and review the migration.");
   }
   const stock=data.stock;
+  const publication=!pair.staged && stock && await db.prepare(
+    "SELECT revision,local FROM exchange_links WHERE kind='publication' AND remote='stock'").first();
+  if (publication) {
+    // Stock has a separate revision and can change without a status feed row.
+    requireHistory((!connected || stock.revision>=publication.revision) &&
+      (stock.revision!==publication.revision || publication.local==="stock" || stock.digest===publication.local),
+      "Sync stopped. Desktop stock history differs from the web copy. Check for a backup restore and compare inventory.");
+  }
   const publish=stock && Number.isSafeInteger(stock.revision) && (pair.staged ? pair.stock :
-    await db.prepare("SELECT 1 FROM exchange_links WHERE kind='publication' AND remote='stock' AND revision<?").bind(stock.revision).first());
+    publication && publication.revision<stock.revision);
+  // A repeated status page can still carry a new stock publication.
+  if (!pair.staged) await verifyHistory(db,pair,data,connected || !!publish);
   if (!publish && through<=pair.cursor && receipt<=pair.acknowledged) return {duplicate:true,cursor:pair.cursor};
 
   const statements=[];
@@ -867,6 +890,7 @@ async function acceptReturn(db,pair,data) {
     );
   }
   statements.push(db.prepare("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND revoked=0 THEN 1 ELSE -1 END WHERE id=1").bind(pair.cursor));
+  if(through>pair.cursor) statements.push(recordHistory(db,through,data.history));
   if(pair.staged && pair.stock) statements.push(db.prepare(linkSql).bind("publication","stock","stock",0));
   if(publish) {
     // Ignore out-of-order stock snapshots even when status paging overlaps.
@@ -876,7 +900,8 @@ async function acceptReturn(db,pair,data) {
         SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]'),json_extract(value,'$[4]')
         FROM json_each(?) WHERE EXISTS(SELECT 1 FROM exchange_links WHERE kind='publication' AND remote='stock' AND revision<?)`)
         .bind(JSON.stringify(stock.levels),stock.revision),
-      db.prepare("UPDATE exchange_links SET revision=MAX(revision,?) WHERE kind='publication' AND remote='stock'").bind(stock.revision));
+      db.prepare("UPDATE exchange_links SET revision=?,local=? WHERE kind='publication' AND remote='stock' AND revision<?")
+        .bind(stock.revision,stock.digest,stock.revision));
   }
   // Never call fulfillment actions here. Those also consume stock and send mail.
   if (through>pair.cursor) for (const u of updates) {
@@ -911,9 +936,16 @@ export async function transport(env,file) {
   const pair=await pairOf(env.DB);
   check(pair?.side==="web" && !isDesktopEdition(env),"Connect to the paired web installation.");
   const data=await channel(pair,"pull",file,true);
+  const reply = payload => channel(pair,"reply",{...payload,nonce:file.iv,historyChecked:true});
   check(Math.abs(Date.now()-data.sent)<300000,"Check the clocks on both installations.");
-  const applied=await acceptReturn(env.DB,pair,data);
-  if(pair.staged && !applied.pending) return {proof:await channel(pair,"reply",{nonce:file.iv,cursor:applied.cursor,id:""})};
+  let applied;
+  try {
+    applied=await acceptReturn(env.DB,pair,data,true);
+  } catch(e) {
+    if(!e.exchange) throw e;
+    return {proof:await reply({error:e.message,history:!!e.history})};
+  }
+  if(pair.staged && !applied.pending) return {proof:await reply({cursor:applied.cursor,id:""})};
   const next=await env.DB.prepare("SELECT 1 FROM exchange_feed WHERE seq>? LIMIT 1").bind(data.receipt).first();
   let page={};
   if (next) try {
@@ -921,9 +953,9 @@ export async function transport(env,file) {
   } catch (e) {
     // Only the authenticated device can see order-specific export errors.
     const error=e.exchange ? e.message : "The web export failed. Check web storage and try again.";
-    return {proof:await channel(pair,"reply",{nonce:file.iv,cursor:applied.cursor,error})};
+    return {proof:await reply({cursor:applied.cursor,error})};
   }
-  return {file:page.file,proof:await channel(pair,"reply",{nonce:file.iv,cursor:applied.cursor,id:page.summary?.packageId || ""})};
+  return {file:page.file,proof:await reply({cursor:applied.cursor,id:page.summary?.packageId || ""})};
 }
 
 async function sync(env,pair,actor) {
@@ -948,17 +980,25 @@ async function sync(env,pair,actor) {
         "Desktop could not reach the web shop. Check your connection and the web admin address.");
     }
     check(res.status<300 || res.status>=400,"The web admin address redirected. Enter the direct HTTPS admin address and save the schedule again.");
-    check(res.ok,"The web shop returned HTTP "+res.status+". Check the web address, clock and device authorization. File exchange remains available.");
+    check(res.ok,"The web shop returned HTTP "+res.status+". Check both installation versions, the web address, clock and device authorization.");
     let reply,proof;
     try { reply=await res.json(); }
     catch { check(false,"The web shop did not return exchange data. Check the admin address and any sign-in page in front of it."); }
     try { proof=await channel(pair,"reply",reply.proof,true); }
     catch { check(false,"Desktop could not verify the web reply. Check the paired web admin address and the latest receipt."); }
-    check(proof.nonce===file.iv && proof.cursor>=back.through && !!proof.id===!!reply.file,"Invalid reply.");
+    check(proof.nonce===file.iv,"Invalid reply.");
+    requireHistory(proof.historyChecked,"Update the web installation for restore protection before syncing.");
+    requireHistory(!proof.history,proof.error);
     check(!proof.error,proof.error);
+    check(proof.cursor===back.through && !!proof.id===!!reply.file,"Invalid reply.");
     const result=reply.file ? await receive(env,pair,{file:reply.file,op:"sync",expected:proof.id},actor) : {};
     await db.prepare("UPDATE exchange_pair SET acknowledged=MAX(acknowledged,?),lastSync=? WHERE id=1").bind(proof.cursor,now()).run();
+    if (pair.historyWarning) await db.prepare("DELETE FROM exchange_links WHERE kind='syncWarning' AND remote='history'").run();
     return {...result,more:!!(back.more || result.summary?.more || result.summary)};
+  } catch (error) {
+    if (error.history && !pair.historyWarning)
+      await db.prepare("INSERT OR IGNORE INTO exchange_links(kind,remote,local,revision) VALUES('syncWarning','history',?,0)").bind(error.message).run();
+    throw error;
   } finally {
     await db.prepare("UPDATE exchange_pair SET lease=0 WHERE lease=?").bind(lease).run();
   }

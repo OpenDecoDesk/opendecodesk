@@ -56,7 +56,7 @@ const { countD1, startWorker } = require("./testlib/query-count");
   await ok(shop.shop(card));
   const transfer = async after => {
     const pkg = await web("export",{after});
-    assert.equal(pkg.file.envelope[0],2,"A legacy desktop must reject collection packages");
+    assert.equal(pkg.file.envelope[0],5,"A legacy desktop must reject collection packages");
     const data = {file:pkg.file,code:online.code,confirm:pkg.summary.packageId};
     await local("preview",data);
     const r = await local("import",data);

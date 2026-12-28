@@ -49,6 +49,11 @@ async function run(cancel) {
   web("INSERT INTO orgs(orgId,subdomain,name,createdAt,updatedAt) VALUES('shop','shop','Sample shop','t','t');"+sale("A")+
     "INSERT INTO order_item_files(itemId,fileKey,fileName,fileExt,createdAt) VALUES(1,'order-files/1','tee.png','png','t')");
   web("UPDATE orders SET paymentMethod='Card',paid=1 WHERE orderId='A'; INSERT INTO order_payments(orderId,amountCents,method,receivedAt,externalRef) VALUES('A',500,'card','2026-03-03','pi_A')");
+  web(sale("CASH")+`UPDATE orders SET paid=1 WHERE orderId='CASH';
+    INSERT INTO order_payments(orderId,amountCents,method,receivedAt,accountId) VALUES
+    ('CASH',250,'cash','2026-03-03',4),('CASH',250,'cash','2026-03-03',NULL)`);
+  web(`INSERT INTO account_transfers(transferDate,fromAccountId,toAccountId,amountCents,externalRef,createdAt,updatedAt)
+    SELECT '2026-03-02',id,1,200,'po_prior','t','t' FROM accounts WHERE type='stripe'`);
   const refund=()=>delivery(w,"charge.refunded",{id:"ch_A",payment_intent:"pi_A",metadata:{orderId:"A",orgId:"shop"}});
   const payout=()=>delivery(w,"payout.paid",{id:"po_A",amount:350});
   await w.DESIGNS.put("order-files/1",new Uint8Array([1,2,3]));
@@ -84,12 +89,37 @@ async function run(cancel) {
     assert.equal(s.phase,phase);
     return s;
   }
-  const trial=await advance("guidePractice",{stock:true},"rehearsed");
+  let state=(await call("guidePractice",{stock:true})).state;
+  for(let i=0;i<30 && !one(d,"SELECT 1 FROM orders WHERE orderId='A'");i++)
+    state=(await call("guideNext")).state;
+  assert.equal(state.phase,"practice");
+  assert.ok(!state.position);
+  assert.equal(one(d,"SELECT accountId FROM order_payments WHERE id=3").accountId,4);
+  state=(await call("guideNext")).state;
+  assert.ok(!state.position);
+  desk("SAVEPOINT changed; UPDATE exchange_pair SET applying=1; UPDATE order_payments SET amountCents=249 WHERE id=2; UPDATE exchange_pair SET applying=0");
+  await assert.rejects(call("guideNext"),/Practice totals differ.*Sales are still open/);
+  desk("ROLLBACK TO changed; RELEASE changed");
+  web(sale("B")+`UPDATE orders SET paymentMethod='Card',paid=1 WHERE orderId='B';
+    INSERT INTO order_payments(orderId,amountCents,method,receivedAt,externalRef)
+    VALUES('B',500,'card','2026-03-04','pi_B')`);
+  for(let i=0;i<30 && !state.position;i++) state=(await call("guideNext")).state;
+  assert.equal(state.phase,"practice");
+  assert.ok(state.position);
+  assert.ok(!one(d,"SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='verified'"));
+  desk("SAVEPOINT wrong; UPDATE orders SET trackingNumber='unexpected' WHERE orderId='A'");
+  const mismatch=await call("guideNext");
+  assert.deepEqual(mismatch.state.conflicts,["orders A — tracking"]);
+  desk("ROLLBACK TO wrong; RELEASE wrong");
+  const trial=await advance("guideNext",{},"rehearsed");
+
+  for(const warning of ["No source account for cash","Practice totals changed","orders B","receipts 4"])
+    assert.ok(trial.warnings.some(w=>w.includes(warning)),warning);
   assert.ok(trial.report.ready);
-  assert.equal(trial.totals.orders,1);
+  assert.equal(trial.totals.orders,2);
   assert.ok(!one(w,"SELECT 1 FROM exchange_stage"));
   assert.ok(!one(w,"SELECT 1 FROM exchange_feed"));
-  web(sale("B"));
+
   await w.DESIGNS.put("order-files/1",new Uint8Array([4,5,6]));
   // Native workspace reset is independently exercised by test680_workspace.
   desk("ROLLBACK TO original");
@@ -127,7 +157,7 @@ async function run(cancel) {
   // Two equal and opposite changes leave aggregate totals intact. Require
   // the keyed review to catch both before activation can be requested.
   await advance("guideNext",{},"checking");
-  desk("SAVEPOINT altered; UPDATE exchange_pair SET applying=1; UPDATE orders SET totalCents=totalCents+CASE orderId WHEN 'A' THEN 1 ELSE -1 END; UPDATE exchange_pair SET applying=0");
+  desk("SAVEPOINT altered; UPDATE exchange_pair SET applying=1; UPDATE orders SET totalCents=totalCents+CASE orderId WHEN 'A' THEN 1 ELSE -1 END WHERE orderId IN ('A','B'); UPDATE exchange_pair SET applying=0");
   const stopped=await call("guideNext");
   assert.equal(stopped.state.conflicts.length,2);
   assert.ok(stopped.state.conflicts.some(c=>c.includes("orders A")));
@@ -135,7 +165,7 @@ async function run(cancel) {
   await assert.rejects(call("guideActivate",{confirm:true}),/current step/);
   desk("ROLLBACK TO altered; RELEASE altered");
   const report=await advance("guideNext",{},"verified");
-  assert.equal(report.totals.orders,2);
+  assert.equal(report.totals.orders,3);
   desk("SAVEPOINT drift; UPDATE orders SET trackingNumber='other' WHERE orderId='A'");
   const diff=await call("guideCompare",{position:{area:"orders"}});
   assert.equal(diff.issues[0].ref,"A");
@@ -151,7 +181,7 @@ async function run(cancel) {
   assert.ok(!one(w,"SELECT 1 FROM exchange_stage"));
   web(sale("C"));
   assert.equal((await call("guideNext")).state.phase,"activated");
-  assert.equal(one(d,"SELECT COUNT(*) n FROM orders").n,3);
+  assert.equal(one(d,"SELECT COUNT(*) n FROM orders").n,4);
   assert.ok(!one(w,"SELECT 1 FROM exchange_links WHERE kind='guidedApproval'"));
   assert.equal(one(d,"SELECT minutes FROM exchange_pair").minutes,5);
   delete d.HYBRID_WORKSPACE;

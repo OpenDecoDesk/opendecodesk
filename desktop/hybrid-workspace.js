@@ -25,7 +25,7 @@ function read(dir) {
 function write(dir, note) {
   const tmp = marker(dir) + ".tmp";
   fs.writeFileSync(tmp, JSON.stringify(note), { mode: 0o600, flush: true });
-  fs.renameSync(tmp, marker(dir));
+  require("./server.js").renameFolder(tmp, marker(dir));
 }
 function status(dir) {
   const note = read(dir);
@@ -51,8 +51,8 @@ function recoverWorkspace(dir) {
     const incoming = note.action === "cancel" ? original : next;
     const aside = note.action === "prepare" ? original : old;
     if (fs.existsSync(incoming)) {
-      if (!fs.existsSync(aside)) fs.renameSync(live, aside);
-      fs.renameSync(incoming, live);
+      if (!fs.existsSync(aside)) require("./server.js").renameFolder(live, aside);
+      require("./server.js").renameFolder(incoming, live);
     }
     if (!fs.existsSync(path.join(live, "d1")) || !fs.existsSync(aside)) throw Error("Hybrid workspace switch incomplete. Keep both database copies.");
     // A second crash during cleanup must not require an already discarded copy.

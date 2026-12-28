@@ -956,10 +956,15 @@ async function runDailyBackup(dataDir,opts={}) {
   const dest=path.join(plan.target,"OpenDecoDesk daily backup "+stamp()+"-"+crypto.randomUUID().slice(0,8));
   const temp=dest+PARTIAL;
   if (!copyState(dataDir,temp,{secrets})) throw Error("No desktop data to copy.");
-  const key=secrets.RECOVERY_KEY;
-  if (!key || !openWithKey(temp,key).secrets) throw Error("The recovery key did not open the daily backup.");
-  await workspace.verifyFiles(statePaths(dataDir).state,temp);
-  renameFolder(temp,dest);
+  try {
+    const key=secrets.RECOVERY_KEY;
+    if (!key || !openWithKey(temp,key).secrets) throw Error("The recovery key did not open the daily backup.");
+    await workspace.verifyFiles(statePaths(dataDir).state,temp);
+    renameFolder(temp,dest);
+  } catch (error) {
+    rmQuietly(temp);
+    throw error;
+  }
   plan.lastAt=new Date().toISOString();
   plan.failed=false;
   saveConfig(dataDir,cfg,secrets,opts);
@@ -1191,7 +1196,7 @@ function putInPlace_(dataDir, incoming, { rename = renameFolder, unfinished = fa
   return { aside };
 }
 
-module.exports = { dailyBackupDue, runDailyBackup, withDatabase_, startServer, finishWipe, takeBackUnread_, stampAfter_, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, restoreChecked, checkDatabase, undoRestore, putBackUnfinished, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, changeRecoveryKey, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, holdCampaigns, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
+module.exports = { renameFolder, dailyBackupDue, runDailyBackup, withDatabase_, startServer, finishWipe, takeBackUnread_, stampAfter_, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, restoreChecked, checkDatabase, undoRestore, putBackUnfinished, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, changeRecoveryKey, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, holdCampaigns, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
 
 if (require.main === module) {
   const dataDir = path.resolve(process.argv[2] || path.join(process.cwd(), "desktop-data"));

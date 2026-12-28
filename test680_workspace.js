@@ -74,7 +74,16 @@ async function check() {
       };
       await assert.rejects(changeWorkspace(dir, "cancel"), /power cut/);
     } finally { fs.renameSync = rename; }
-    assert.equal(recoverWorkspace(dir).active, false);
+    let busy = 0;
+    try {
+      fs.renameSync = (from, to) => {
+        if (path.basename(from) === "original" && busy++ < 2)
+          throw Object.assign(Error("scanner"), { code: "EBUSY" });
+        return rename(from, to);
+      };
+      assert.equal(recoverWorkspace(dir).active, false);
+      assert.equal(busy, 3);
+    } finally { fs.renameSync = rename; }
     assert.equal(fs.existsSync(path.join(dir, "state/files/designs", cache)), false);
     assert.equal(await current(DB => DB.prepare(query).first()), null);
     const second = await changeWorkspace(dir, "prepare");

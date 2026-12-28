@@ -76,7 +76,7 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
         continue;
       }
       describe(r);
-      if(r.phase==="checking") progress.textContent="Comparing "+(r.position?.area||"orders")+" with the website…";
+      if(r.phase==="checking" || (r.phase==="practice" && r.position)) progress.textContent="Comparing "+(r.position?.area||"orders")+" with the website…";
       if(!["practice","transfer","starting","checking"].includes(r.phase) || r.conflicts?.length) break;
       retries=0;
       op="guideNext";

@@ -88,13 +88,41 @@ export async function guidedWeb(env,op,f,id) {
     check(match(current,id) && current.webVersion===WEB_VERSION,"Check the approved migration and installation versions.");
     return {id:id.id};
   }
+  let practice;
+  if(f.trial && (op==="inspect" || op==="page")) {
+    check(!current,"The web is already paused.");
+    const row=await db.prepare("SELECT local FROM exchange_links WHERE kind='guided' AND remote='practice'").first();
+    practice=JSON.parse(row?.local || "{}");
+    check(practice.id===id.id && practice.workspace===id.workspace && practice.peer===id.publicKey,
+      "Repeat the practice import with this approval.");
+  }
+  if(op==="inspect" && practice) {
+    const rows=await comparisonPage(db,false,f.position,true);
+    // A new sale may arrive after the order page has already been copied.
+    // Only excuse gaps backed by a new source key, never an arbitrary mismatch.
+    const area=f.position?.area||"orders";
+    let additions=[],payments=[];
+    if(area==="orders" && rows.length) {
+      const keys=JSON.stringify(rows.map(r=>r.ref));
+      const changes=await db.prepare(`SELECT o.orderId ref,o.rowid>? added,
+        EXISTS(SELECT 1 FROM order_payments p WHERE p.orderId=o.orderId AND p.id>?) paid
+        FROM orders o WHERE o.orderId IN (SELECT value FROM json_each(?))`)
+        .bind(practice.bounds.sale,practice.bounds.payment,keys).all();
+      additions=changes.results.filter(r=>r.added).map(r=>r.ref);
+      payments=changes.results.filter(r=>r.paid).map(r=>r.ref);
+    }
+    if(area==="receipts") additions=rows.filter(r=>r.ref>practice.bounds.payment).map(r=>r.ref);
+    return {rows,additions,payments};
+  }
   if(op==="inspect") {
     check(match(current,id),"Check the active migration before comparing the copies.");
     return {rows:await comparisonPage(db,false,f.position,true)};
   }
   if(op==="plan" && !current) {
     const trial=await setupPair(db,false,settings(id,f),{trial:true});
-    await flag(db,"practice",{...trial,id:id.id}).run();
+    const bounds=await db.prepare(`SELECT COALESCE(MAX(rowid),0) sale,
+      (SELECT COALESCE(MAX(id),0) FROM order_payments) payment FROM orders`).first();
+    await flag(db,"practice",{...trial,id:id.id,bounds}).run();
     return {started:true};
   }
   if(op==="stage") {
@@ -114,10 +142,7 @@ export async function guidedWeb(env,op,f,id) {
   check(Number.isSafeInteger(after) && after>=0 && Number.isInteger(size) && size>0 && size<=25,"Invalid transfer position.");
   let pair=current;
   if(f.trial) {
-    check(!current,"The web is already paused.");
-    const row=await db.prepare("SELECT local FROM exchange_links WHERE kind='guided' AND remote='practice'").first();
-    pair=JSON.parse(row?.local || "{}");
-    check(pair.id===id.id && pair.workspace===id.workspace,"Repeat the practice import with this approval.");
+    pair=practice;
     pair.changes=await trialChanges(db,after,size,f.position);
     pair.start=f.start;
   } else {
@@ -145,7 +170,7 @@ async function readiness(env,s,call) {
 
 async function step(env,s,pair,actor,call) {
   const db=env.DB, trial=s.phase==="practice";
-  const verified=await db.prepare("SELECT local FROM exchange_links WHERE kind='migration' AND remote='verified'").first();
+  const verified=await db.prepare("SELECT local FROM exchange_links WHERE kind='migration' AND remote=?").bind(trial?"practiced":"verified").first();
   if(!verified) {
     const after=pair.cursor;
     const start=after && trial ? (await db.prepare("SELECT local FROM exchange_links WHERE kind='receivedCheckpoint' AND revision=?").bind(after).first())?.local : null;
@@ -188,20 +213,14 @@ async function step(env,s,pair,actor,call) {
       args.useCache=false;
       result=await apply();
     }
-    if(!result?.reconciled) return;
+    if(!(trial?result?.practiced:result?.reconciled)) return;
     s.totals=result.reconciliation;
   } else s.totals=JSON.parse(verified.local);
-  if(trial) {
-    s.report=await readiness(env,s,call);
-    s.phase="rehearsed";
-  } else {
-    s.phase="checking";
-    s.position={};
-    s.issues=[];
-  }
+  if(!trial) s.phase="checking";
+  s.position={};
 }
 
-const freshRun=()=>({cursor:0,bytes:0,elapsedMs:0,packages:0,size:20,warnings:[],conflicts:[]});
+const freshRun=()=>({position:null,cursor:0,bytes:0,elapsedMs:0,packages:0,size:20,warnings:[],conflicts:[]});
 export async function guidedDesktop(env,body,actor,call=guidedCall) {
   check(env.EDITION==="desktop","Open guided migration on desktop.");
   const db=env.DB, active=activeWorkspace(env), pair=await pairOf(db);
@@ -303,7 +322,7 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
       s.id=result.id;
       s.phase="transfer";
       s.lastProgress=iso();
-    } else if(s.phase==="practice" || s.phase==="transfer") {
+    } else if((s.phase==="practice" && !s.position) || s.phase==="transfer") {
       if(!pair.cursor && body.accounts) s.accounts=body.accounts;
       try { await step(env,s,pair,actor,call); }
       catch(e) {
@@ -311,16 +330,32 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
         await save();
         throw e;
       }
-    } else if(s.phase==="checking") {
-      const {rows}=await call(env,"inspect",{version:s.version,position:s.position});
+    } else if(s.phase==="checking" || s.phase==="practice") {
+      const trial=s.phase==="practice",started=Date.now();
+      const {rows,additions=[],payments=[]}=await call(env,"inspect",{version:s.version,position:s.position,trial});
       const result=await comparePage(db,rows,s.position,true);
+      if(trial) {
+        s.bytes+=JSON.stringify(rows).length;
+        s.elapsedMs+=Math.max(1,Date.now()-started);
+        result.issues=result.issues.filter(issue=>{
+          const added=issue.missing==="desktop" && additions.includes(issue.ref);
+          const paid=payments.includes(issue.ref) && issue.changes?.every(c=>["paid","payments","fees"].includes(c.field));
+          if(!added && !paid) return true;
+          const warning="New activity during practice — "+issue.area+" "+issue.ref+". The paused transfer will check it again.";
+          if(!s.warnings.includes(warning) && s.warnings.length<50) s.warnings.push(warning);
+          return false;
+        });
+      }
       if(result.issues.length) {
         s.conflicts=result.issues.slice(0,20).map(x=>x.area+" "+x.ref+" — "+
           (x.missing?"missing on "+x.missing:x.changes.map(c=>c.field).join(", ")));
       } else {
         s.conflicts=[];
+        if(!result.next && trial) {
+          s.report=await readiness(env,s,call);
+          s.phase="rehearsed";
+        } else if(!result.next) s.phase="verified";
         s.position=result.next;
-        if(!result.next) s.phase="verified";
       }
     } else if(s.phase==="activating") {
       await exchange(env,{op:"connect",url:s.origin,minutes:5},actor);

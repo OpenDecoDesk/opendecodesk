@@ -89,6 +89,7 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
         if(!page.isConnected || stopping) return;
         if(current.phase==="discarding") return await change("cancel");
         if(current.phase==="activated") return await change("promote");
+        if(current.backupWarning) return await refresh();
         if(current.renewingBackup || current.waitingForCheckout) {
           panel.replaceChildren();
           progress(current.renewingBackup?current.progress:
@@ -212,6 +213,18 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
   } else if(phase==="cancelled") {
     status.textContent="The website cancelled this connection.";
     restore(phase);
+  } else if(s.backupWarning) {
+    const {bytes,parts}=s.backupWarning;
+    status.textContent="Large website backup";
+    node("p",Math.ceil(bytes/1048576)+" MB of files need about "+parts.toLocaleString()+
+      " website requests. Check Cloudflare’s daily allowance first. Reaching it can interrupt orders.",panel);
+    button("Continue backup",async()=>{
+      panel.replaceChildren();
+      progress("Backing up the website…");
+      restore("practice");
+      await resume("guideNext",{continueBackup:true});
+    },panel);
+    restore("practice");
   } else if(s.renewingBackup || s.waitingForCheckout) {
     await resume();
   } else if(s.conflicts?.length) {

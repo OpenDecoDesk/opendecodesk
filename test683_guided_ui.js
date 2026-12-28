@@ -187,8 +187,11 @@ async function setup(ambiguous) {
   assert.ok(!d.app.querySelector("input"));
   await d.click("Finish connection");
   assert.deepEqual(transitions,["prepare","reset"]);
-  await d.render();
+  const finishing=d.render();
+  await tick();
   assert.ok(d.delays.includes(20000));
+  d.pending.shift()();
+  await finishing;
   assert.equal(d.calls.filter(c=>c.op==="guideFinish").length,1);
   assert.deepEqual(transitions,["prepare","reset","promote"]);
   assert.equal(d.reloads(),3);
@@ -255,6 +258,17 @@ async function idleAndRecovery() {
   assert.ok(blocked.button("Try again"));
   assert.ok(blocked.button("Check for cancellation"));
   assert.ok(!blocked.button("Cancel") && !blocked.button("Restore previous setup"));
+  const large=browser("http://localhost/#exchange",async body=>{
+    if(body.op==="status") return {...basic,side:"desktop"};
+    if(body.op==="guideStatus") return {active:true,state:{phase:"backup",automatic:true,backupWarning:{bytes:1024**3,parts:21846}}};
+    if(body.op==="guideNext") {assert.ok(body.continueBackup);throw Error("Test stopped");}
+    throw Error(body.op);
+  },async()=>{throw Error("unexpected native action");});
+  await large.render();
+  assert.match(large.app.textContent,/1024 MB.*interrupt orders/);
+  assert.ok(large.button("Cancel") && !large.calls.some(c=>c.op==="guideNext"));
+  await large.click("Continue backup");
+  assert.ok(large.calls.at(-1).continueBackup);
   let cancelled=false;
   const waiting=browser("http://localhost/#exchange",async body=>{
     if(body.op==="status") return {...basic,side:"desktop"};

@@ -408,7 +408,12 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
         recoveryPlan:String(body.recoveryPlan||"").slice(0,1000)});
       await call(env,"plan",{version,stock:s.stock,gifts:s.gifts});
     } else if(op==="guideNext" && s.phase==="backup") {
-      const backup=await call(env,"backup",{});
+      if(s.backupWarning && body.continueBackup===true) {
+        s.allowLarge=true;
+        delete s.backupWarning;
+      }
+      const backup=await call(env,"backup",{allowLarge:s.allowLarge===true});
+      if(backup.warning) s.backupWarning=backup.warning;
       if(!backup.ready) {
         s.progress=backup.progress||"Protecting your website…";
       } else {

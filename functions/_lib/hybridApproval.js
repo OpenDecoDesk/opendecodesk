@@ -5,7 +5,7 @@ import { desktopReplacement, webReplacement, replacementReceipt } from "./hybrid
 import { VERSION,MIGRATION,CLOCK,DURATION,rsa,encode,b64,raw,tokenFor,check,expired,update,unavailable,uuid,validTime,webOrigin,parseLink,webContext,post,verifyOwner } from "./hybridApprovalCommon.js";
 import { adminUser } from "./adminAuth.js";
 import { isDesktopEdition } from "./hostConfig.js";
-import { desktopRecovery, newRecovery, recoveryStep } from "./hybridRecovery.js";
+import { desktopRecovery, newRecovery, recoveryPart, recoveryStep } from "./hybridRecovery.js";
 import { backupForGrant } from "./hybridReadiness.js";
 import { siteBackup, makeSiteBackup } from "./siteBackup.js";
 
@@ -197,6 +197,9 @@ export async function approvalTransport(env,m,origin,dispatch) {
     return {approved:true,expires:active.expires};
   }
   check(r.redeemed && live(r),expired);
+  // Signed, time-limited, read-only file pages require no nonce writes.
+  // The database checkpoint and final receipt still consume a nonce.
+  if(m.verb==="backup" && m.fields?.part===true) return recoveryPart(env,r,m.fields);
   // A fresh nonce on every request lets the original desktop backup cancel an interrupted move.
   // Retire only nonces whose signed timestamps are outside the accepted clock window.
   // Prefix the primary key with expiry to avoid scanning a busy migration on every page.
@@ -219,7 +222,7 @@ export async function approvalTransport(env,m,origin,dispatch) {
   if (m.verb==="confirm") return {approved:true,expires:r.expires};
   if (["read","plan","stage"].includes(m.verb) || (m.verb==="page" && m.fields?.trial)) check(r.identity.scope===(await webContext(db)).scope,
     "The business or shops changed. Review a new approval before pausing sales.");
-  if(m.verb==="backup") return recoveryStep(env,r,m.fields?.ack);
+  if(m.verb==="backup") return recoveryStep(env,r,m.fields?.ack,m.fields);
   if(r.recovery && !r.recovery.done && ["plan","stage","page"].includes(m.verb))
     check(false,"Finish the website backup before moving records.");
   return await dispatch(m.verb,m.fields,r.identity);
@@ -269,9 +272,9 @@ export async function guidedCall(env,op,fields={}) {
     return {cancelled:valid};
   }
   const grant=live(r)?r:await refreshGrant(env.DB,d,r);
-  if(op==="backup") return desktopRecovery(env,grant,params=>send(d,grant,op,params),async hash=>{
-    check(await cas(env.DB,grant,{...grant,recoveryAck:hash}),"Desktop backup changed. Retry.");
-  });
+  if(op==="backup") return desktopRecovery(env,grant,params=>send(d,grant,op,params),async (hash,recoveryPosition)=>{
+    check(await cas(env.DB,grant,{...grant,recoveryAck:hash,recoveryPosition}),"Desktop backup changed. Retry.");
+  },fields.allowLarge);
   return send(d,grant,op,fields);
 }
 function view(r) {

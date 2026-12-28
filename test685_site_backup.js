@@ -262,6 +262,46 @@ async function run() {
     await web("approvalRevoke",{id:current().identity.id,confirm:true,password});
   }
 
+  // D1 reports the database size on reads. The SQL shim needs that metadata.
+  const prepare=w.DB.prepare;
+  w.DB.prepare=sql=>{
+    const stmt=prepare(sql);
+    if(sql.startsWith("SELECT name,type,sql FROM sqlite_master")) {
+      const all=stmt.all;
+      stmt.all=async()=>{const r=await all();r.meta.size_after=1048576;return r;};
+    }
+    return stmt;
+  };
+  for(const failure of [{r2On:false},{refuse:/bookmark$/},{refuse:/export$/}]) {
+    drop(SITE_BACKUP_RUN_KEY);drop(SELF_UPDATE_RUN_KEY);
+    Object.assign(cf,{r2On:true,refuse:null},failure);
+    const request=await link();
+    const {proposal}=await web("approvalInfo",{token:request.token});
+    await web("approvalGrant",{...request,scope:proposal.scope,confirm:true,password});
+    const current=()=>JSON.parse(w.DB.q("SELECT local FROM exchange_links WHERE kind='guidedApproval'")[0].local);
+    const big={...w,IMAGES:{list:async()=>({objects:[{size:1024**3}]})}};
+    const warning=await recoveryStep(big,current(),"");
+    assert.equal(warning.warning.parts,21846);
+    assert.ok(!current().recovery.run);
+    let reply;
+    for(let i=0;i<10;i++) {
+      reply=await recoveryStep(w,current(),"",{allowLarge:true});
+      if(reply.encrypted) break;
+    }
+    assert.ok(reply.encrypted && !current().recovery.run);
+    assert.equal(current().recovery.pending.next.database.source,"desktop");
+    const {recoveryPart}=require("./functions/_lib/hybridRecovery.js");
+    const digest=data=>require("node:crypto").createHash("sha256").update(data).digest("hex");
+    const ack=digest(reply.encrypted);
+    const finished=await recoveryPart(w,current(),{ack});
+    const end=digest(finished.encrypted);
+    const bad={...finished.cursor,data:"bad"};
+    await assert.rejects(recoveryStep(w,current(),end,{cursor:bad}),/position/);
+    await assert.rejects(recoveryStep(w,current(),ack,{cursor:finished.cursor}),/position/);
+    assert.ok(!get("hybridWebBackup"));
+    assert.ok((await recoveryStep(w,current(),end,{cursor:finished.cursor})).ready);
+    await web("approvalRevoke",{id:current().identity.id,confirm:true,password});
+  }
   // The audit log has one line for a backup, not one a step.
   const route = fs.readFileSync("functions/api/orders.js", "utf8");
   assert.match(route, /body\.op==="approvalBackup" \? result\.run\.started :\s*body\.op==="approvalPoll" \? result\.approved :\s*!\[/);

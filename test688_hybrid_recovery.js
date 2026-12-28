@@ -9,20 +9,25 @@ const origin="https://test-admin.example.com",setup="test only private installer
 const cookie="sess_"+"c".repeat(48);
 (async()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"odd-archive-"));
-  let lose=true,loseFinal=true;
+  let lose=true,loseFinal=true,losePart=true,parts=0,writes=0;
   const mf=new Miniflare({modules:true,compatibilityDate:"2025-09-01",
-    modulesRules:[{type:"ESModule",include:["**/*.js"]}],
+    modulesRules:[{type:"ESModule",include:["**/*.js","**/*.mjs"]}],
     scriptPath:"recovery-test-worker.js",script:`import web from "./src/worker.js";
+      import {metered} from "./perf/lib/hybrid-pilot.mjs";
       import {guidedCall} from "./functions/_lib/hybridApproval.js";
       export default {async fetch(req,env,ctx){
         const desktop=new URL(req.url).hostname==="localhost";
-        const site={...env,DB:desktop?env.LOCAL:env.WEB,EDITION:desktop?"desktop":"web",ROOT_DOMAIN:"example.com",
+        const cost={read:0,written:0,statements:0};
+        const site={...env,DB:desktop?env.LOCAL:metered(env.WEB,cost),EDITION:desktop?"desktop":"web",ROOT_DOMAIN:"example.com",
           ADMIN_SUBDOMAIN:"test-admin",PROXY_ADMIN_PASSPHRASE:env.KEY,SIGNING_SECRET:env.KEY};
         if(desktop && new URL(req.url).pathname==="/test") {
           try { return Response.json(await guidedCall(site,"backup")); }
           catch(e) { return Response.json({error:e.message}); }
         }
-        return web.fetch(req,site,ctx);
+        const res=await web.fetch(req,site,ctx);
+        const copy=new Response(res.body,res);
+        copy.headers.set("x-test-cost",JSON.stringify(cost));
+        return copy;
       }}`,
     bindings:{KEY:setup},d1Databases:["WEB","LOCAL"],r2Buckets:["HYBRID_RECOVERY","IMAGES","DESIGNS","RECEIPTS"],
     outboundService:async req=>{
@@ -30,6 +35,16 @@ const cookie="sess_"+"c".repeat(48);
       const body=await req.text();
       assert.ok(!body.includes(password));
       const result=await mf.dispatchFetch(req.url,{method:"POST",headers:req.headers,body});
+      if(JSON.parse(body).fields?.part) {
+        const cost=JSON.parse(result.headers.get("x-test-cost"));
+        assert.ok(!cost.incomplete);
+        writes+=cost.written;
+        parts++;
+        if(losePart) {
+          losePart=false;await result.arrayBuffer();
+          return Response.json({status:"error",message:"lost part"},{status:503});
+        }
+      }
       if(lose && JSON.parse(body).verb==="backup") {
         lose=false;await result.arrayBuffer();
         return Response.json({status:"error",message:"lost reply"},{status:503});
@@ -82,21 +97,29 @@ const cookie="sess_"+"c".repeat(48);
     const images=await mf.getR2Bucket("IMAGES"),designs=await mf.getR2Bucket("DESIGNS");
     await images.put("deleted.png",original);
     await designs.put("order-files/example",Buffer.alloc(original.length,7));
-    let result,deleted=false,replaced=false;
+    const archive=await mf.getR2Bucket("HYBRID_RECOVERY");
+    const progress=()=>db.prepare("SELECT kind,remote,local,revision FROM exchange_links WHERE kind IN ('guidedApproval','guidedNonce') ORDER BY kind,remote").all();
+    let result,deleted=false,replaced=false,checkpoint,readOnly=0;
     for(let i=0;i<60;i++){
       result=await step();
+      if(result.error==="lost part") continue;
       if(result.error==="lost final answer") {
         assert.ok(await evidence());
         continue;
       }
       assert.ok(!result.error,result.error);
       assert.ok(!result.encrypted);
-      const pending=JSON.parse((await db.prepare("SELECT local FROM exchange_links WHERE kind='guidedApproval'").first()).local).recovery.pending;
-      if(pending?.next.offset && pending.next.key==="deleted.png" && !deleted) {
+      const count=(await archive.list()).objects.length;
+      if(count===1) checkpoint=(await progress()).results;
+      if(count>1 && !result.ready) {
+        assert.deepEqual((await progress()).results,checkpoint,"file reads must leave the website checkpoint and nonce table unchanged");
+        readOnly++;
+      }
+      if(count===2 && !deleted) {
         await images.delete("deleted.png");
         deleted=true;
       }
-      if(pending?.next.offset && pending.next.key==="order-files/example" && !replaced) {
+      if(count===6 && !replaced) {
         await designs.put("order-files/example",original,{customMetadata:{name:"customer art"}});
         replaced=true;
       }
@@ -107,7 +130,9 @@ const cookie="sess_"+"c".repeat(48);
     assert.deepEqual(await step(),result);
     assert.equal(result.backup.coverage,"database+files");
     assert.deepEqual(JSON.parse((await evidence()).value),result.backup);
-    const archive=await mf.getR2Bucket("HYBRID_RECOVERY");
+    assert.ok(readOnly>20 && parts>20 && !losePart);
+    assert.equal(writes,0);
+    console.log("File requests",parts,"D1 rows written",writes);
     const list=(await archive.list()).objects;
     assert.ok(deleted && replaced);
     assert.equal(list.length,8+Math.ceil(original.length/(48*1024)));

@@ -41,14 +41,14 @@ async function seal(env,id,state,record) {
 const large="Connect Cloudflare in website settings to back up a database this large.";
 const schemaSql=`SELECT name,type,sql FROM sqlite_master WHERE sql IS NOT NULL
   AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY rowid`;
-async function localSnapshot(db) {
+async function localSnapshot(db,problem=large) {
   // One transactional read for installations without Cloudflare credentials.
   // Bound memory before reading any customer data. A page-by-page table dump
   // would silently combine records from different points in time.
   const {results:schema,meta}=await db.prepare(schemaSql).all();
-  check(Number.isFinite(meta?.size_after) && meta.size_after<=snapshotLimit,large);
+  check(Number.isFinite(meta?.size_after) && meta.size_after<=snapshotLimit,problem);
   const tables=schema.filter(r=>r.type==="table").map(r=>r.name);
-  check(tables.includes("orders") && tables.every(n=>/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(n)),large);
+  check(tables.includes("orders") && tables.every(n=>/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(n)),problem);
   const [schemaAgain,seq,...sets]=await db.batch([db.prepare(schemaSql),db.prepare("SELECT name,seq FROM sqlite_sequence"),
     ...tables.map(name=>{
       const filter=name==="exchange_links"?" WHERE kind NOT LIKE 'guided%'":name==="admin_sessions"?" WHERE 0":"";
@@ -56,7 +56,7 @@ async function localSnapshot(db) {
     })]);
   check(JSON.stringify(schemaAgain.results)===JSON.stringify(schema),"Website updated during backup. Retry.");
   const data={schema,sequence:seq.results,tables:tables.map((name,i)=>({name,rows:sets[i].results}))};
-  check(encode(JSON.stringify(data)).length<=snapshotLimit,large);
+  check(encode(JSON.stringify(data)).length<=snapshotLimit,problem);
   return data;
 }
 
@@ -124,9 +124,76 @@ async function filePage(env,state) {
   return {record:{type:"complete",at:state.at,database:state.database,origin:state.origin},next:{finished:true}};
 }
 
+// Survey one listing page at a time. Count small files too, since every
+// object takes at least one request regardless of its size.
+async function surveyFiles(env,prior={bucket:0,bytes:0,parts:0}) {
+  let {bucket,bytes,parts,cursor}=prior;
+  while(bucket<buckets.length) {
+    const store=env[buckets[bucket]];
+    if(store) {
+      const page=await store.list({limit:1000,...(cursor?{cursor}:{})});
+      for(const file of page.objects) {
+        bytes+=file.size;
+        parts+=Math.max(1,Math.ceil(file.size/piece));
+      }
+      if(page.truncated) {
+        check(page.cursor && page.cursor!==cursor,"Website storage listing interrupted. Retry.");
+        return {bucket,bytes,parts,cursor:page.cursor};
+      }
+    }
+    bucket++;
+    cursor=null;
+  }
+  return {bytes,parts,done:true};
+}
+
+// The website keeps just the database checkpoint. An opaque continuation
+// bound to that checkpoint carries progress on the desktop. A replay can
+// only repeat a read, never advance the saved grant or publish evidence.
+async function resumePosition(env,grant,ack,cursor) {
+  const s=grant.recovery, anchor=s?.pending?.hash;
+  check(anchor && s.pending.next.database,"Refresh the website backup from the approved desktop.");
+  if(!cursor) {
+    check(ack===anchor,"Use the desktop that started this backup.");
+    return {...s.pending.next,bucket:0,index:1,bytes:s.pending.bytes,previous:ack};
+  }
+  let pos;
+  try {
+    const key=await workingKey(env,grant.identity.id+"/position");
+    const data=await crypto.subtle.decrypt({name:"AES-GCM",iv:raw(cursor.iv),additionalData:encode(anchor)},key,raw(cursor.data));
+    pos=JSON.parse(new TextDecoder().decode(data));
+  } catch { /* fail closed */ }
+  check(pos && pos.previous===ack,"Check the website backup position and retry.");
+  return pos;
+}
+
+async function protectPosition(env,grant,state) {
+  const key=await workingKey(env,grant.identity.id+"/position"),iv=nonce();
+  const data=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encode(grant.recovery.pending.hash)},
+    key,encode(JSON.stringify(state)));
+  return {iv:b64(iv),data:b64(data)};
+}
+
+export async function recoveryPart(env,grant,{ack,cursor}) {
+  const pos=await resumePosition(env,grant,ack,cursor);
+  check(!pos.finished,"Confirm the completed archive.");
+  // Recheck before advancing past a deleted file. Restoring a required
+  // object and retrying must include its bytes in the finished archive.
+  if(pos.checked===false) {
+    Object.assign(pos,await confirmStorage(env,pos.start,pos.after));
+    if(!pos.checked) return {ready:false,part:true,cursor:await protectPosition(env,grant,pos)};
+  }
+  const {record,next}=await filePage(env,pos);
+  const id=grant.identity.id;
+  const encrypted=await seal(env,id,{...grant.recovery,...pos},record);
+  const previous=await digest(encode(encrypted));
+  const state={...pos,...next,previous,index:pos.index+1,bytes:pos.bytes+encrypted.length};
+  return {ready:false,index:pos.index,encrypted,cursor:await protectPosition(env,grant,state),part:!next.finished};
+}
+
 // Only called from the authenticated, scope-checked desktop transport. Advancing
 // requires the digest of the last encrypted page read back from desktop storage.
-export async function recoveryStep(env,grant,ack) {
+export async function recoveryStep(env,grant,ack,{cursor,allowLarge}={}) {
   const db=env.DB,{id,origin}=grant.identity,hostname=new URL(origin).hostname;
   if(!grant.recovery) {
     const row=await db.prepare("SELECT value FROM global_settings WHERE key='hybridWebBackup'").first();
@@ -152,13 +219,29 @@ export async function recoveryStep(env,grant,ack) {
       check(!required,"Reconnect Cloudflare to renew the website backup.");
       return found;
     }
-    check(!found?.problem,found?.problem);
+    // A small site can still use the atomic desktop snapshot. Never
+    // substitute one for a renewal of an already completed cloud archive.
+    const fallback=async problem=>{
+      if(!required) {
+        try {
+          const snapshot=await localSnapshot(db,problem);
+          s={...s,run:null};
+          return {snapshot};
+        } catch(e) {
+          if(s.run) await save({...s,run:null});
+          throw e;
+        }
+      }
+      if(s.run) await save({...s,run:null});
+      check(false,problem);
+    };
+    if(found?.problem) return fallback(found.problem);
     let run;
     try { run=await makeSiteBackup(env,{hostname,id:s.run}); }
     catch(e) {
       if(e.code==="running") return null;
+      if(e.userFacing) return fallback(e.message);
       if(s.run) await save({...s,run:null});
-      if(e.userFacing) check(false,e.message);
       throw e;
     }
     if(run.running) {
@@ -167,8 +250,7 @@ export async function recoveryStep(env,grant,ack) {
     }
     if(!run.error) found=await siteBackup(env,hostname);
     if(run.error || !found?.backup || Date.now()-Date.parse(found.backup.at)>=reuseMs) {
-      await save({...s,run:null});
-      check(false,run.error || found?.problem || "Couldn't verify the new website backup. Try again.");
+      return fallback(run.error || found?.problem || "Couldn't verify the new website backup. Try again.");
     }
     return found;
   }
@@ -176,6 +258,12 @@ export async function recoveryStep(env,grant,ack) {
   if(s.done && Date.now()-Date.parse(s.done.at)<BACKUP_MAX_AGE_MS-(s.database?3600000:0))
     return {ready:true,backup:s.done,renewal:s.renewal};
   if(!s.done) {
+    if(cursor && !s.finished) {
+      const pos=await resumePosition(env,grant,ack,cursor);
+      check(pos.finished,"Finish copying website files before continuing.");
+      s={...s,...pos};
+      delete s.pending;
+    }
     if(s.pending && ack===s.pending.hash) {
       s={...s,...s.pending.next,index:s.index+1,previous:ack,bytes:s.bytes+s.pending.bytes};
       delete s.pending;
@@ -208,22 +296,31 @@ export async function recoveryStep(env,grant,ack) {
     }
   }
   if(!s.database) {
+    if(!s.survey?.done) {
+      s={...s,survey:await surveyFiles(env,s.survey)};
+      if(!s.survey.done || (s.survey.parts>=5000 && !allowLarge)) {
+        await save(s);
+        if(!s.survey.done) return {ready:false,progress:"Checking website file sizes"};
+      }
+    }
+    if(s.survey.parts>=5000 && !allowLarge) return {ready:false,warning:s.survey};
     const found=await cloudCopy(false);
     if(!found) return pending;
     const database=found?.backup?{source:"cloudflare",...found.backup}:{source:"desktop"};
     const at=database.at||new Date().toISOString();
-    packet={record:{type:"database",database,at,origin,snapshot:found?.backup?null:await localSnapshot(db)},
+    packet={record:{type:"database",database,at,origin,snapshot:found?.backup?null:found.snapshot||await localSnapshot(db)},
       next:{database,at,origin,run:null}};
   } else packet=await filePage(env,s);
   const encrypted=await seal(env,id,s,packet.record);
   const hash=await digest(encode(encrypted));
   await save({...s,pending:{hash,bytes:encrypted.length,next:packet.next}});
-  return {ready:false,index:s.index,encrypted};
+  return {ready:false,index:s.index,encrypted,part:packet.record.type==="database"};
 }
 
-export async function desktopRecovery(env,grant,call,remember) {
+export async function desktopRecovery(env,grant,call,remember,allowLarge) {
   const previous=grant.recoveryAck||"";
-  const response=await call({ack:previous});
+  const response=await call({ack:previous,...grant.recoveryPosition,allowLarge});
+  if(response.warning) return {ready:false,warning:response.warning};
   if(response.ready) {
     if(response.renewal) {
       // Keep the original authenticated archive intact. This separate hint
@@ -237,7 +334,10 @@ export async function desktopRecovery(env,grant,call,remember) {
     }
     return {ready:true,backup:response.backup};
   }
-  if(!response.encrypted) return {ready:false,progress:"Backing up website"};
+  if(!response.encrypted) {
+    if(response.part && response.cursor) await remember(previous,{part:true,cursor:response.cursor});
+    return {ready:false,progress:response.progress||"Backing up website"};
+  }
   const bucket=env.HYBRID_RECOVERY;
   check(bucket,"Update the desktop app to save a website recovery copy.");
   const id=grant.identity.id;
@@ -247,6 +347,6 @@ export async function desktopRecovery(env,grant,call,remember) {
   await bucket.put(path,encode(response.encrypted));
   const copy=await bucket.get(path);
   check(copy && await digest(await copy.arrayBuffer())===hash,"Couldn't verify the website backup. Check the disk and retry.");
-  await remember(hash);
+  await remember(hash,{part:response.part,cursor:response.cursor});
   return {ready:false,progress:"Verifying website backup"};
 }

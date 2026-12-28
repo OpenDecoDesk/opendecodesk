@@ -44,7 +44,8 @@ function attachmentParams(iv,id) {
 }
 async function pairOf(db) {
   const active=await db.prepare(`SELECT *,privateMaterial AS privateKey,publicMaterial AS publicKey,
-    (SELECT local FROM exchange_links WHERE kind='syncWarning' AND remote='history') AS historyWarning
+    (SELECT local FROM exchange_links WHERE kind='syncWarning' AND remote='history') AS historyWarning,
+    (SELECT revision FROM exchange_links WHERE kind='syncWarning' AND remote='history') AS stockRecovery
     FROM exchange_pair WHERE id=1`).first();
   if(active) return active;
   const stage=await db.prepare("SELECT material,exported FROM exchange_stage WHERE id=1").first();
@@ -702,7 +703,7 @@ export async function exchange(env,body,actor) {
     const receipts = desktop ? await rows(db,"SELECT * FROM exchange_receipts ORDER BY throughSeq DESC LIMIT 10") : [];
     const requests=desktop ? await rows(db,"SELECT * FROM exchange_requests WHERE reviewedAt IS NULL ORDER BY createdAt LIMIT 50") : [];
     const {acknowledged,remoteUrl,minutes,lastSync,revoked}=pair;
-    return { side, paired:true, historyWarning:pair.historyWarning, migrating:!!migration?.n&&!migration.complete,verified:!!migration?.complete, staged:!!pair.staged, exported:!!pair.exported, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
+    return { side, paired:true, historyWarning:pair.historyWarning, stockRecovery:pair.stockRecovery, migrating:!!migration?.n&&!migration.complete,verified:!!migration?.complete, staged:!!pair.staged, exported:!!pair.exported, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
   }
   check(pair,"Pair these installations first.");
   if(pair.staged) {
@@ -761,6 +762,11 @@ export async function exchange(env,body,actor) {
       "Use the HTTPS address of the web admin home page.");
     await db.prepare("UPDATE exchange_pair SET remoteUrl=?,minutes=? WHERE id=1").bind(url?.origin || "",body.minutes).run();
     return {};
+  }
+  if (desktop && body.op==="recoverStock") {
+    check(body.confirm===true && pair.stockRecovery>0 && body.revision===pair.stockRecovery,
+      "Confirm the inventory after checking the latest sync warning.");
+    return sync(env,pair,actor,pair.stockRecovery);
   }
   if (desktop && body.op==="sync") return sync(env,pair,actor);
   if (desktop && body.op==="return") {
@@ -865,16 +871,24 @@ async function acceptReturn(db,pair,data,connected=false) {
   const stock=data.stock;
   const publication=!pair.staged && stock && await db.prepare(
     "SELECT revision,local FROM exchange_links WHERE kind='publication' AND remote='stock'").first();
-  if (publication) {
-    // Stock has a separate revision and can change without a status feed row.
-    requireHistory((!connected || stock.revision>=publication.revision) &&
-      (stock.revision!==publication.revision || publication.local==="stock" || stock.digest===publication.local),
-      "Sync stopped. Desktop stock history differs from the web copy. Check for a backup restore and compare inventory.");
-  }
   const publish=stock && Number.isSafeInteger(stock.revision) && (pair.staged ? pair.stock :
     publication && publication.revision<stock.revision);
   // A repeated status page can still carry a new stock publication.
   if (!pair.staged) await verifyHistory(db,pair,data,connected,!!publish);
+  // Only offer a full stock replacement after both record histories agree.
+  // A signed recovery is bound to the exact web revision the admin reviewed.
+  if (data.recoverStock) {
+    requireHistory(connected && publication && publication.revision===data.recoverStock &&
+      stock.revision===publication.revision+1 && publish,
+      "Web stock changed. Choose Sync now and check inventory again.");
+    requireHistory(!await db.prepare("SELECT 1 FROM exchange_feed WHERE seq>? LIMIT 1").bind(receipt).first(),
+      "Import the remaining web pages from the last desktop position, then choose Sync now before confirming inventory.");
+  }
+  if (publication && ((connected && stock.revision<publication.revision) ||
+      (stock.revision===publication.revision && publication.local!=="stock" && stock.digest!==publication.local))) {
+    throw Object.assign(new Error("Sync stopped. Desktop stock history differs from the web copy. Check for a backup restore and compare inventory."),
+      {exchange:true,history:true,stockRecovery:publication.revision});
+  }
   if (!publish && through<=pair.cursor && receipt<=pair.acknowledged) return {duplicate:true,cursor:pair.cursor};
 
   const statements=[];
@@ -892,6 +906,14 @@ async function acceptReturn(db,pair,data,connected=false) {
   statements.push(db.prepare("UPDATE exchange_pair SET applying=CASE WHEN cursor=? AND revoked=0 THEN 1 ELSE -1 END WHERE id=1").bind(pair.cursor));
   if(through>pair.cursor) statements.push(recordHistory(db,through,data.history));
   if(pair.staged && pair.stock) statements.push(db.prepare(linkSql).bind("publication","stock","stock",0));
+  if(data.recoverStock) {
+    // Recheck inside the same transaction so concurrent sales or publications
+    // invalidate the confirmation before any quantities can be replaced.
+    statements.push(db.prepare(`UPDATE exchange_pair SET applying=-1 WHERE id=1 AND
+      (EXISTS(SELECT 1 FROM exchange_feed WHERE seq>?) OR NOT EXISTS(
+        SELECT 1 FROM exchange_links WHERE kind='publication' AND remote='stock' AND revision=?))`)
+      .bind(receipt,data.recoverStock));
+  }
   if(publish) {
     // Ignore out-of-order stock snapshots even when status paging overlaps.
     statements.push(
@@ -943,7 +965,7 @@ export async function transport(env,file) {
     applied=await acceptReturn(env.DB,pair,data,true);
   } catch(e) {
     if(!e.exchange) throw e;
-    return {proof:await reply({error:e.message,history:!!e.history})};
+    return {proof:await reply({error:e.message,history:!!e.history,stockRecovery:e.stockRecovery})};
   }
   if(pair.staged && !applied.pending) return {proof:await reply({cursor:applied.cursor,id:""})};
   const next=await env.DB.prepare("SELECT 1 FROM exchange_feed WHERE seq>? LIMIT 1").bind(data.receipt).first();
@@ -958,7 +980,7 @@ export async function transport(env,file) {
   return {file:page.file,proof:await reply({cursor:applied.cursor,id:page.summary?.packageId || ""})};
 }
 
-async function sync(env,pair,actor) {
+async function sync(env,pair,actor,recoverStock=0) {
   const db=env.DB;
   check(pair.remoteUrl && pair.minutes,"Enable automatic exchange first.");
   const lease=Date.now()+120000;
@@ -967,6 +989,11 @@ async function sync(env,pair,actor) {
   check(got,"Exchange already in progress or paused.");
   try {
     const back=await returning(db,pair,pair.acknowledged);
+    if (recoverStock) {
+      check(back.stock && back.stock.revision<=recoverStock,"Inventory changed. Choose Sync now to check again.");
+      back.recoverStock=recoverStock;
+      back.stock.revision=recoverStock+1;
+    }
     const file=await channel(pair,"pull",back);
     // workerd supports manual and follow. Never forward the exchange to a redirect target.
     const signal=AbortSignal.timeout(60000);
@@ -988,16 +1015,22 @@ async function sync(env,pair,actor) {
     catch { check(false,"Desktop could not verify the web reply. Check the paired web admin address and the latest receipt."); }
     check(proof.nonce===file.iv,"Invalid reply.");
     requireHistory(proof.historyChecked,"Update the web installation for restore protection before syncing.");
-    requireHistory(!proof.history,proof.error);
+    if (proof.history) throw Object.assign(new Error(proof.error),{exchange:true,history:true,
+      stockRecovery:Number.isSafeInteger(proof.stockRecovery) ? proof.stockRecovery : 0});
     check(!proof.error,proof.error);
     check(proof.cursor===back.through && !!proof.id===!!reply.file,"Invalid reply.");
+    if (recoverStock) await db.prepare(`UPDATE exchange_links SET revision=?
+      WHERE kind='snapshot' AND remote='stock' AND local=? AND revision<?`)
+      .bind(back.stock.revision,back.stock.digest,back.stock.revision).run();
     const result=reply.file ? await receive(env,pair,{file:reply.file,op:"sync",expected:proof.id},actor) : {};
     await db.prepare("UPDATE exchange_pair SET acknowledged=MAX(acknowledged,?),lastSync=? WHERE id=1").bind(proof.cursor,now()).run();
     if (pair.historyWarning) await db.prepare("DELETE FROM exchange_links WHERE kind='syncWarning' AND remote='history'").run();
     return {...result,more:!!(back.more || result.summary?.more || result.summary)};
   } catch (error) {
-    if (error.history && !pair.historyWarning)
-      await db.prepare("INSERT OR IGNORE INTO exchange_links(kind,remote,local,revision) VALUES('syncWarning','history',?,0)").bind(error.message).run();
+    if (error.history && (pair.historyWarning!==error.message || pair.stockRecovery!==(error.stockRecovery||0)))
+      await db.prepare(`INSERT INTO exchange_links(kind,remote,local,revision) VALUES('syncWarning','history',?,?)
+        ON CONFLICT(kind,remote) DO UPDATE SET local=excluded.local,revision=excluded.revision`)
+        .bind(error.message,error.stockRecovery||0).run();
     throw error;
   } finally {
     await db.prepare("UPDATE exchange_pair SET lease=0 WHERE lease=?").bind(lease).run();

@@ -221,7 +221,17 @@ async function renderExchange_(app) {
         node("p","While a desktop administrator is signed in, send receipts, status and tracking and import all new pages automatically. Review warnings in receipts. Set minutes to 0 for offline use.");
         if(state.historyWarning) {
           node("strong",state.historyWarning).setAttribute("role","alert");
-          node("p","Automatic retries are paused. Keep both backups. If only incoming orders are missing on desktop, export from its last imported position on the web and import the missing pages. If outgoing history was lost, recover the original database with its checkpoints. Retyping records cannot restore them. Choose Sync now to verify recovery.");
+          if (state.stockRecovery>0 && state.minutes) {
+            node("p","Automatic retries are paused. Import all missing web orders first. Compare desktop inventory with actual stock. This replaces shared web quantities with desktop availability.");
+            const confirmStock=field("I checked inventory and want to replace the shared web quantities.","checkbox");
+            button("Republish verified stock",async()=>{
+              if(!confirmStock.checked) throw new Error("Confirm the inventory check first.");
+              const r=await ask("recoverStock",{confirm:true,revision:state.stockRecovery});
+              if(r.more) scheduleHybrid_(3000);
+              await renderExchange_(app);
+              showToast("Shared stock republished.");
+            });
+          } else node("p","Automatic retries are paused. Keep both backups. If only incoming orders are missing on desktop, export from its last imported position on the web and import the missing pages. If outgoing history was lost, recover the original database with its checkpoints. Retyping records cannot restore them. Choose Sync now to verify recovery.");
         }
         node("p","Last successful check — "+(state.lastSync || "Never"));
         const url=field("Web admin address","url",state.remoteUrl);
@@ -232,7 +242,13 @@ async function renderExchange_(app) {
           await renderExchange_(app);
         });
         if(state.minutes) button("Sync now",async()=>{
-          const r=await ask("sync");
+          let r;
+          try { r=await ask("sync"); }
+          catch(e) {
+            if(e.code!=="exchange_history") throw e;
+            await renderExchange_(app);
+            return;
+          }
           if(r.more) scheduleHybrid_(3000);
           await renderExchange_(app);
         });

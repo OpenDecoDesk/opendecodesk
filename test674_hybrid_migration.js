@@ -180,6 +180,57 @@ async function migrate(connected) {
   await transfer();
   assert.equal(d.one("SELECT COUNT(*) n FROM order_payments WHERE orderId='NEW'").n,1);
   assert.equal(d.one("SELECT COUNT(*) n FROM exchange_requests WHERE reviewedAt IS NULL AND orderId='NEW'").n,0);
+  if(connected) {
+    const original=global.fetch;
+    const sale=id=>w.run(`INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,totalCents,subtotalCents,paymentMethod,paid)
+      VALUES('${id}','shop','Customer','','2026-04-01',500,500,'Card',1);
+      INSERT INTO order_items(orderId,orgId,productId,name,type,qty,unitPriceCents,lineTotalCents)
+      VALUES('${id}','shop','tee','Tee','shirt',1,500,500);
+      INSERT INTO order_payments(orderId,amountCents,method,receivedAt,externalRef) VALUES('${id}',500,'card','2026-04-01','pi_${id}');`);
+    global.fetch=async(_,opts)=>Response.json(await transport(w.env,JSON.parse(opts.body).file));
+    w.run("SAVEPOINT live");
+    d.run("SAVEPOINT live");
+    try {
+      await d.call("sync");
+      d.run("SAVEPOINT backup");
+      for(const id of ["R1","R2","R3"]) {
+        sale(id);
+        await d.call("sync");
+        await d.call("sync");
+      }
+      d.run("ROLLBACK TO backup; RELEASE backup");
+      await assert.rejects(d.call("sync"),/desktop history/);
+      assert.ok(!(await d.call("status")).stockRecovery);
+      await transfer();
+      assert.equal(d.one("SELECT COUNT(*) n FROM orders WHERE orderId IN ('R1','R2','R3')").n,3);
+      await assert.rejects(d.call("sync"),/stock history/);
+      const revision=(await d.call("status")).stockRecovery;
+      const pub=()=>w.one("SELECT revision FROM exchange_links WHERE kind='publication'").revision;
+      assert.equal(revision,pub());
+      assert.ok(d.one("SELECT revision FROM exchange_links WHERE kind='snapshot'").revision<revision);
+      const confirm=()=>d.call("recoverStock",{confirm:true,revision});
+      await assert.rejects(d.call("recoverStock",{revision}),/Confirm/);
+      await assert.rejects(d.call("recoverStock",{confirm:true,revision:revision-1}),/Confirm/);
+      w.run("SAVEPOINT pending");
+      sale("PENDING");
+      await assert.rejects(confirm(),/remaining web pages/);
+      w.run("ROLLBACK TO pending; RELEASE pending");
+      assert.equal(pub(),revision);
+      await assert.rejects(d.call("sync"),/stock history/);
+      await confirm();
+      assert.equal(pub(),revision+1);
+      assert.equal(d.one("SELECT revision FROM exchange_links WHERE kind='snapshot'").revision,pub());
+      assert.equal(w.one("SELECT COALESCE(SUM(quantity),0) n FROM exchange_availability").n,0);
+      assert.ok(!(await d.call("status")).historyWarning);
+      await assert.rejects(confirm(),/Confirm/);
+      sale("NEXT");
+      await d.call("sync");
+      assert.ok(d.one("SELECT 1 FROM orders WHERE orderId='NEXT'"));
+    } finally {
+      global.fetch=original;
+      for(const s of [w,d]) s.run("ROLLBACK TO live; RELEASE live");
+    }
+  }
   // Two paid orders compete for the same three pieces. Only one can reserve two.
   for(const id of ["SALE1","SALE2"]) {
     w.run(`INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,totalCents,subtotalCents,paymentMethod,paid)

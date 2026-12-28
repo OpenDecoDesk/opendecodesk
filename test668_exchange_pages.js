@@ -29,7 +29,7 @@ async function install(desktop) {
   dom.window.HTMLAnchorElement.prototype.click=()=>{};
   const uiApi=async body=>{
     const r=await send(body);
-    if(r.status!==200) throw new Error(r.body.message);
+    if(r.status!==200) throw Object.assign(new Error(r.body.message),{code:r.body.code});
     return r.body;
   };
   const render=new Function("document","adminApi_","URL","location","showToast","setTimeout",
@@ -133,6 +133,20 @@ async function install(desktop) {
     online.db._raw.exec("ROLLBACK TO matching; RELEASE matching");
     await local.click("Sync now");
     assert.doesNotMatch(local.app.textContent,/Automatic retries are paused/);
+    // Enable the same shared-stock markers as a completed staged migration.
+    local.db._raw.exec(`SAVEPOINT shared;
+      INSERT INTO exchange_links VALUES('migration','verified','verified',1);
+      INSERT INTO exchange_links VALUES('migration','options','{"stock":1}',1)`);
+    online.db._raw.exec("SAVEPOINT shared; INSERT INTO exchange_links VALUES('publication','stock','old',7)");
+    await local.click("Sync now");
+    assert.match(local.app.textContent,/Republish verified stock/);
+    await local.click("Republish verified stock");
+    assert.match(local.app.textContent,/Confirm the inventory check first/);
+    local.input("checkbox").checked=true;
+    await local.click("Republish verified stock");
+    assert.equal(online.db.q("SELECT revision FROM exchange_links WHERE kind='publication'")[0].revision,8);
+    assert.doesNotMatch(local.app.textContent,/Republish verified stock|Automatic retries are paused/);
+    for(const site of [online,local]) site.db._raw.exec("ROLLBACK TO shared; RELEASE shared");
   } finally { global.fetch=originalFetch; }
   // A stale desktop form cannot make an imported product global.
   online.db._raw.exec("INSERT INTO products(orgId,productId,type,name,pricingMode,flatPriceCents,createdAt,updatedAt) VALUES('club','tee','shirt','Online tee','flat',1500,'t','t')");

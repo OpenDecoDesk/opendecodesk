@@ -2,6 +2,20 @@ OpenDecoDesk keeps orders, production, inventory and the books on your computer.
 
 **Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
 
+## Changes since 2026.12.27.06
+
+- **Guided migration:** Settings → Hybrid exchange now walks you through moving an existing web shop here. It backs up
+  first, practices in a separate copy while the shop stays open, and shows any differences for you to review. Your
+  original data stays untouched until you start the real transfer.
+- **Restore protection:** after restoring a backup, sync pauses until you review it, and stops if the web and desktop
+  histories no longer agree.
+- **Daily backups:** choose **Set up daily backups…** and a folder on another drive. Each copy is checked.
+- **Sync status** is on the dashboard, and sync also runs at startup, on wake and while minimized.
+- **Moving to a new computer:** restore a backup there and choose **Request replacement**.
+
+If you use hybrid exchange, pause scheduled sync, update this program, then update the web shop to 2026.12.28.01, and
+resume. Both need the new version, and files made before the update can't be used after it.
+
 ## Changes since 2026.12.27.05
 
 - **Hybrid sync:** scheduled sync and **Sync now** failed before reaching the web shop. Both work again. Update this

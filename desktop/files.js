@@ -50,16 +50,17 @@ function firstAfter_(keys, after) {
 }
 
 class FileStore {
-  constructor(root) {
+  constructor(root, buckets = BUCKETS) {
     this.root = root;
+    this.buckets = buckets;
     // list(): each bucket's change count (put / delete), and the sorted keys of recent listings.
-    this.generation_ = Object.fromEntries(BUCKETS.map(b => [b, 0]));
+    this.generation_ = Object.fromEntries(buckets.map(b => [b, 0]));
     this.listCache_ = new Map();
   }
   changed_(bucket) { this.generation_[bucket] = (this.generation_[bucket] || 0) + 1; }
 
   dir_(bucket) {
-    if (!BUCKETS.includes(bucket)) throw Object.assign(new Error("No such bucket"), { status: 404 });
+    if (!this.buckets.includes(bucket)) throw Object.assign(new Error("No such bucket"), { status: 404 });
     return path.join(this.root, bucket);
   }
   paths_(bucket, key) {

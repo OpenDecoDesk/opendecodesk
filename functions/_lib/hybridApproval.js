@@ -5,10 +5,11 @@ import { desktopReplacement, webReplacement, replacementReceipt } from "./hybrid
 import { VERSION,MIGRATION,CLOCK,DURATION,rsa,encode,b64,raw,tokenFor,check,expired,update,unavailable,uuid,validTime,webOrigin,parseLink,webContext,post,verifyOwner } from "./hybridApprovalCommon.js";
 import { adminUser } from "./adminAuth.js";
 import { isDesktopEdition } from "./hostConfig.js";
+import { desktopRecovery, newRecovery, recoveryPart, recoveryStep } from "./hybridRecovery.js";
 import { backupForGrant } from "./hybridReadiness.js";
 import { siteBackup, makeSiteBackup } from "./siteBackup.js";
 
-const allowed = new Set(["read","plan","inspect","art","stage","page","finish","cancel","progress"]);
+const allowed = new Set(["backup","read","plan","inspect","art","stage","page","finish","cancel","progress"]);
 async function current(db) {
   const row = await db.prepare("SELECT local FROM exchange_links WHERE kind='guidedApproval' AND remote='current'").first();
   return row ? JSON.parse(row.local) : null;
@@ -66,6 +67,11 @@ export async function retireForRollback(env,id) {
   check(changed.results?.length===1 || await rollbackRecord(db,id),expired);
 }
 // Called only after requireAdmin. Check the password again using the same rate budgets as key setup.
+async function setupLink(token,origin) {
+  const link=await parseLink(token,origin);
+  check(link.request.automaticSetup===1,"Update the desktop app and start a new connection.");
+  return link;
+}
 export async function webApproval(env,body,request,emergency) {
   const db=env.DB, me=adminUser(request);
   check(!isDesktopEdition(env) && me?.role==="admin" && me.id && !me.bootstrap && !me.pending,"Sign in with your web administrator account.");
@@ -82,7 +88,7 @@ export async function webApproval(env,body,request,emergency) {
     const info = {active:!!live(old),staged:!!stage,resumable};
     if (old && sameStage(old.identity) && (stage || live(old))) Object.assign(info,{id:old.identity.id,device:old.identity.device,expires:old.expires,redeemed:!!old.redeemed});
     if (!body.token || staged) return info;
-    const link=await parseLink(body.token,origin);
+    const link=await setupLink(body.token,origin);
     check(sameStage(link.identity),"This migration belongs to another desktop.");
     const proposal={device:link.identity.device,code:link.code,expires:link.expires,...await webContext(db)};
     return {...info,proposal,recovery:live(old) ? null : await siteBackup(env,hostname)};
@@ -118,7 +124,7 @@ export async function webApproval(env,body,request,emergency) {
     await expireApproval(env,body.id);
     return {revoked:true};
   }
-  const link=await parseLink(body.token,origin);
+  const link=await setupLink(body.token,origin);
   check(!live(old),"Revoke the existing approval before approving another desktop.");
   check(body.code===link.code && !staged,"The desktop and the approval code must match. Resolve any active migration first.");
   check(body.scope===(await webContext(db)).scope,"The business or shops changed. Review the approval again.");
@@ -132,7 +138,11 @@ export async function webApproval(env,body,request,emergency) {
     check(backup,problem ? problem+" Try again, or enter a backup yourself." : "That web backup is no longer available. Open the approval link again to review the current one.");
     proof={backup:{...backup,coverage:"database",verified:true}};
   }
-  const evidence=backupForGrant(env,proof,r);
+  if (body.backup===undefined && body.siteBackup===undefined)
+    r.recovery=await newRecovery(env,r.identity.id,body.password);
+  const evidence=r.recovery ? db.prepare(`DELETE FROM global_settings WHERE key='hybridWebBackup' AND EXISTS(
+    SELECT 1 FROM exchange_links WHERE kind='guidedApproval' AND remote='current' AND local=?)`).bind(JSON.stringify(r))
+    : backupForGrant(env,proof,r);
   check(live(r),expired);
   // The tombstone survives revocation. Only one concurrent grant can take the current slot.
   const [grant]=await db.batch([
@@ -162,7 +172,7 @@ const cancelledMessage = i => encode(JSON.stringify(["odd-cancelled-v1",i.id,i.o
 export async function approvalTransport(env,m,origin,dispatch) {
   check(!isDesktopEdition(env) && webOrigin(origin)===origin,unavailable);
   if (m.verb==="replacementReceipt") return replacementReceipt(env,m,origin);
-  if (m.verb==="hello") return {clock:Date.now(),version:VERSION,migration:MIGRATION};
+  if (m.verb==="hello") return {clock:Date.now(),automaticSetup:1,version:VERSION,migration:MIGRATION};
   check(uuid(m.id),expired);
   if (m.verb==="cancelStatus") {
     const receipt=await env.DB.prepare(`SELECT local FROM exchange_links WHERE kind='guidedEmergency' AND remote=?
@@ -187,6 +197,9 @@ export async function approvalTransport(env,m,origin,dispatch) {
     return {approved:true,expires:active.expires};
   }
   check(r.redeemed && live(r),expired);
+  // Signed, time-limited, read-only file pages require no nonce writes.
+  // The database checkpoint and final receipt still consume a nonce.
+  if(m.verb==="backup" && m.fields?.part===true) return recoveryPart(env,r,m.fields);
   // A fresh nonce on every request lets the original desktop backup cancel an interrupted move.
   // Retire only nonces whose signed timestamps are outside the accepted clock window.
   // Prefix the primary key with expiry to avoid scanning a busy migration on every page.
@@ -209,6 +222,9 @@ export async function approvalTransport(env,m,origin,dispatch) {
   if (m.verb==="confirm") return {approved:true,expires:r.expires};
   if (["read","plan","stage"].includes(m.verb) || (m.verb==="page" && m.fields?.trial)) check(r.identity.scope===(await webContext(db)).scope,
     "The business or shops changed. Review a new approval before pausing sales.");
+  if(m.verb==="backup") return recoveryStep(env,r,m.fields?.ack,m.fields);
+  if(r.recovery && !r.recovery.done && ["plan","stage","page"].includes(m.verb))
+    check(false,"Finish the website backup before moving records.");
   return await dispatch(m.verb,m.fields,r.identity);
 }
 
@@ -255,16 +271,20 @@ export async function guidedCall(env,op,fields={}) {
     try { valid=await crypto.subtle.verify("HMAC",key,raw(proof),cancelledMessage(r.identity)); } catch { /* unconfirmed */ }
     return {cancelled:valid};
   }
-  return send(d,live(r) ? r : await refreshGrant(env.DB,d,r),op,fields);
+  const grant=live(r)?r:await refreshGrant(env.DB,d,r);
+  if(op==="backup") return desktopRecovery(env,grant,params=>send(d,grant,op,params),async (hash,recoveryPosition)=>{
+    check(await cas(env.DB,grant,{...grant,recoveryAck:hash,recoveryPosition}),"Desktop backup changed. Retry.");
+  },fields.allowLarge);
+  return send(d,grant,op,fields);
 }
 function view(r) {
   if (!live(r)) {
     if (!r?.redeemed || r.revoked) return {approved:false};
     const {origin,id,device}=r.identity;
-    return {approved:false,expired:true,redeemed:true,origin,id,device,expires:r.expires};
+    return {approved:false,expired:true,rollbackPending:!!r.rollbackPending,redeemed:true,origin,id,device,expires:r.expires};
   }
   const {origin,device,id}=r.identity;
-  return {approved:!!r.redeemed,origin,device,id,expires:r.expires,clockSkewMs:r.clockSkewMs,versionMatch:true,
+  return {approved:!!r.redeemed,rollbackPending:!!r.rollbackPending,origin,device,id,expires:r.expires,clockSkewMs:r.clockSkewMs,versionMatch:true,
     ...(r.redeemed ? {} : {url:origin+"/?oddApproval="+r.token+"#exchange",code:r.code})};
 }
 export async function desktopApproval(env,body) {
@@ -282,9 +302,10 @@ export async function desktopApproval(env,body) {
   if (body.op==="approvalStart") {
     const origin=webOrigin(body.url);
     const hello=await post(origin,{verb:"hello"});
+    check(hello.automaticSetup===1,"Update the website before connecting this desktop.");
     check(hello.version===VERSION && hello.migration===MIGRATION,update);
     check(validTime(hello.clock),"The web and desktop clocks differ by more than two minutes. Correct the time on this computer.");
-    const created=Date.now(), token=tokenFor({origin,id:crypto.randomUUID(),created,device:String(body.device || "Desktop").trim(),
+    const created=Date.now(), token=tokenFor({origin,automaticSetup:1,id:crypto.randomUUID(),created,device:String(body.device || "Desktop").trim(),
       migration:MIGRATION,version:VERSION,workspace:d.workspace,publicKey:d.publicMaterial});
     const {identity,expires,code}=await parseLink(token,origin);
     const r={identity,expires,code,token,clockSkewMs:hello.clock-created};

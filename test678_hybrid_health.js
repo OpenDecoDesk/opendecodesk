@@ -104,6 +104,22 @@ async function lifecycle(){
     await assert.rejects(call(desktop,"resumeAfterRestore",{confirm:true,restoredAt:"review"}),/replacement is pending/);
     sql(desktop,"DELETE FROM exchange_links WHERE kind='replacement'");
     await call(desktop,"resumeAfterRestore",{confirm:true,restoredAt:"review"});
+    let now=Date.now()+1000;
+    let failures=0;
+    const interrupted=async()=>{ failures++;throw Object.assign(Error("Desktop could not reach the web shop."),{exchange:true}); };
+    for(const seconds of [30,60,120,240,480,900,900]) {
+      await automaticSync(desktop,interrupted,failures===0,()=>now);
+      const state=(await call(desktop,"status")).health;
+      assert.equal(Date.parse(state.nextCheck),now+seconds*1000);
+      assert.equal(state.retrying,failures<4);
+      assert.equal(!!state.warning,failures>=4);
+      const prior=failures;
+      await automaticSync(desktop,interrupted,false,()=>now+1000);
+      assert.equal(failures,prior);
+      now+=seconds*1000;
+    }
+    await automaticSync(desktop,async()=>({more:false}),true);
+    assert.equal((await call(desktop,"status")).health.warning,"");
     const before=(await call(desktop,"status")).lastSync;
     await automaticSync(desktop,async()=>{throw new Error("internal detail");},true);
     const failed=await call(desktop,"status");

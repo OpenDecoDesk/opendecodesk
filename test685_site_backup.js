@@ -71,8 +71,11 @@ async function run() {
   const drop = key => w.DB.q("DELETE FROM global_settings WHERE key=?", key);
   await exchange(d, { op: "pair", confirm: true }, "Owner");
   // What desktopApproval's Start puts in the link (its own fetch, "hello", is answered here).
+  global.fetch=async()=>Response.json({status:"ok",clock:Date.now(),version:5,migration:4});
+  await assert.rejects(desktopApproval(d,{op:"approvalStart",url:origin}),/Update the website/);
+  global.fetch=cf.fetch;
   const link = async () => {
-    global.fetch = async () => Response.json({ status: "ok", clock: Date.now(), version: 5, migration: 4 });
+    global.fetch = async () => Response.json({ status: "ok", clock: Date.now(), automaticSetup: 1, version: 5, migration: 4 });
     const p = await desktopApproval(d, { op: "approvalStart", url: origin, device: "Shop computer" });
     global.fetch = cf.fetch;
     return { token: new URL(p.url).searchParams.get("oddApproval"), code: p.code };
@@ -200,9 +203,146 @@ async function run() {
   assert.ok((await step()).running);
   assert.equal(get(SELF_UPDATE_RUN_KEY).phase, "export", "the update's own run is never touched");
 
+  // Approval without form metadata starts the existing site backup automatically
+  // when needed. Only the encrypted archive descriptor leaves the server.
+  drop(SITE_BACKUP_RUN_KEY);drop(SELF_UPDATE_RUN_KEY);
+  const {recoveryStep}=require("./functions/_lib/hybridRecovery.js");
+  for(const fresh of [true,false]) {
+    const oldCount=cf.exports;
+    const request=await link();
+    const legacy=JSON.parse(Buffer.from(request.token,"base64url"));
+    delete legacy.automaticSetup;
+    await assert.rejects(web("approvalInfo",{token:Buffer.from(JSON.stringify(legacy)).toString("base64url")}),/Update the desktop/);
+    const {proposal}=await web("approvalInfo",{token:request.token});
+    await web("approvalGrant",{...request,scope:proposal.scope,confirm:true,password});
+    assert.equal(get("hybridWebBackup"),undefined);
+    const current=()=>JSON.parse(w.DB.q("SELECT local FROM exchange_links WHERE kind='guidedApproval'")[0].local);
+    let response,ack="";
+    if(fresh) {
+      updated({at:at(23*HOUR)});
+      assert.ok(!(await recoveryStep(w,current(),ack)).ready);
+      assert.ok(current().recovery.run);
+      cf.down=true;
+      await assert.rejects(recoveryStep(w,current(),ack),/didn't answer/);
+      cf.down=false;
+      assert.ok(!current().recovery.run);
+    }
+    for(let i=0;i<12;i++) {
+      response=await recoveryStep(w,current(),ack);
+      if(response.ready) break;
+      if(response.encrypted) {
+        assert.doesNotMatch(response.encrypted,/db-1|cf-key|customer|export\.example/);
+        ack=require("node:crypto").createHash("sha256").update(response.encrypted).digest("hex");
+      }
+    }
+    assert.ok(response.ready);
+    assert.equal(response.backup.coverage,"database+files");
+    assert.equal(cf.exports,oldCount+Number(fresh));
+    assert.deepEqual(response.backup,get("hybridWebBackup"));
+    assert.deepEqual(current().recovery.done,response.backup);
+    assert.ok(!current().recovery.wrapped);
+    if(!fresh) {
+      // Model the 48-hour approval granted at redemption.
+      w.DB.q("UPDATE exchange_links SET revision=? WHERE kind='guidedApproval'",Date.now()+48*HOUR);
+      const before=Date.now;
+      const now=before()+25*HOUR;
+      Date.now=()=>now;
+      try {
+        for(let i=0;i<12;i++) {
+          response=await recoveryStep(w,current(),ack);
+          assert.ok(!response.encrypted,"files already verified");
+          if(response.ready) break;
+        }
+        assert.ok(response.ready && response.renewal);
+        assert.equal(response.backup.at,new Date(now).toISOString());
+        assert.equal(cf.exports,oldCount+1);
+        assert.deepEqual(response.backup,get("hybridWebBackup"));
+      } finally {Date.now=before;}
+    }
+    await web("approvalRevoke",{id:current().identity.id,confirm:true,password});
+  }
+
+  // D1 reports the database size on reads. The SQL shim needs that metadata.
+  const prepare=w.DB.prepare;
+  w.DB.prepare=sql=>{
+    const stmt=prepare(sql);
+    if(sql.startsWith("SELECT name,type,sql FROM sqlite_master")) {
+      const all=stmt.all;
+      stmt.all=async()=>{const r=await all();r.meta.size_after=1048576;return r;};
+    }
+    return stmt;
+  };
+  for(const failure of [{r2On:false},{refuse:/bookmark$/},{refuse:/export$/}]) {
+    drop(SITE_BACKUP_RUN_KEY);drop(SELF_UPDATE_RUN_KEY);
+    Object.assign(cf,{r2On:true,refuse:null},failure);
+    const request=await link();
+    const {proposal}=await web("approvalInfo",{token:request.token});
+    await web("approvalGrant",{...request,scope:proposal.scope,confirm:true,password});
+    const current=()=>JSON.parse(w.DB.q("SELECT local FROM exchange_links WHERE kind='guidedApproval'")[0].local);
+    const big={...w,IMAGES:{list:async()=>({objects:[{size:1024**3}]})}};
+    const warning=await recoveryStep(big,current(),"");
+    assert.equal(warning.warning.parts,21846);
+    assert.ok(!current().recovery.run);
+    let reply;
+    for(let i=0;i<10;i++) {
+      reply=await recoveryStep(w,current(),"",{allowLarge:true});
+      if(reply.encrypted) break;
+    }
+    assert.ok(reply.encrypted && !current().recovery.run);
+    assert.equal(current().recovery.pending.next.database.source,"desktop");
+    const {recoveryPart}=require("./functions/_lib/hybridRecovery.js");
+    const digest=data=>require("node:crypto").createHash("sha256").update(data).digest("hex");
+    const ack=digest(reply.encrypted);
+    // The worker integration tests don't contribute to Node coverage. Drive
+    // both sides here too, with an interrupted disk write and a changing file.
+    const {desktopRecovery}=require("./functions/_lib/hybridRecovery.js");
+    const parts=new Map(),reads=[];
+    const desktop={identity:current().identity};
+    let etag="first",diskOK=false;
+    const local={HYBRID_RECOVERY:{
+      put:async(path,bytes)=>parts.set(path,bytes),
+      get:async path=>new Response(diskOK?parts.get(path):"corrupt")
+    }};
+    const site={...w,IMAGES:{
+      list:async()=>({objects:etag?[{key:"logo",size:70000,etag}]:[]}),
+      get:async(key,{range})=>{
+        assert.equal(key,"logo");
+        reads.push([etag,range.offset]);
+        return {etag,arrayBuffer:async()=>new Uint8Array(Math.min(70000-range.offset,range.length)).buffer};
+      }
+    }};
+    const next=()=>desktopRecovery(local,desktop,params=>params.part?
+      recoveryPart(site,current(),params):reply,(hash,position)=>{
+        desktop.recoveryAck=hash;
+        desktop.recoveryPosition=position;
+      });
+    await assert.rejects(next(),/verify the website backup/);
+    assert.ok(!desktop.recoveryAck);
+    diskOK=true;
+    await next();
+    assert.equal(desktop.recoveryAck,ack);
+    await next(); // first part
+    etag="replacement";
+    await next(); // discard first
+    await next(); // restart replacement at offset zero
+    etag=null;
+    await next(); // discard deleted replacement
+    assert.deepEqual(reads,[["first",0],["replacement",0]]);
+    assert.equal(parts.size,5);
+    const finished=await recoveryPart(site,current(),{ack:desktop.recoveryAck,...desktop.recoveryPosition});
+    assert.equal(finished.index,5);
+    assert.equal(finished.part,false);
+    const end=digest(finished.encrypted);
+    const bad={...finished.cursor,data:"bad"};
+    await assert.rejects(recoveryStep(w,current(),end,{cursor:bad}),/position/);
+    await assert.rejects(recoveryStep(w,current(),ack,{cursor:finished.cursor}),/position/);
+    assert.ok(!get("hybridWebBackup"));
+    assert.ok((await recoveryStep(w,current(),end,{cursor:finished.cursor})).ready);
+    await web("approvalRevoke",{id:current().identity.id,confirm:true,password});
+  }
   // The audit log has one line for a backup, not one a step.
   const route = fs.readFileSync("functions/api/orders.js", "utf8");
-  assert.match(route, /body\.op==="approvalBackup" \? result\.run\.started : !\[/);
+  assert.match(route, /body\.op==="approvalBackup" \? result\.run\.started :\s*body\.op==="approvalPoll" \? result\.approved :\s*!\[/);
 
   assert.doesNotMatch(JSON.stringify(replies), /opendecodesk-db|db-1|cf-key|acct-1|bm-1|export\.example/, "no file, database, account or key reaches the page");
   console.log("The site's own backup: found, checked, made, refused and approved with. Passed.");

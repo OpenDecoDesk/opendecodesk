@@ -360,6 +360,15 @@ function noteUpdateLeft_(dataDir) {
   try { if (note) writeWhole_(updateNote_(dataDir), JSON.stringify({ ...note, left: folderMark_(statePaths(dataDir).state) })); } catch (e) { /* then it is copied again */ }
 }
 
+// stopLeftover has closed the old worker. No prior owner can still be
+// writing to the isolated database during startup.
+async function unlockWorkspace(db) {
+  await db.batch([
+    db.prepare("DELETE FROM exchange_links WHERE kind='guidedLock' AND remote='step'"),
+    db.prepare("UPDATE exchange_pair SET lease=0 WHERE side='desktop' AND lease<>0")
+  ]);
+}
+
 // Starts the server. Returns { url, port, mf, migrations, stop() }.
 //   dataDir       the data folder (made if missing)
 //   port          the port to try first (0 or missing: any free one); the one used is remembered
@@ -412,6 +421,9 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   }
   const paths = statePaths(dataDir);
   const store = new FileStore(paths.files);
+  // Website recovery archives outlive both the disposable database and its
+  // reset. They are never addressable through the three application buckets.
+  const recoveryStore = workspace.active && new FileStore(path.join(dataDir, "backups", "website-recovery"), ["recovery"]);
   await copyOldR2_(Miniflare, paths, store, dataDir, log);
   // This start's key for the program's own services (binding-key.js): Miniflare answers the Node
   // functions below through a web server of its own on 127.0.0.1, which any program on this computer
@@ -451,7 +463,7 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
         assetConfig: { not_found_handling: "single-page-application", html_handling: "auto-trailing-slash", has_static_routing: true },
       },
       d1Databases: { DB: "desktop" },
-      wrappedBindings: { IMAGES: bucket("images"), RECEIPTS: bucket("receipts"), DESIGNS: bucket("designs"), ...(mailer ? { MAILER: { scriptName: "mailer" } } : {}) },
+      wrappedBindings: { IMAGES: bucket("images"), RECEIPTS: bucket("receipts"), DESIGNS: bucket("designs"), ...(recoveryStore ? { HYBRID_RECOVERY: bucket("recovery") } : {}), ...(mailer ? { MAILER: { scriptName: "mailer" } } : {}) },
       durableObjects: { AGENT_MAILBOX: "AgentMailbox" },
       // DESKTOP_SUPPLIERS: the owner turned on supplier connections (Global settings), which need the
       // internet — hostConfig.js desktopSuppliersOn. DESKTOP_EMAIL: email is set up (desktopEmailOn),
@@ -466,7 +478,10 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
       modules: true,
       scriptPath: path.join(__dirname, "r2-files-binding.mjs"),
       bindings: { BINDING_KEY: bindingKey },
-      serviceBindings: { STORE: guard(bindingKey, (request) => store.handle(request)) },
+      serviceBindings: { STORE: guard(bindingKey, (request) => {
+        const target = recoveryStore && new URL(request.url).pathname === "/recovery" ? recoveryStore : store;
+        return target.handle(request);
+      }) },
     }, ...(mailer ? [{
       name: "mailer",
       modules: true,
@@ -496,8 +511,9 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
     await holdCampaigns(db, cfg, log);
     written = await recordDesktopEvents(db, cfg, log);   // menu resets, restores
     await holdHybridAfterRestore(db,cfg);
+    if (workspace.active) await unlockWorkspace(db);
     adminMarks = await adminMarks_(db);
-  } catch (e) {   // a database that can't be used: nothing is left running on it (main.js may put another one in place)
+  } catch (e) {   // Stop before main.js attempts a restore.
     try { await mf.dispose(); forgetServer(dataDir); } catch (_) { /* best effort */ }
     noteUpdateLeft_(dataDir);
     throw e;
@@ -512,6 +528,13 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   const url = "http://localhost:" + used + "/";
   return {
     url, port: used, mf, migrations: result, fresh, putBack, copyFrom, hybridActive: workspace.active,
+    async resumeConnection() {
+      if (workspace.active) return true;
+      return !!await db.prepare(`SELECT 1 FROM exchange_links a JOIN exchange_pair p
+        ON p.workspace=json_extract(a.local,'$.identity.workspace')
+        WHERE a.kind='guidedApproval' AND a.remote='current' AND p.side='desktop' AND p.peer IS NULL
+        AND (json_extract(a.local,'$.rollbackPending')=1 OR json_extract(a.local,'$.expires')>?)`).bind(Date.now()).first();
+    },
     // The passphrase for the program's own first sign-in (main.js); see firstRunKeyFor.
     firstRunKey: () => firstRunKeyFor(db, cfg, secrets),
     // A restored backup with no Admin who can sign in here: the sign-in screen points to Start fresh (main.js).

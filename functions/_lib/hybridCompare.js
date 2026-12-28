@@ -65,3 +65,49 @@ export async function comparePage(db,remote,position={},migration=false) {
   const following=areas[areas.indexOf(area)+1];
   return {issues,next:next?{area,after:next}:following?{area:following}:null};
 }
+
+// Practice is a moving target. Keep a projection of the signed source page in
+// the disposable desktop transaction, never in web storage or the final copy.
+// This distinguishes a subsequent web edit from an incorrect desktop import.
+export function practiceSource(d,add) {
+  const records=[];
+  const remember=(area,row)=>records.push({area,...row});
+  const sum=(rows,key)=>rows.length?rows.reduce((n,r)=>n+r[key],0):null;
+  for(const o of d.orders) {
+    const items=d.items.filter(i=>i.orderId===o.orderId && i.cancelDate==null);
+    const receipts=d.payments.filter(p=>p.orderId===o.orderId && p.voidedAt==null);
+    remember("orders",{ref:o.orderId,total:o.totalCents,voided:o.voidedAt,paid:o.paid,tracking:o.trackingNumber,
+      production:o.manufacturedAt,shipped:o.shippedAt,pickup:o.readyForPickupAt,delivered:o.deliveredAt,
+      completed:o.completedAt,items:sum(items,"lineTotalCents"),tax:sum(items,"taxCents"),
+      payments:sum(receipts,"amountCents"),fees:sum(receipts,"feeCents")});
+  }
+  for(const p of d.payments) remember("receipts",{ref:p.id,orderId:p.orderId,amount:p.amountCents,
+    fees:p.feeCents,received:p.receivedAt,voided:p.voidedAt,method:p.method,kind:p.kind,
+    account:p.giftCardId!=null || p.method==="card"?null:p.accountName});
+  for(const t of d.payouts) if(t.deletedAt==null)
+    remember("transfers",{ref:t.externalRef,amount:t.amountCents,deleted:null});
+  for(const g of d.migration.gifts) remember("cards",{ref:g.id,status:g.status,balance:g.balanceCents});
+  for(const r of d.migration.stock)
+    remember("stock",{ref:JSON.stringify([r.orgId,r.productId,r.size,r.variant]),quantity:r.quantity,cost:r.avgCostCents});
+  if(records.length) add(`INSERT INTO exchange_links(kind,remote,local,revision)
+    SELECT 'practiceSource',json_array(json_extract(value,'$.area'),json_extract(value,'$.ref')),value,0
+    FROM json_each(?)`,JSON.stringify(records));
+}
+
+// Compare only differences against the source projection. New web records
+// will be copied from scratch in the paused transfer. A desktop value that
+// doesn't match its original signed page must never be dismissed as activity.
+export async function practiceConflicts(db,issues) {
+  if(!issues.length) return [];
+  const key=i=>JSON.stringify([i.area,i.ref]);
+  const {results}=await db.prepare(`SELECT remote,local FROM exchange_links WHERE kind='practiceSource'
+    AND remote IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(issues.map(key))).all();
+  const original=new Map(results.map(r=>[r.remote,JSON.parse(r.local)]));
+  return issues.filter(issue=>{
+    const row=original.get(key(issue));
+    if(issue.missing==="desktop") return !!row;
+    if(issue.missing==="web") return !row || !["stock","transfers"].includes(issue.area);
+    return !row || issue.changes.some(c=>row[c.field]!==c.desktop &&
+      !(issue.area==="receipts" && c.field==="account" && row.account===null));
+  });
+}

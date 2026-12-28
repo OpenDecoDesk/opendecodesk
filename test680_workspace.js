@@ -36,6 +36,10 @@ async function check() {
     assert.throws(() => server.wipeData(dir), /Finish or cancel/);
     const restarted = await server.startServer({ dataDir: dir });
     assert.equal(restarted.hybridActive, true);
+    assert.equal(await restarted.resumeConnection(), true);
+    const temporary = await restarted.mf.getD1Database("DB");
+    await temporary.prepare("INSERT INTO exchange_links VALUES('guidedLock','step','previous worker',9999999999999)").run();
+    await temporary.prepare("UPDATE exchange_pair SET lease=9999999999999").run();
     await restarted.stop();
     assert.deepEqual(status(dir), first);
     const cache = "guided-cache/artwork.dst";
@@ -45,9 +49,17 @@ async function check() {
       await DESIGNS.put(cache, Buffer.from("stitched"), { customMetadata: { filename: "sample.dst" } });
       await DESIGNS.put("order-files/sample", Buffer.from("practice only"));
     });
+    const again = await server.startServer({ dataDir: dir });
+    const reopened = await again.mf.getD1Database("DB");
+    assert.equal(await reopened.prepare("SELECT 1 FROM exchange_links WHERE kind='guidedLock'").first(), null);
+    assert.equal((await reopened.prepare("SELECT lease FROM exchange_pair").first()).lease, 0);
+    await again.stop();
     await assert.rejects(changeWorkspace(dir, "promote"), /migration has changed/);
     await withWorkspace(dir, first.id, ({ DB }) => DB.prepare(
-      "UPDATE exchange_links SET local=json_set(local,'$.reviewPages',2,'$.reviewed',1) WHERE kind='guided' AND remote='state'").run());
+      "UPDATE exchange_links SET local=json_set(local,'$.automatic',1) WHERE kind='guided' AND remote='state'").run());
+    await assert.rejects(changeWorkspace(dir,"reset"), /Confirm Finish connection/);
+    await withWorkspace(dir, first.id, ({ DB }) => DB.prepare(
+      "UPDATE exchange_links SET local=json_set(local,'$.automatic',0,'$.reviewPages',2,'$.reviewed',1) WHERE kind='guided' AND remote='state'").run());
     await assert.rejects(changeWorkspace(dir, "reset"), /confirm all practice differences/);
     await withWorkspace(dir, first.id, ({ DB }) => stage(DB, "rehearsed"));
     const seal = path.join(dest, "recovery.json");
@@ -90,6 +102,9 @@ async function check() {
     } finally { fs.renameSync = rename; }
     assert.equal(fs.existsSync(path.join(dir, "state/files/designs", cache)), false);
     assert.equal(await current(DB => DB.prepare(query).first()), null);
+    const rollback = await current(DB=>DB.prepare("SELECT local FROM exchange_links WHERE kind='guidedApproval'").first());
+    assert.equal(JSON.parse(rollback.local).rollbackPending,1);
+    await current(DB=>DB.prepare("UPDATE exchange_links SET local=json_remove(local,'$.rollbackPending') WHERE kind='guidedApproval'").run());
     const second = await changeWorkspace(dir, "prepare");
     await assert.rejects(withWorkspace(dir, first.id, () => {}), /no longer current/);
     await withWorkspace(dir, second.id, async ({ DB, DESIGNS }) => {
@@ -100,6 +115,10 @@ async function check() {
     });
     await assert.rejects(changeWorkspace(dir, "cancel"), /migration has changed/);
     assert.equal((await changeWorkspace(dir, "promote")).active, false);
+    const after = path.join(dir, "backups", "after-hybrid-" + second.id);
+    assert.ok(server.openWithKey(after, server.recoveryKey(dir).key).secrets);
+    assert.ok(fs.existsSync(path.join(after, "files/designs/order-files/hybrid/real.dst")));
+    assert.ok(!fs.existsSync(path.join(after,"files/designs",cache)));
     const promoted = await server.startServer({ dataDir: dir });
     assert.equal(promoted.hybridActive, false);
     await promoted.stop();

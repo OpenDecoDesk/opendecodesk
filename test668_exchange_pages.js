@@ -42,6 +42,7 @@ async function install(desktop) {
     assert.ok(button,app.textContent.slice(-300));
     await button.onclick();
   }
+  await click("Manual file exchange");
   function select(data) {
     Object.defineProperty(input("file"),"files",{configurable:true,value:[{size:120,text:async()=>JSON.stringify(data)}]});
   }

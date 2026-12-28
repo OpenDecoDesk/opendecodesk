@@ -1,185 +1,300 @@
-// Desktop-only. All signed pages stay between the two servers.
-async function renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords}) {
+// Desktop only. The saved server phase is the authority after every restart
+// or lost reply. The renderer never remembers an approval or a cutover.
+async function renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual}) {
   const native=window.oddDesktop?.hybridWorkspace;
   if(!native) return false;
   const info=state.paired ? await ask("guideStatus") : {};
   if(state.pinned && !info.active) return false;
   const {active,approval:a,state:s={}}=info;
   const refresh=()=>renderExchange_(app);
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const transient=e=>/temporar|rate limit|too many requests|network|timeout|timed out|interrupted|reply|reach|fetch|offline|connection lost|try again shortly/i.test(e.message);
+  const panel=node("div");
+  let stopping=false;
   const change=async action=>{
+    if(!page.isConnected) return;
     const result=await native(action);
     if(result?.error) throw new Error(result.error);
     window.hybridIsolated_=!!result?.active;
     location.reload();
   };
-  const requireChecked=(box,message)=>{
-    if(!box.checked) throw new Error(message);
-  };
-  node("h2","Move online shops to this desktop");
-  status.textContent=active?"Isolated migration workspace. Regular work is paused on this computer.":"Guided setup";
-  if(!active) {
-    if(a?.expired && a.redeemed) {
-      node("p","The migration approval expired. On the web, review the pause and renew the same computer’s permission. Then refresh to resume or send the rollback receipt.");
-      button("Check renewed approval",refresh);
+  function progress(text) {
+    status.textContent=text;
+    const bar=node("progress",null,panel);
+    bar.style.width="100%";
+    bar.setAttribute("aria-label",text);
+  }
+  // Never discard a copy when the website might already have accepted it.
+  function restore(phase) {
+    if(!active || ["activating","activated","discarding"].includes(phase)) return;
+    const paused=["starting","checking","transfer","verified","ready"].includes(phase);
+    button(paused?"Restore previous setup":"Cancel",async()=>{
+      if(!window.confirm(paused?"Stop connecting and restore the previous setup? Sales reopen after both copies confirm cancellation.":"Cancel setup and return to the original desktop?")) return;
+      stopping=true;
+      try {
+        const {state:current}=await ask("guideDiscard",{confirm:true});
+        if(current.phase==="discarding") await change("cancel");
+      } catch(e) {
+        stopping=false;
+        throw e;
+      }
+    },panel);
+  }
+  function problem(e,phase) {
+    if(!page.isConnected) return;
+    panel.replaceChildren();
+    status.textContent="Connection interrupted";
+    const alert=node("p",e.message || "Check your internet connection and try again.",panel);
+    alert.setAttribute("role","alert");
+    if(["starting","checking","transfer","verified"].includes(phase))
+      node("p","Check the website before taking orders. Online ordering may still be paused.",panel);
+    button("Try again",refresh,panel);
+    if(!active && a?.approved && !info.rollbackPending) {
+      button("Cancel connection",async()=>{
+        await ask("guideCancel",{confirm:true});
+        await refresh();
+      },panel);
     }
-    if(!a?.approved && !a?.url) {
-      node("p","Use the web admin address to transfer directly. You’ll approve this computer in your browser. You can also exchange files offline below.");
-      const url=field("Web admin address","url","https://");
-      const device=field("Computer name","text","Shop desktop");
-      const restart=a?.redeemed && field("I verified that the previous web installation has reopened and no rollback is pending.","checkbox");
-      button("Connect to website",async()=>{
-        if(restart) requireChecked(restart,"Check the previous migration before replacing its approval.");
-        await ask("guideConnect",{url:url.value.trim(),device:device.value.trim(),restart:!!restart});
+    if(phase==="activating") {
+      node("p","We’ll check whether the website reopened before making any changes.",panel);
+      button("Check for cancellation",async()=>{
+        await ask("guideVerifyCancel");
+        await refresh();
+      },panel);
+    } else restore(phase);
+    if(["transfer","checking","verified"].includes(phase)) compareRecords("guideCompare");
+  }
+  async function resume(op,params={}) {
+    let retries=0,current=s,polls=0;
+    while(page.isConnected && !stopping) {
+      try {
+        if(op==="prepare") return await change("prepare");
+        if(op==="rollback") {
+          await ask("guideCancel",{confirm:true});
+          if(page.isConnected) await refresh();
+          return;
+        }
+        if(op==="poll") {
+          if(Date.now()>=a.expires) return problem(Error("The approval link expired. Try again to start a new connection."));
+          const approval=await ask("approvalPoll");
+          if(!page.isConnected || stopping) return;
+          if(!approval.approved) {
+            retries=0;
+            await wait(++polls<=16?3500:15000);
+            continue;
+          }
+          return await refresh();
+        }
+        if(op) current=(await ask(op,params)).state;
+        if(!page.isConnected || stopping) return;
+        if(current.phase==="discarding") return await change("cancel");
+        if(current.phase==="activated") return await change("promote");
+        if(current.backupWarning) return await refresh();
+        if(current.renewingBackup || current.waitingForCheckout) {
+          panel.replaceChildren();
+          progress(current.renewingBackup?current.progress:
+            current.checkoutId?"Waiting for checkout on order "+current.checkoutId+"…":"Waiting for checkout to finish…");
+          restore("practice");
+          op="guideNext"; params={}; retries=0;
+          await wait(current.renewingBackup?1000:20000);
+          continue;
+        }
+        if(current.phase==="rehearsed" && current.finishApproved) return await change("reset");
+        if(current.conflicts?.length || current.phase==="rehearsed" ||
+          (!current.finishApproved && ["ready","verified"].includes(current.phase))) return await refresh();
+        const labels={
+          backup:"Backing up the website…",practice:"Preparing your orders…",ready:"Checking the website…",
+          starting:"Pausing online ordering…",transfer:"Transferring your records…",
+          checking:"Verifying your records…",verified:"Records verified…",activating:"Reopening online ordering…"
+        };
+        if(!labels[current.phase]) throw Error("Check that both installations are up to date.");
+        status.textContent=current.progress || (current.phase==="practice" && current.position?"Checking your records…":labels[current.phase]);
+        retries=0;
+        op="guideNext"; params={};
+        await wait(150);
+      } catch(e) {
+        const locked=/already in progress|migration step is still running/i.test(e.message);
+        if(locked && retries<12) {
+          status.textContent="Waiting for the previous step…";
+          retries++;
+          await wait(20000);
+          continue;
+        }
+        if(!transient(e) || retries>=3) return problem(e,current.phase);
+        status.textContent="Reconnecting…";
+        await wait(2000*2**retries++);
+        if(!page.isConnected || stopping) return;
+        // A failed request may already have committed. Read back its result
+        // before sending any further command, including activation.
+        if(active) {
+          try {
+            const saved=(await ask("guideStatus")).state;
+            if(saved.phase && (saved.phase!==current.phase || saved.finishApproved!==current.finishApproved ||
+              saved.cursor!==current.cursor)) return await refresh();
+          } catch { /* retry the same operation under its server-side guard */ }
+        }
+      }
+    }
+  }
+  if(!active) {
+    if(info.rollbackPending || a?.rollbackPending) {
+      progress("Restoring the previous setup…");
+      await resume("rollback");
+      return true;
+    }
+    if(a?.expired && a.redeemed) {
+      status.textContent="Permission expired. Check your website before restarting.";
+      button("Try again",refresh);
+      button("Restart connection",async()=>{
+        if(!window.confirm("Is the website open for orders with no transfer in progress?")) return;
+        const proposal=await ask("guideConnect",{url:a.origin,device:a.device,restart:true});
+        if(proposal.url?.startsWith("https://")) window.open(proposal.url,"_blank","noopener,noreferrer");
         await refresh();
       });
-      return false;
+      return true;
     }
-    node("p",a.device+" · "+a.origin);
+    if(!a?.approved && !a?.url) {
+      status.textContent="Take orders online. Manage production, payments and accounting on this computer.";
+      let address="";
+      try { address=window.localStorage.getItem("websiteAddress")||""; } catch {}
+      const url=field("Website address","url",address);
+      url.placeholder="https://yourshop.example.com";
+      url.autocomplete="url";
+      url.style.width="100%";
+      const connect=button("Connect website",async()=>{
+        const value=url.value.trim();
+        if(!value) throw Error("Enter the website address.");
+        const requested=/^https?:\/\//i.test(value)?value:"https://"+value;
+        let address;
+        try { address=new URL(requested); } catch { throw Error("Check the website address."); }
+        if(address.username || address.password) throw Error("Enter the website address without a username or password.");
+        const {url:resolved}=await ask("guideResolve",{url:address.origin});
+        const device=await window.oddDesktop.computerName?.() || "Desktop";
+        if(!page.isConnected) return;
+        const proposal=await ask("guideConnect",{url:resolved,device});
+        try { window.localStorage.setItem("websiteAddress",new URL(resolved).origin); } catch {}
+        if(!page.isConnected) return;
+        // Electron routes this HTTPS link to the default browser, never to
+        // the privileged local window. A visible link remains as a fallback.
+        try {
+          if(proposal.url?.startsWith("https://")) window.open(proposal.url,"_blank","noopener,noreferrer");
+        } catch { /* display the fallback link */ }
+        await refresh();
+      });
+      url.onkeydown=e=>{ if(e.key==="Enter") connect.click(); };
+      openManual();
+      return true;
+    }
     if(!a.approved) {
-      node("p","Compare this code with the one in your browser before approving.");
-      node("strong",a.code);
-      node("p","Expires "+new Date(a.expires).toLocaleString());
-      const link=node("a","Open web approval",node("p"));
+      status.textContent="Approve this computer in your browser. Check that the codes match.";
+      node("p",a.device+" · "+a.origin);
+      node("strong",a.code).style.cssText="font-size:1.5em;letter-spacing:.08em";
+      const link=node("a","Open approval page",node("p"));
       link.href=a.url;
       link.target="_blank";
       link.rel="noopener noreferrer";
-      button("Check approval",async()=>{
-        if(!(await ask("approvalPoll")).approved) throw new Error("Approval is still pending. Check the web admin page.");
-        await refresh();
+      button("Cancel",async()=>{
+        stopping=true;
+        try { await ask("guideAbandon",{id:a.id}); await refresh(); }
+        catch(e) { stopping=false; throw e; }
       });
-      return false;
+      void resume("poll");
+      return true;
     }
-    node("p","Approved. Finish other desktop work before continuing. We’ll verify a separate recovery copy in the backups folder and practice on a disposable copy. Web sales continue.");
-    button("Back up and open practice workspace",()=>change("prepare"));
-    const cancel=field("I am back on the original desktop and want to cancel the approved migration.","checkbox");
-    button("Send rollback receipt and cancel",async()=>{
-      requireChecked(cancel,"Confirm the original desktop has been restored.");
-      await ask("guideCancel",{confirm:true});
-      await refresh();
-    });
+    progress("Backing up this computer…");
+    await resume("prepare");
     return true;
   }
-  button("Refresh migration status",refresh);
-  const progress=node("p");
-  progress.setAttribute("role","status");
-  function describe(r) {
-    progress.textContent=(r.phase==="practice"?"Practice import":"Transfer")+" · "+r.packages+" batches · position "+r.cursor+" · "+(r.bytes/1048576).toFixed(2)+" MiB";
-  }
-  const run=async(op,params={})=>{
-    let retries=0;
-    while(page.isConnected) {
-      let r;
-      try { r=(await ask(op,params)).state; }
-      catch(e) {
-        if(retries>=3 || !/temporar|rate limit|too many requests|network|timeout|interrupted/i.test(e.message)) throw e;
-        await new Promise(resolve=>setTimeout(resolve,2000*2**retries++));
-        continue;
-      }
-      describe(r);
-      if(r.phase==="checking" || (r.phase==="practice" && r.position)) progress.textContent="Comparing "+(r.position?.area||"orders")+" with the website…";
-      if(!["practice","transfer","starting","checking"].includes(r.phase) || r.conflicts?.length) break;
-      retries=0;
-      op="guideNext";
-      params={};
-      await new Promise(resolve=>setTimeout(resolve,150));
-    }
-    if(page.isConnected) await refresh();
-  };
-  if(!s.phase) {
-    node("p","Sales stay open during practice. Check the source accounts and any customer links that need follow-up. Quitting pauses the transfer.");
-    const stock=field("Share finished stock availability with online shops","checkbox");
-    const gifts=field("Allow online gift card requests for desktop review","checkbox");
-    const recovery=field("How will you restore artwork and other files if the web backup covers only the database?","text");
-    button("Run practice import",()=>run("guidePractice",{stock:stock.checked,gifts:gifts.checked,recoveryPlan:recovery.value}));
-  } else if(["practice","transfer","starting","checking"].includes(s.phase)) {
-    describe(s);
-    for(const issue of s.conflicts||[]) node("p",issue);
+  const phase=s.phase;
+  if(!phase) {
+    progress("Checking backups…");
+    restore("practice");
+    await resume("guidePractice",{automatic:true});
+  } else if(phase==="cancelled") {
+    status.textContent="The website cancelled this connection.";
+    restore(phase);
+  } else if(s.backupWarning) {
+    const {bytes,parts}=s.backupWarning;
+    status.textContent="Large website backup";
+    node("p",Math.ceil(bytes/1048576)+" MB of files need about "+parts.toLocaleString()+
+      " website requests. Check Cloudflare’s daily allowance first. Reaching it can interrupt orders.",panel);
+    button("Continue backup",async()=>{
+      panel.replaceChildren();
+      progress("Backing up the website…");
+      restore("practice");
+      await resume("guideNext",{continueBackup:true});
+    },panel);
+    restore("practice");
+  } else if(s.renewingBackup || s.waitingForCheckout) {
+    await resume();
+  } else if(s.conflicts?.length) {
+    status.textContent="Your attention is needed";
+    for(const issue of s.conflicts) node("p",issue,panel);
     const mapping=[];
+    const selected=Object.create(null);
     for(const a of s.assignments||[]) {
-      const select=node("select",null,node("label",a.name+" → ",node("p")));
+      if(!a.choices.length) continue;
+      if(a.selected && !s.conflicts.some(c=>/separate destination/i.test(c))) { selected[a.name]=a.selected; continue; }
+      const select=node("select",null,node("label","Where should we record "+a.name+"? ",node("p",null,panel)));
       node("option","Choose account",select).value="";
       for(const account of a.choices) node("option",account.name,select).value=account.id;
-      select.value=a.selected || "";
       mapping.push([a.name,select]);
     }
-    button("Resume from last receipt",()=>run("guideNext",mapping.length?{accounts:Object.fromEntries(mapping.map(([k,el])=>[k,Number(el.value)]))}:{}));
-  } else if(["ready","rehearsed"].includes(s.phase)) {
+    if(mapping.length) button("Continue",async()=>{
+      if(mapping.some(([,el])=>!el.value)) throw Error("Choose the receiving account.");
+      const accounts=Object.fromEntries(mapping.map(([k,el])=>[k,Number(el.value)]));
+      await resume("guideNext",{accounts:{...selected,...accounts}});
+    },panel);
+    else button("Try again",()=>resume("guideNext"),panel);
+    restore(phase);
+  } else if(["ready","rehearsed"].includes(phase) && !s.finishApproved) {
     const r=s.report;
-    node("h3","Practice results");
-    node("p",r.packages+" batches · "+(r.bytes/1048576).toFixed(2)+" MiB · estimated pause "+Math.ceil(r.estimatedPauseMs/60000)+" min. Allow extra time for new sales and retries.");
-    node("p","Practice time is an estimate. Hosted CPU, database reads and writes depend on your Cloudflare plan and normal traffic. Check a hosted pilot before pausing sales. No plan change is automatic.");
-    node("p","Stock sharing "+(s.stock?"on":"off")+" · gift card requests "+(s.gifts?"on":"off"));
-    for(const dest of s.destinations||[]) node("p",dest.source+" → "+dest.name);
-    if(!s.destinations?.length) for(const [name,number] of Object.entries(s.accounts)) node("p",name+" → desktop account #"+number);
-    for(const [label,b] of [["Desktop",r.backup],["Web",r.webBackup]]) node("p",label+" backup · "+(b?new Date(b.at).toLocaleString()+" · "+b.coverage+" · "+b.bytes+" bytes":"unverified"));
-    for(const item of r.links) node("p","Follow up directly with "+item.customer+" about "+item.kind+" "+item.id+". The old link will stop working.");
-    for(const warning of [...r.warnings,...r.conflicts,...s.warnings]) node("p",warning);
-    metrics(page,r.totals);
-    if(s.phase==="rehearsed") {
-      const recovery=field("Recovery plan for web files","text",s.recoveryPlan);
-      button("Recheck readiness",async()=>{await ask("guideReport",{recoveryPlan:recovery.value});await refresh();});
-      if(info.review || (s.totalDifferences?.length && !s.confirmedTotals)) {
-        const review=info.review;
-        node("h3","Review practice differences"+(review?" · page "+review.page+" of "+s.reviewPages:""));
-        node("p","Sales are still open. These differences may reflect new activity or a problem with the copy. Investigate unexpected changes before continuing. The paused transfer must match exactly.");
-        const value=v=>v==null?"none":String(v);
-        const show=c=>node("p",c.field+" — website "+value(c.web)+" · practice "+value(c.desktop));
-        for(const difference of s.totalDifferences||[]) show(difference);
-        for(const issue of review?.issues||[]) {
-          node("strong",issue.area+" "+issue.ref);
-          if(issue.dependency) node("p","Skipped during practice because the linked "+issue.dependency+" was missing from the copy. The paused transfer requires both records.");
-          else if(issue.missing) node("p",issue.missing==="desktop"?"Only on the website":"Only in the practice copy");
-          else issue.changes.forEach(show);
-        }
-        const confirm=field("I reviewed these practice differences and understand the transfer will check again.","checkbox");
-        button("Confirm practice differences",async()=>{
-          requireChecked(confirm,"Check the box after reviewing this page.");
-          await ask("guideReview",{confirm:true,page:review?.page||0});
-          await refresh();
-        });
-      } else if(r.ready) button("Discard practice records and prepare transfer",()=>change("reset"));
-    } else {
-      node("p","Target reopening is two hours after starting. Sales stay closed until totals match and activation succeeds. Keep both installations on the same builds.");
-      const ok=field("I reviewed the accounts, backups and affected links and approve pausing web orders and edits.","checkbox");
-      button("Pause web sales and transfer",()=>{
-        requireChecked(ok,"Confirm the pause and follow-up plan.");
-        return run("guideCutover",{confirm:true,followUp:true});
-      });
+    if(!r.ready) {
+      status.textContent="Before connecting";
+      for(const item of r.conflicts) node("p",item,panel);
+      const recheck=async()=>{await ask("guideReport",{recoveryPlan:s.recoveryPlan});await refresh();};
+      if(r.conflicts.length && r.conflicts.every(c=>/checkout/i.test(c))) {
+        if(s.checkoutId) node("p","Order "+s.checkoutId,panel);
+        setTimeout(()=>{ if(page.isConnected && !stopping) recheck().catch(e=>problem(e,phase)); },30000);
+      } else button("Try again",recheck,panel);
+      restore(phase);
+      return true;
     }
-  } else if(s.phase==="verified") {
-    node("h3","Transfer verified");
-    metrics(page,s.totals);
-    for(const warning of s.warnings) node("p",warning);
-    const ok=field("I checked the final totals and approve reopening sales. Desktop will own production, inventory and the books.","checkbox");
-    button("Activate and reopen sales",()=>{
-      requireChecked(ok,"Review the totals and confirm activation.");
-      return run("guideActivate",{confirm:true});
-    });
-  } else if(s.phase==="activating") {
-    node("p","Activation was requested. Retry the receipt to confirm the website accepted it before using this copy.");
-    button("Verify activation",()=>run("guideNext"));
-    button("Check for emergency cancellation",async()=>{
-      await ask("guideVerifyCancel");
-      await refresh();
-    });
-  } else if(s.phase==="activated") {
-    node("p","The website accepted the receipt. Make this copy your working desktop to start five-minute synchronization.");
-    button("Finish migration",()=>change("promote"));
-  }
-  if(["transfer","checking","verified"].includes(s.phase)) {
-    node("p","Compare by record if totals differ. Partial transfers will show missing records.");
-    compareRecords("guideCompare");
-  }
-  if(!["activating","activated"].includes(s.phase)) {
-    const discard=field("Discard this isolated copy and return to the original desktop.","checkbox");
-    button("Discard migration workspace",async()=>{
-      requireChecked(discard,"Confirm discarding the isolated copy.");
-      await ask("guideDiscard",{confirm:true});
-      await change("cancel");
-    });
-    node("p",["practice","rehearsed","ready"].includes(s.phase)?
-      "Sales are still open. To repeat practice, return to the original desktop and create a fresh practice copy using the same approval.":
-      "After returning to the original desktop, send the rollback receipt to reopen the website.");
+    status.textContent="Ready to connect";
+    const count=(n,label)=>n==null?"":n.toLocaleString()+" "+label+(n===1?"":"s");
+    node("h2",[count(r.counts?.shops,"shop"),count(r.counts?.orders??r.totals?.orders??s.totals?.orders,"order")].filter(Boolean).join(" · "));
+    const minutes=Math.max(1,Math.ceil(r.estimatedPauseMs/60000));
+    node("p","Backups and records checked. This computer will manage production, inventory and payments.");
+    node("p","Online ordering will pause for about "+count(minutes,"minute")+" and reopen after verification.");
+    if(r.links?.length) node("strong",count(r.links.length,"quote or proof link")+" will expire. Contact those customers directly.");
+    const details=node("details");
+    node("summary","View details",details);
+    for(const item of r.links||[]) node("p",item.customer+" · "+item.kind+" "+item.id,details);
+    for(const b of [r.backup,r.webBackup]) if(b) node("p",(b===r.backup?"Desktop":"Website")+" backup · "+new Date(b.at).toLocaleString(),details);
+    node("p","Stock sharing "+(s.stock?"on":"off")+" · gift card requests "+(s.gifts?"on":"off"),details);
+    for(const dest of s.destinations||[]) node("p",dest.source+" → "+dest.name,details);
+    for(const warning of [...(r.warnings||[]),...(s.warnings||[])]) node("p",warning,details);
+    metrics(details,r.totals||s.totals||{});
+    if(!s.automatic && phase==="rehearsed") {
+      // A workspace from an older release cannot receive automatic consent.
+      status.textContent="This setup started in an older version. Cancel and reconnect to run the new checks.";
+    } else {
+      button("Finish connection",async()=>{
+        panel.replaceChildren();
+        progress("Checking the website…");
+        await resume(s.automatic?"guideFinish":"guideCutover",{confirm:true,followUp:true});
+      },panel);
+    }
+    restore(phase);
+    page.appendChild(panel);
+  } else if(phase==="verified" && !s.finishApproved) {
+    status.textContent="Records verified. Online ordering is paused.";
+    button("Finish connection",()=>resume("guideActivate",{confirm:true}),panel);
+    restore(phase);
+  } else {
+    progress(s.progress || "Connecting your website…");
+    if(["backup","practice"].includes(phase)) restore(phase);
+    await resume();
   }
   return true;
 }

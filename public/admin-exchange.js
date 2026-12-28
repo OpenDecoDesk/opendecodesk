@@ -1,7 +1,7 @@
 // Loaded on demand, in the same admin workspace in both editions.
-async function renderExchange_(app) {
+async function renderExchange_(app,view='home') {
   const page = document.createElement("section");
-  page.style.cssText = "max-width:760px;margin:24px auto;padding:16px;line-height:1.55;overflow-wrap:anywhere";
+  page.style.cssText = "max-width:650px;margin:24px auto;padding:clamp(16px,3vw,28px);background:white;border:1px solid var(--line,#ddd);border-radius:12px;line-height:1.5;overflow-wrap:anywhere";
   app.replaceChildren(page);
   const ask = (op, fields={}) => adminApi_({action:"hybridExchange",op,...fields});
   function node(tag, text, parent=page) {
@@ -17,7 +17,7 @@ async function renderExchange_(app) {
     if(value!=null) el.value=value;
     return el;
   }
-  const title=node("h1","Hybrid exchange");
+  const title=node("h1","Website connection");
   const status=node("p","Checking this installation…");
   status.setAttribute("role","status");
   const message=node("p","");
@@ -39,6 +39,9 @@ async function renderExchange_(app) {
     const b=node("button",label,parent);
     b.type="button";
     b.className="admin-btn";
+    b.style.cssText="margin:6px 8px 6px 0;min-height:40px";
+    if(["Back to connection","Cancel","Manual file exchange","Open approval page","Connection settings","Sync history","Advanced","View details","Restore previous setup","Manage approval"].includes(label))
+      b.classList.add("admin-btn-secondary");
     b.onclick=async()=>{
       message.textContent="";
       error.hidden=true;
@@ -47,6 +50,7 @@ async function renderExchange_(app) {
       try { await fn(); } catch(e) { showError(b,e); }
       finally { b.disabled=false; }
     };
+    return b;
   }
   function compareRecords(op) {
     const report=node("div");
@@ -122,27 +126,187 @@ async function renderExchange_(app) {
   }
   try {
     const state=await ask("status"), desktop=state.side==="desktop";
-    title.textContent+=" · "+(desktop?"Desktop":"Web");
-    status.textContent=state.paired ? "Hybrid enabled. "+(desktop?"Last imported position "+state.cursor+".":"All online shops are included.") : "Standalone installation";
-    node("p","The web owns storefronts, online order details and card transactions. Desktop owns local sales, production, inventory and the books. Optional returns share paid status for desktop collections, production status and tracking with the web.");
-    if(state.deferred?.length) {
-      node("h2","Stripe deliveries awaiting confirmation");
-      node("p","After reopening, compare refunds and payouts in Stripe with the desktop ledger. Resend missing events from Stripe. Each event disappears here after processing. Up to 50 are shown.");
-      for(const event of state.deferred) node("p",[event.type,event.ref,event.eventId].filter(Boolean).join(" · "));
-    }
-    if(typeof renderHybridApproval_==="function")
-      await renderHybridApproval_({node,button,ask,page,app,state});
-    if(desktop && typeof renderHybridGuide_==="function" &&
-        await renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords})) return;
-    if(state.paired && typeof renderHybridHealth_==="function") await renderHybridHealth_(state,node,button,ask,app);
-    if(desktop && state.remoteUrl && !state.revoked && (state.health?.restoredAt || state.historyWarning)) {
-      node("p","Review linked orders, payment totals and transfers against the website. Keep independent backups to check for records missing on both sides.");
-      compareRecords("compare");
-    }
+    if(!page.isConnected) return;
+    const navigate=next=>renderExchange_(app,next);
+    const openManual=()=>button("Manual file exchange",()=>navigate("manual"));
+    const h=state.health || {};
+    title.textContent=desktop?"Website connection":"Desktop connection";
+    status.textContent="";
+    const hasGuide=desktop && typeof renderHybridGuide_==="function";
+    if(hasGuide && view==="home" && !state.revoked &&
+        await renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual})) return;
+    if(!desktop && view==="home" && typeof renderHybridApproval_==="function" &&
+       await renderHybridApproval_({node,button,ask,page,app,state})) return;
     if(state.guided) {
-      status.textContent="Web orders and edits are paused. Resume or cancel on the approved desktop. Target reopening "+new Date(state.expectedReopen).toLocaleString()+".";
+      status.textContent="Online ordering is paused. Finish connecting on the approved computer.";
+      if(h.warning) node("p",h.warning).setAttribute("role","alert");
       return;
     }
+    if(state.revoked) { status.textContent="This connection was revoked. Transfers are blocked."; return; }
+    if(view!=="home") button("Back to connection",()=>navigate("home"));
+    if(view==="manual") {
+      title.textContent="Manual file exchange";
+      status.textContent=!state.paired?"Standalone installation":desktop?"Last imported position "+state.cursor:"All shops included";
+      renderManual(state,desktop);
+      return;
+    }
+    if(!state.paired || state.staged || (desktop && !state.pinned)) {
+      status.textContent=state.staged?"Online ordering is paused for file transfer.":
+        state.paired?"Continue setup using files.":desktop?"Use the desktop app to connect automatically.":"Start from Website connection in the desktop app.";
+      openManual();
+      return;
+    }
+    if(view==="history") {
+      title.textContent="Sync history";
+      status.textContent=state.receipts?.length?"Latest imports":"No imports yet.";
+      renderReceipts(state);
+      return;
+    }
+    if(view==="settings") {
+      title.textContent="Connection settings";
+      node("p","Sync runs while this app is open, even when minimized.");
+      renderSchedule(state);
+      return;
+    }
+    if(view==="requests") {
+      title.textContent=desktop?"Requests to review":"Request a change";
+      if(desktop) renderRequests(state);
+      else renderChange();
+      return;
+    }
+    if(view==="advanced") {
+      title.textContent="Advanced";
+      openManual();
+      if(desktop && typeof renderHybridApproval_==="function")
+        await renderHybridApproval_({node,button,ask,page,app,state});
+      if(typeof renderHybridHealth_==="function") await renderHybridHealth_(state,node,button,ask,app);
+      if(desktop && state.remoteUrl) compareRecords("compare");
+      if(!desktop) renderRevoke();
+      return;
+    }
+    if(state.migrating) {
+      status.textContent="Finish importing orders before resuming normal work.";
+      openManual();
+      if(state.minutes) renderSync(state);
+      button("Connection settings",()=>navigate("settings"));
+      button("Sync history",()=>navigate("history"));
+      return;
+    }
+    const when=stamp=>stamp && Number.isFinite(Date.parse(stamp))?new Date(stamp).toLocaleString():"No contact recorded";
+    status.textContent=h.warning||state.historyWarning?"Needs attention":
+      desktop && !state.remoteUrl?"Connected by file":h.retrying?"Reconnecting…":h.active?"Syncing…":"Connected";
+    if(desktop && state.remoteUrl) {
+      node("h2",state.remoteUrl.replace(/^https:\/\//,""));
+      // A native sync must never replace an open form or interrupt recovery.
+      if(!h.warning && !state.historyWarning) page.dataset.connectionSummary="true";
+    }
+    node("p",desktop?"Last sync · "+when(state.lastSync):"Last desktop contact · "+when(h.lastContact)+" (updated hourly)");
+    if(desktop && state.remoteUrl) node("p",state.minutes?"Automatic sync every "+state.minutes+" minutes":"Automatic sync paused");
+    if(!desktop) node("p","Manage production, inventory and accounting on the desktop.");
+    if(h.warning && h.warning!==state.historyWarning) node("p",h.warning).setAttribute("role","alert");
+    if(h.restoredAt) button("Review restored backup",()=>navigate("advanced"));
+    if(state.historyWarning) renderRecovery(state);
+    if(state.deferred?.length) {
+      const box=node("details");
+      node("summary","Stripe events to verify ("+state.deferred.length+")",box);
+      node("p","Compare refunds and payouts with the desktop ledger. Resend missing events from Stripe.",box);
+      for(const event of state.deferred) node("p",[event.type,event.ref,event.eventId].filter(Boolean).join(" · "),box);
+    }
+    if(desktop) {
+      if(state.minutes && !h.restoredAt) renderSync(state);
+      if(!state.remoteUrl) openManual();
+      if(state.requests?.length) button("Review requests ("+state.requests.length+")",()=>navigate("requests"));
+      button("Connection settings",()=>navigate("settings"));
+      button("Sync history",()=>navigate("history"));
+    } else button("Request a change",()=>navigate("requests"));
+    button("Advanced",()=>navigate("advanced"));
+  } catch(e) {
+    status.textContent="Could not load the connection.";
+    showError(status,e);
+    button("Try again",()=>renderExchange_(app,view));
+  }
+  function renderRequests(state) {
+    for(const r of state.requests) {
+      node("p","Order "+r.orderId+" — "+r.message);
+      if(r.requestId.startsWith("gift/")) {
+        const approve=field("I checked the order and want to apply this gift card up to the balance due.","checkbox");
+        button("Apply gift card",async()=>{
+          if(!approve.checked) throw new Error("Confirm the gift card payment first.");
+          const result=await ask("applyGift",{id:r.requestId,confirm:true});
+          await renderExchange_(app);
+          showToast("Applied "+(result.takenCents/100).toFixed(2)+" USD. Confirm the remaining balance with the customer.");
+        });
+      }
+      button(r.requestId.startsWith("gift/")?"Dismiss without charging":"Mark reviewed",async()=>{ await ask("review",{id:r.requestId}); await renderExchange_(app); });
+    }
+  }
+  function renderReceipts(state) {
+    for(const receipt of state.receipts) {
+      const detail=node("details");
+      node("summary",receipt.importedAt+" · "+receipt.actor+" · position "+receipt.throughSeq,detail);
+      show(detail,JSON.parse(receipt.summary));
+    }
+  }
+  function renderChange() {
+    node("p","This sends a note for desktop review. It never changes a sale or initiates a refund.");
+    const order=field("Order ID","text"), note=field("Request","text");
+    button("Send with next exchange",async()=>{
+      await ask("request",{orderId:order.value.trim(),message:note.value});
+      note.value=""; message.textContent="Queued for desktop review.";
+    });
+  }
+  function renderRevoke() {
+    const revoke=field("Permanently block this desktop and future exports","checkbox");
+    button("Revoke device",async()=>{
+      if(!revoke.checked) throw new Error("Confirm revocation first.");
+      await ask("revoke",{confirm:true});
+      await renderExchange_(app);
+    });
+  }
+  function renderRecovery(state) {
+    if(state.historyWarning) {
+      node("strong",state.historyWarning).setAttribute("role","alert");
+      if (state.stockRecovery>0 && state.minutes) {
+        node("p","Automatic retries are paused. Import all missing web orders first. Compare desktop inventory with actual stock. This replaces shared web quantities with desktop availability.");
+        const confirmStock=field("I checked inventory and want to replace the shared web quantities.","checkbox");
+        button("Republish verified stock",async()=>{
+          if(!confirmStock.checked) throw new Error("Confirm the inventory check first.");
+          const r=await ask("recoverStock",{confirm:true,revision:state.stockRecovery});
+          if(r.more) scheduleHybrid_(3000);
+          await renderExchange_(app);
+          showToast("Shared stock republished.");
+        });
+      } else node("p","Automatic retries are paused. Keep both backups. If only incoming orders are missing on desktop, export from its last imported position on the web and import the missing pages. If outgoing history was lost, recover the original database with its checkpoints. Retyping records cannot restore them. Choose Sync now to verify recovery.");
+    }
+  }
+  function renderSchedule(state) {
+    const url=field("Web admin address","url",state.remoteUrl);
+    const minutes=node("select",null,node("label","Automatic sync ",node("p")));
+    for(const n of [0,5,15,30,60]) node("option",n?"Every "+n+" minutes":"Paused",minutes).value=n;
+    minutes.value=state.remoteUrl?state.minutes:5;
+    button("Save schedule",async()=>{
+      await ask("connect",{minutes:Number(minutes.value),url:url.value.trim()});
+      scheduleHybrid_();
+      await renderExchange_(app);
+    });
+  }
+  function renderSync(state) {
+    if(state.minutes) button("Sync now",async()=>{
+      status.textContent="Syncing…";
+      try {
+        const r=await ask("sync");
+        if(r.more) scheduleHybrid_(3000);
+      } catch(e) {
+        if(e.code!=="exchange_history") {
+          status.textContent="Sync interrupted";
+          throw e;
+        }
+      }
+      if(typeof hybridBanner_==="function") void hybridBanner_();
+      if(page.isConnected) await renderExchange_(app);
+    });
+  }
+  function renderManual(state,desktop) {
     if(state.migrating) {
       status.textContent="Migration in progress through position "+state.cursor+". Keep both installations idle until the final totals match.";
     }
@@ -151,12 +315,13 @@ async function renderExchange_(app) {
       node("p","If interrupted, resume at the last desktop position. After export, recovery requires restoring both backups together.");
       if(!state.exported) button("Cancel before export",async()=>{
         await ask("cancelStage",{confirm:true});
-        await renderExchange_(app);
+        await renderExchange_(app,"manual");
       });
     }
     if(!state.paired) {
-      node("h2","Check migration readiness");
-      const analysis=node("div");
+      const checks=node("details");
+      node("summary","Check before transferring",checks);
+      const analysis=node("div",null,checks);
       button("Analyze this installation",async()=>{
         const summary=await ask("assess");
         analysis.replaceChildren();
@@ -166,10 +331,10 @@ async function renderExchange_(app) {
         node("h3","Financial and inventory totals",analysis);
         metrics(analysis,summary.totals);
         node("p","The desktop checks for overlapping orders, payment references, quotes, closed periods and account matches in the first file.",analysis);
-      });
+      },checks);
       node("h2",desktop?"1. Prepare the desktop":"2. Connect the online shops");
-      node("p","Back up both installations first. Pairing changes who can edit records. There is no automatic undo. Match business time zones. Use staged migration for existing orders, gift cards, stock, quotes or design approvals. Customer proof and quote links will be disabled.");
-      node("p","Stripe is optional. Card checkout needs both the Stripe key and webhook. New Pay later, check, Venmo and Zelle orders arrive unpaid. Verify funds and record payments on desktop. Venmo and Zelle do not confirm payments automatically. Existing manual payments import once. Do not enter them again.");
+      node("p","Back up both installations first. The website manages online sales. The desktop manages payments, production and accounting. Match business time zones.");
+      node("p","Only confirmed card payments arrive paid. Verify other new payments on desktop. Existing payments import once.");
       const request=!desktop && field("Desktop pairing file","file");
       const code=!desktop && field("Code shown on the desktop","text");
       const confirm=field("I have backups and approve the ownership change.","checkbox");
@@ -177,8 +342,10 @@ async function renderExchange_(app) {
       button(desktop?"Prepare pairing file":"Enable hybrid exchange",async()=>{
         if(!confirm.checked) throw new Error("Confirm the ownership change first.");
         await ask("pair",desktop?{confirm:true}:{confirm:true,request:await read(request),code:code.value.trim()});
-        await renderExchange_(app);
-        location.reload();
+        await renderExchange_(app,"manual");
+        // The web installation now has different permissions. Re-read them
+        // before any other admin screen can offer desktop-only actions.
+        if(!desktop) location.reload();
       });
       if(!desktop) {
         node("h2","Migrate an existing business");
@@ -205,7 +372,7 @@ async function renderExchange_(app) {
         button("Pause web sales and start migration",async()=>{
           if(!confirm.checked || !followUp.checked) throw new Error("Confirm backups, ownership and customer follow-up.");
           await ask("stage",{confirm:true,request:await read(request),code:code.value.trim(),stock:stock.checked,gifts:gifts.checked,followUp:true});
-          await renderExchange_(app);
+          await renderExchange_(app,"manual");
         });
       }
       return;
@@ -214,7 +381,7 @@ async function renderExchange_(app) {
     node("p",(desktop?"Desktop":"Web")+" pairing code");
     node("code",state.code).style.userSelect="all";
     if(desktop) {
-      node("p","Take this public pairing file to Settings → Hybrid exchange on the web. Compare codes directly on the original devices.");
+      node("p","Take this public pairing file to Desktop connection → Manual file exchange on the web. Compare codes directly on the original devices.");
       button("Save desktop pairing file",()=>save("desktop.oddpair",state.request));
       node("h2","Import online orders");
       const input=field("Web package","file");
@@ -239,7 +406,7 @@ async function renderExchange_(app) {
         button("Import and record receipt",async()=>{
           const accounts=Object.fromEntries(selections.map(([name,input])=>[name,Number(input.value)]));
           const result=await ask("import",{...data,accounts,confirm:preview.summary.packageId});
-          await renderExchange_(app);
+          await renderExchange_(app,"manual");
           showToast(result.duplicate?"Already imported.":"Imported through position "+result.cursor+". Reload before opening the new shops.");
         },box);
       });
@@ -252,59 +419,6 @@ async function renderExchange_(app) {
           save("return-"+r.through+".oddreturn",r.file);
           message.textContent=r.count+" status updates through "+r.through+(r.more?". More remain.":".");
         });
-        node("h2","Automatic exchange");
-        node("p","Checks run while the desktop app is open, even when minimized. Quitting stops checks. Choose 0 to pause.");
-        if(state.historyWarning) {
-          node("strong",state.historyWarning).setAttribute("role","alert");
-          if (state.stockRecovery>0 && state.minutes) {
-            node("p","Automatic retries are paused. Import all missing web orders first. Compare desktop inventory with actual stock. This replaces shared web quantities with desktop availability.");
-            const confirmStock=field("I checked inventory and want to replace the shared web quantities.","checkbox");
-            button("Republish verified stock",async()=>{
-              if(!confirmStock.checked) throw new Error("Confirm the inventory check first.");
-              const r=await ask("recoverStock",{confirm:true,revision:state.stockRecovery});
-              if(r.more) scheduleHybrid_(3000);
-              await renderExchange_(app);
-              showToast("Shared stock republished.");
-            });
-          } else node("p","Automatic retries are paused. Keep both backups. If only incoming orders are missing on desktop, export from its last imported position on the web and import the missing pages. If outgoing history was lost, recover the original database with its checkpoints. Retyping records cannot restore them. Choose Sync now to verify recovery.");
-        }
-        const url=field("Web admin address","url",state.remoteUrl);
-        const minutes=field("Minutes (0, 5, 15, 30 or 60)","number",state.minutes);
-        button("Save schedule",async()=>{
-          await ask("connect",{minutes:Number(minutes.value),url:url.value.trim()});
-          scheduleHybrid_();
-          await renderExchange_(app);
-        });
-        if(state.minutes) button("Sync now",async()=>{
-          let r;
-          try { r=await ask("sync"); }
-          catch(e) {
-            if(e.code!=="exchange_history") throw e;
-            await renderExchange_(app);
-            return;
-          }
-          if(r.more) scheduleHybrid_(3000);
-          await renderExchange_(app);
-        });
-      }
-      for(const r of state.requests) {
-        node("p","Order "+r.orderId+" — "+r.message);
-        if(r.requestId.startsWith("gift/")) {
-          const approve=field("I checked the order and want to apply this gift card up to the balance due.","checkbox");
-          button("Apply gift card",async()=>{
-            if(!approve.checked) throw new Error("Confirm the gift card payment first.");
-            const result=await ask("applyGift",{id:r.requestId,confirm:true});
-            await renderExchange_(app);
-            showToast("Applied "+(result.takenCents/100).toFixed(2)+" USD. Confirm the remaining balance with the customer.");
-          });
-        }
-        button(r.requestId.startsWith("gift/")?"Dismiss without charging":"Mark reviewed",async()=>{ await ask("review",{id:r.requestId}); await renderExchange_(app); });
-      }
-      node("h2","Latest receipts");
-      for(const receipt of state.receipts) {
-        const detail=node("details");
-        node("summary",receipt.importedAt+" · "+receipt.actor+" · position "+receipt.throughSeq,detail);
-        show(detail,JSON.parse(receipt.summary));
       }
     } else {
       node("h2","Export for desktop");
@@ -323,22 +437,14 @@ async function renderExchange_(app) {
       const input=field("Desktop return file","file");
       button("Apply receipt and status",async()=>{
         await ask("accept",{file:await read(input)});
-        await renderExchange_(app);
-      });
-      if(state.staged) return;
-      node("h2","Request a change");
-      node("p","This sends a note for desktop review. It never changes a sale or initiates a refund.");
-      const order=field("Order ID","text"), note=field("Request","text");
-      button("Send with next exchange",async()=>{
-        await ask("request",{orderId:order.value.trim(),message:note.value});
-        note.value=""; message.textContent="Queued for desktop review.";
-      });
-      const revoke=field("Permanently block this desktop and future exports","checkbox");
-      button("Revoke device",async()=>{
-        if(!revoke.checked) throw new Error("Confirm revocation first.");
-        await ask("revoke",{confirm:true});
-        await renderExchange_(app);
+        await renderExchange_(app,"manual");
       });
     }
-  } catch(e) { status.textContent="Could not load hybrid exchange."; showError(status,e); }
+  }
 }
+
+// Installed once with the on-demand script. Only the live, idle summary reacts.
+if(typeof window!=="undefined") window.addEventListener("odd-sync-checked",()=>{
+  const summary=document.querySelector('[data-connection-summary="true"]');
+  if(summary && !summary.querySelector("button:disabled")) void renderExchange_(summary.parentElement);
+});

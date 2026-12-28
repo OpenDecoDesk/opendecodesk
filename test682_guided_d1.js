@@ -19,11 +19,12 @@ const setup="this is an isolated test instance";
         const DB=desktop ? (req.headers.has("reset")?env.FINAL:env.PRACTICE) : env.WEB;
         return web.fetch(req,{DB,EDITION:desktop?"desktop":"web",ROOT_DOMAIN:"example.com",
           ADMIN_SUBDOMAIN:"test-admin",PROXY_ADMIN_PASSPHRASE:env.KEY,SIGNING_SECRET:env.KEY,
+          HYBRID_RECOVERY:desktop?env.RECOVERY:null,DESIGNS:desktop?env.LOCAL:env.WEB_FILES,
           HYBRID_WORKSPACE:desktop?req.headers.get("isolated"):null},ctx);
       }}`,
-    bindings:{KEY:setup},d1Databases:["WEB","PRACTICE","FINAL"],
+    bindings:{KEY:setup},d1Databases:["WEB","PRACTICE","FINAL"],r2Buckets:["RECOVERY","WEB_FILES","LOCAL"],
     outboundService:async req=>{
-      assert.equal(req.url,origin+"/api/orders");
+      assert.ok([origin+"/api/orders","https://shop.example.com/api/orders"].includes(req.url));
       assert.ok(!req.headers.get("cookie"));
       return mf.dispatchFetch(req.url,{method:"POST",headers:req.headers,body:await req.text()});
     }});
@@ -52,10 +53,14 @@ const setup="this is an isolated test instance";
       return data;
     }
     const desktop=(op,args)=>request(false,op,args);
-    const start=await desktop("guideConnect",{url:origin,device:"Test device"});
+    const bucket=await mf.getR2Bucket("WEB_FILES");
+    await bucket.put("test-design",new Uint8Array([1,2,3]));
+    const resolved=await desktop("guideResolve",{url:"https://shop.example.com/cart?private=discard"});
+    assert.equal(resolved.url,origin);
+    const start=await desktop("guideConnect",{url:resolved.url,device:"Test device"});
     const token=new URL(start.url).searchParams.get("oddApproval");
     const {proposal}=await request(true,"approvalInfo",{token});
-    await request(true,"approvalGrant",{token,scope:proposal.scope,password,code:start.code,backup,confirm:true});
+    await request(true,"approvalGrant",{token,scope:proposal.scope,password,code:start.code,confirm:true});
     assert.ok((await desktop("approvalPoll")).approved);
     async function copy(table,where="1"){
       for(const row of (await p.prepare("SELECT * FROM "+table+" WHERE "+where).all()).results)
@@ -66,20 +71,26 @@ const setup="this is an isolated test instance";
     isolated=true;
     const advance=async(op,fields,phase)=>{
       let {state}=await desktop(op,fields);
-      for(let i=0;i<20 && state.phase!==phase;i++) {
+      for(let i=0;i<40 && state.phase!==phase;i++) {
         assert.deepEqual(state.conflicts,[]);
         state=(await desktop("guideNext")).state;
       }
       assert.equal(state.phase,phase);
       return state;
     };
-    assert.ok((await advance("guidePractice",{},"rehearsed")).report.ready);
+    const practice=await advance("guidePractice",{automatic:true},"rehearsed");
+    assert.ok(practice.report.ready);
+    assert.equal(practice.report.webBackup.coverage,"database+files");
+    const archive=await mf.getR2Bucket("RECOVERY");
+    assert.ok((await archive.list()).objects.length>=3);
+    assert.ok(!(await request(true,"status")).staged);
+    await desktop("guideFinish",{confirm:true,followUp:true});
     await copy("exchange_links","kind='guided'");
     await d.prepare("UPDATE exchange_links SET local=json_set(local,'$.phase','ready') WHERE kind='guided'").run();
     reset=true;
-    await advance("guideCutover",{confirm:true,followUp:true},"verified");
+    await advance("guideNext",{},"verified");
     assert.ok((await request(true,"status")).staged);
-    const done=await desktop("guideActivate",{confirm:true});
+    const done=await desktop("guideNext");
     assert.equal(done.state.phase,"activated");
     assert.equal((await request(true,"status")).staged,false);
     assert.equal((await d.prepare("SELECT COUNT(*) n FROM orders").first()).n,1);

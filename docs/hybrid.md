@@ -1,38 +1,44 @@
-# Hybrid exchange
+# Website connection
 
-Experimental. Test with disposable installations before using real sales. Leave both installations unpaired to keep their usual behavior. You need the same release on both sides and an administrator on each.
+Take orders online and manage production, inventory and the books on one computer. All shops connect together. Stripe is optional. This feature is experimental. Try it with a disposable business first.
 
-## Before pairing
+## Connect from the desktop app
+
+1. In **Settings → Website connection**, enter the shop or admin address and select **Connect website**.
+2. In your browser, check the business, computer and matching code. Sign in as a web administrator and choose **Approve connection**.
+3. Leave the app open while it prepares both copies. Review the estimated pause and any affected customer links. Choose **Finish connection** when you are ready to pause all shops.
+
+Sales stay open during preparation. If the app needs a decision, such as which cash account to use, it asks here. It backs up your data, checks a temporary copy, then transfers and verifies the records during the pause. Ordering reopens automatically after verification. Keep the computer running until it shows **Connected**.
+
+Sync runs when the app opens, wakes up or reconnects, then every five minutes while open. **Sync now** checks immediately. Change the interval in **Connection settings**. Open **Advanced** for recovery and diagnostics. For a computer without internet, choose [Manual file exchange](#migrating-an-existing-business-with-files) instead.
+
+## If the connection is interrupted
+
+Reopen the app on the same computer. Temporary errors retry automatically. If an issue persists, follow the message in **Website connection**. Until the website confirms reopening, check its status before taking orders. Avoid updating either installation mid-transfer.
+
+* Before activation, **Restore previous setup** returns to the original desktop and confirms cancellation with the website. Keep the app online until the website acknowledges cancellation. If activation might already have succeeded, the app checks the result before allowing recovery.
+* If the computer is unavailable, a web administrator can review the pending connection and revoke its permission. Keep any stray copies offline. After 48 hours, renew permission for the same computer or cancel. Expiry alone never reopens sales.
+* If Stripe deliveries were delayed, check **Stripe events to verify** against the processor. Confirm refunds, fees, disputes and payouts appear once. The website cannot list events it never received.
+
+## Backups and testing
+
+Keep the desktop recovery key and the web password used at approval safe. Local copies are under `backups/before-hybrid-…` and `backups/after-hybrid-…`. See [website recovery](website-recovery.md) for the database and files. Allow space for the original data, backups, a working copy and incoming artwork. Protect all copies like credentials.
+
+Use matching releases and administrator accounts. A [hosted pilot](../perf/hybrid-pilot.md) checks whether Cloudflare Free has room for the transfer, retries and normal activity. The app does not change your plan.
+
+## Business requirements
 
 * Use one web installation and one desktop workspace. Pairing includes **all shops and their entire non-test history**. Use USD shops. Stripe is optional. For an established business use **staged migration**. Quick pairing activates immediately and has [additional restrictions](hybrid-pairing-check.sql).
-* Back up **both** databases and file stores. Protect those backups like credentials. They include the device keys. Test recovery separately. Pairing changes ownership and has no undo button.
+* For manual setup, back up **both** databases and file stores. Protect those backups like credentials. They include the device keys. Test recovery separately. Pairing changes ownership and has no undo button.
 * Set the same time zone on both installations. If importing Stripe payments or payouts, check the active Stripe balance and default payout account on desktop. Start with no overlapping online sales. Local work stays in place. Conflicting order IDs and closed periods block import.
 * Plan customer follow-up. Staged migration keeps open quotes and proofs, including pending approvals, customer notes and image URLs. Customer links for quotes, proofs and revision uploads stop working. Keep externally hosted pictures accessible, retain a copy of the original files and use email for further approvals.
 * Finish or document outstanding jobs before cutover. Existing online order milestones seed new desktop orders. Review blank mappings, costs, artwork, work in progress and opening inventory on desktop. This exchange does not migrate an existing production system, expenses, accounting settings or a customer mailing list.
-
-## Guided migration from the desktop
-
-Use a disposable shop for a [hosted pilot](../perf/hybrid-pilot.md) first. Local timings do not establish that a particular shop fits Cloudflare Free. Check the cost of retries, normal traffic, large artwork and final reconciliation with room to spare. Stop before production if the account lacks capacity. The wizard never changes the Cloudflare plan.
-
-1. **Connect.** Open **Settings → Hybrid exchange** in the installed desktop app. Enter the direct HTTPS web admin address and a recognizable computer name. A redirect, blocked address, incompatible exchange version or clock skew of more than two minutes can prevent setup. Keep access controls enabled. Use the offline steps below if a gateway blocks unattended requests.
-2. **Approve in a browser.** Choose **Open web approval**. Sign in as a web administrator. Verify the business, every shop, the computer name and the matching code. Re-enter the web password in the browser only. The page fills in the site's own database backup when it has one from the last 24 hours, such as the one **Update now** makes. It checks with Cloudflare that the whole file is still there. Otherwise choose **Back up now**, which saves a copy in the `opendecodesk-db-backups` bucket as `opendecodesk-db-<database-id>-<time>-before-hybrid.sql`. The shop stays open but can be slower while it runs. Avoid starting **Update now** until it finishes. Both need the site's Cloudflare key and R2. These backups cover the database only and aren't test-restored. To use another backup, or if Cloudflare isn't connected, enter its date, size and coverage yourself. Sales must be paused within 24 hours of the backup, so make a new one here if you plan to practice for longer. Desktop receives the time, size and coverage only. The approval link lasts ten minutes. Choose **Check approval** on desktop.
-3. **Rehearse.** Finish desktop work and keep the recovery key safe. Choose **Back up and open practice workspace**. Allow room for the untouched original, recovery copy, temporary workspace and incoming artwork. The desktop restarts its local service and checks the backup under `backups/before-hybrid-…`. Choose stock availability and gift requests. If the web backup omits files, describe the separate file recovery plan. Run the practice import and match source accounts to active desktop accounts. Sales remain open. Practice compares records while sales continue. Orders, tracking, stock and payments can change during practice. Practice skips a sale, quote or gift card ledger entry if its linked customer, order, payment or card has not been copied yet. The paused transfer requires those links. Review each page of differences between the website and the practice copy. Confirm each page to continue, or discard the copy and investigate unexpected changes. Confirmation does not change any records. The clean transfer checks records and totals again and requires an exact match.
-4. **Decide whether to pause.** Review the practice duration, data volume, accounts, financial totals, warnings and customers needing follow-up. The estimate excludes owner review time and may change with demand. Discard the practice records and prepare a clean transfer. Recheck both backups. Confirm the pause only when ready for all online shops to stop taking orders. The displayed two-hour reopening time is a target. Sales stay closed until activation or confirmed cancellation.
-5. **Transfer and verify.** Keep the wizard open. It imports batches in order, checks previously copied artwork against fresh hashes, downloads changes and saves receipts. After an interruption use **Refresh migration status** and **Resume from last receipt**. A version change stops the transfer. Do not update either installation mid-move. Review named differences with **Compare records without making changes**. Do not force an incorrect total through.
-6. **Activate.** Review sales, tax, payments, refunds, fees, unpaid balances, transfers, stock and gift liabilities. Confirm **Activate and reopen sales**. Web acceptance retires the migration permission. If the reply is interrupted, choose **Verify activation**. Keep the isolated copy until acceptance is confirmed. Choose **Finish migration** and make a fresh backup. The normal exchange channel takes over at a five-minute interval.
-
-### Interrupted transfers
-
-* **Before activation**, choose **Discard migration workspace** and return to the untouched original desktop. Send the authenticated rollback receipt there. The web can then reopen without activating the discarded copy. If the receipt response is lost, send it again. An old migration package cannot be imported as an ordinary offline file.
-* **If the computer is unavailable**, a web administrator can review the pending migration, check for duplicates, authenticate again and revoke the device to cancel. No remote action erases a disconnected computer. Secure the old device and keep all stray copies offline. If a desktop awaiting activation returns, use **Check for emergency cancellation** before discarding its copy.
-* **If progress stops**, check the web admin dashboard. The hourly scheduler checks for a 30-minute stall and can send a warning, repeated daily while stalled. Email requires the site's mail configuration. After 48 hours the web administrator must review the migration and renew permission for the same desktop or cancel. Elapsed time never reopens sales.
-* **Stripe deliveries** during the pause receive a retry response. Compare the outstanding event IDs on the web Hybrid exchange page with processor records. After activation or rollback, verify refunds, fees, disputes and payouts against the ledger. Resend missing events from Stripe and confirm each reference appears once. The outstanding list cannot include events the site never received.
 
 ## Migrating an existing business with files
 
 Install builds with exchange version 5 on both devices first. Perform a trial on disposable copies. Pause normal work on both installations during cutover. Use one desktop workspace. A new workspace is best if sales or accounting periods overlap.
 
-1. In **Settings → Hybrid exchange**, choose **Analyze this installation** on each device. Compare time zones, terms, payment totals and stock. On the web, run **Check order attachments** and restore missing objects. Resolve pending Stripe checkouts and confirm recent webhook activity before pausing sales.
+1. In **Settings → Website connection**, open **Manual file exchange** and choose **Analyze this installation** on each device. Compare time zones, terms, payment totals and stock. On the web, run **Check order attachments** and restore missing objects. Resolve pending Stripe checkouts and confirm recent webhook activity before pausing sales.
 2. On desktop confirm backups, prepare and save the pairing file. On the web select that file, compare the desktop code, confirm backups and choose **Prepare readiness report for desktop**. Take the encrypted report and its one-time code to desktop. Preview it like an import. This checks for conflicts without pausing web sales or posting transactions. It cannot be imported.
 3. Resolve overlapping orders, quotes, payment references, transfers, cards and closed months before continuing. Review customer profiles that share an email but differ in name or company. Correct stock with a missing shop or a negative count before starting. Do not delete historical transactions or change dates. Use a separate desktop workspace when the books overlap. Set the same terms start rule on both devices. Activate the required account types.
 4. On the web, confirm customer follow-up and choose whether to share stock or accept gift card requests. Select **Pause web sales and start migration**. The shop pauses new orders and writes to the records being copied. Before preparing the first export, **Cancel before export** reopens the shop. Once a file has been issued, resume from the last committed position or restore the two matched backups together. Protect or destroy unused exports.
@@ -71,7 +77,7 @@ Update desktop first when possible. An older desktop refuses a file or automatic
 
 ## Quick pairing for a new shop
 
-1. On desktop open **Settings → Hybrid exchange**, confirm your backups, prepare the pairing and save the public `.oddpair` file. Take it to the website by removable drive.
+1. On desktop open **Settings → Website connection**, open **Manual file exchange**, confirm your backups, prepare the pairing and save the public `.oddpair` file. Take it to the website by removable drive.
 2. On the web open the same page. Select that file, enter the code displayed on the original desktop and confirm. Compare codes directly on the devices. Keep the web pairing code for step 4.
 3. Choose **Prepare export** from position 0 and download the encrypted `.oddexchange` file. Each page includes up to 50 changed records plus related records. A download alone never advances the confirmed position.
 4. On desktop choose the file, enter the web code, preview and review the totals. **Import and record receipt** posts the page. Reload to see new shops. Repeat from the last desktop position until caught up. Never restore a backup to apply an exchange.
@@ -89,13 +95,13 @@ Update desktop first when possible. An older desktop refuses a file or automatic
 
 **Returns after activation.** Enter the web return position on desktop and save a `.oddreturn` file. Apply it on the web to acknowledge receipt and publish desktop collection status, production, pickup, shipping, tracking, delivery and completion fields. Repeat if more remain. Returns do not include ledger details, initiate mail or allocate stock. A web administrator can queue an order change request. It appears on desktop for review and does not edit the sale.
 
-**Connected desktop.** Guided setup starts at five minutes. After a manual import enter the direct HTTPS web admin address and choose 5, 15, 30 or 60 minutes. The native app checks at startup, on wake and reconnect, then on schedule, including while minimized. Quitting stops checks. Automatic work uses the same lock as **Sync now**. **Pause sync** keeps the address. Resume when ready. **Revoke device** is permanent. USB exchange remains available.
+**Connected desktop.** Use **Connection settings** to change the five-minute interval. After a manual import enter the direct HTTPS web admin address and choose 5, 15, 30 or 60 minutes. The native app checks at startup, on wake and reconnect, then on schedule, including while minimized. Quitting stops checks. Automatic work uses the same lock as **Sync now**. **Pause sync** keeps the address. Resume when ready. **Revoke device** is permanent. USB exchange remains available.
 
-The dashboard shows the last verified sync, next check and unresolved requests. Web contact is recorded at most hourly. Check desktop after 24 hours of silence, including when the web admin or morning email warns about it. An intentionally offline installation can also produce this warning.
+The connection screen shows the last verified sync. **Advanced** includes diagnostics and the next check. Web contact is recorded at most hourly. Check desktop after 24 hours of silence, including when the web admin or morning email warns about it. An intentionally offline installation can also produce this warning.
 
-**Daily recovery copies.** On desktop, choose **Set up daily backups…** and a private folder on another drive or a synced folder. When idle or minimized, the app pauses briefly to check a complete copy every 24 hours. The dashboard shows the last verified local copy. Confirm upload with your sync provider separately. Keep the recovery key elsewhere and manage space as older copies are retained. A restore turns this schedule off.
+**Daily recovery copies.** On desktop, open **Advanced** and choose **Set up daily backups…** and a private folder on another drive or a synced folder. When idle or minimized, the app pauses briefly to check a complete copy every 24 hours. The dashboard shows the last verified local copy. Confirm upload with your sync provider separately. Keep the recovery key elsewhere and manage space as older copies are retained. A restore turns this schedule off.
 
-**Replacing a computer.** Stop the old desktop. Restore a verified current backup on the new computer and compare receipts before continuing. Choose **Request replacement**, verify the new code in the browser, approve and collect the signed receipt within 48 hours. This retires the old pairing keys. Resolve conflicting histories or pending gift requests before attempting replacement. Make a fresh backup and configure daily copies again.
+**Replacing a computer.** Stop the old desktop. Restore a verified current backup on the new computer and compare receipts before continuing. In **Advanced**, choose **Request replacement**, verify the new code in the browser, approve and collect the signed receipt within 48 hours. This retires the old pairing keys. Resolve conflicting histories or pending gift requests before attempting replacement. Make a fresh backup and configure daily copies again.
 
 ## Restore protection
 

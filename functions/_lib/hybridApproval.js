@@ -6,6 +6,7 @@ import { VERSION,MIGRATION,CLOCK,DURATION,rsa,encode,b64,raw,tokenFor,check,expi
 import { adminUser } from "./adminAuth.js";
 import { isDesktopEdition } from "./hostConfig.js";
 import { backupForGrant } from "./hybridReadiness.js";
+import { siteBackup, makeSiteBackup } from "./siteBackup.js";
 
 const allowed = new Set(["read","plan","inspect","art","stage","page","finish","cancel","progress"]);
 async function current(db) {
@@ -68,7 +69,7 @@ export async function retireForRollback(env,id) {
 export async function webApproval(env,body,request,emergency) {
   const db=env.DB, me=adminUser(request);
   check(!isDesktopEdition(env) && me?.role==="admin" && me.id && !me.bootstrap && !me.pending,"Sign in with your web administrator account.");
-  const origin=webOrigin(new URL(request.url).origin);
+  const origin=webOrigin(new URL(request.url).origin), hostname=new URL(origin).hostname;
   if (body.op==="approvalReplaceInfo") return webReplacement(env,body,origin);
   const old=await current(db);
   const paired=await activePair(db);
@@ -83,7 +84,14 @@ export async function webApproval(env,body,request,emergency) {
     if (!body.token || staged) return info;
     const link=await parseLink(body.token,origin);
     check(sameStage(link.identity),"This migration belongs to another desktop.");
-    return {...info,proposal:{device:link.identity.device,code:link.code,expires:link.expires,...await webContext(db)}};
+    const proposal={device:link.identity.device,code:link.code,expires:link.expires,...await webContext(db)};
+    return {...info,proposal,recovery:live(old) ? null : await siteBackup(env,hostname)};
+  }
+  // Saves a copy in the site's own Cloudflare account. It grants nothing, so it doesn't ask for the password.
+  if (body.op==="approvalBackup") {
+    check(body.confirm===true && !paired && !staged,"Back up from the approval page before migration starts.");
+    try { return {run:await makeSiteBackup(env,{id:body.id,hostname})}; }
+    catch(e) { check(!e?.userFacing,e?.message); throw e; }
   }
   check(["approvalGrant","approvalRevoke","approvalEmergency","approvalReplaceGrant","approvalResume"].includes(body.op) && body.confirm===true,"Confirm your choice before continuing.");
   await verifyOwner(db,env,request,me,body);
@@ -117,7 +125,14 @@ export async function webApproval(env,body,request,emergency) {
   const secret=crypto.getRandomValues(new Uint8Array(32));
   const r={identity:{...link.identity,scope:body.scope},expires:link.expires,secret:b64(secret),wrapped:b64(await crypto.subtle.encrypt(rsa,link.key,secret)),redeemed:false};
   check(!await db.prepare("SELECT 1 FROM exchange_links WHERE kind='guidedUsed' AND remote=?").bind(link.identity.id).first(),expired);
-  const evidence=backupForGrant(env,body,r);
+  // The site's own backup: the page says which one it showed, and the details come from here.
+  let proof=body;
+  if (body.siteBackup!==undefined) {
+    const {backup,problem}=await siteBackup(env,hostname,{at:body.siteBackup});
+    check(backup,problem ? problem+" Try again, or enter a backup yourself." : "That web backup is no longer available. Open the approval link again to review the current one.");
+    proof={backup:{...backup,coverage:"database",verified:true}};
+  }
+  const evidence=backupForGrant(env,proof,r);
   check(live(r),expired);
   // The tombstone survives revocation. Only one concurrent grant can take the current slot.
   const [grant]=await db.batch([

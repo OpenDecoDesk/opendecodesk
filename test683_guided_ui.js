@@ -90,8 +90,96 @@ async function approvalScreens() {
   assert.ok(renewed && !paused.button("Resume permission for 48 hours"));
   assert.ok(paused.button("Revoke desktop authorization"));
 }
+// The website fills in its own backup, or makes one, instead of asking for its date and size.
+async function siteBackups() {
+  const at=new Date(Date.now()-3600000).toISOString(), newer=new Date().toISOString();
+  let recovery={backup:{at,bytes:1395895},canMake:true,problem:null}, steps=[], linkGone=false;
+  const open=async()=>{
+    const r=browser(consent.url,async body=>{
+      if(body.op==="status") return {side:"web",paired:false};
+      if(body.op==="approvalInfo") {
+        assert.equal(body.token,"public-request");
+        if(linkGone && r.calls.filter(c=>c.op==="approvalInfo").length>1) { proposal.expires=0; throw Error("This approval expired."); }
+        return {proposal,recovery};
+      }
+      if(body.op==="approvalBackup") {
+        assert.equal(body.confirm,true);
+        const next=steps.shift();
+        if(next instanceof Error) throw next;
+        const {after,...run}=next;
+        after?.();
+        return {run};
+      }
+      if(body.op==="approvalGrant") return {approved:true};
+      throw Error("Unexpected "+body.op);
+    });
+    await r.render();
+    return r;
+  };
+  const approve=async r=>{
+    r.input("codes match").checked=true;
+    r.input("Current web administrator password").value="browser-only";
+    await r.click("Approve this desktop once");
+    return r.calls.at(-1);
+  };
+  let r=await open();
+  assert.match(r.app.textContent,/1\.3 MB/);
+  assert.match(r.app.textContent,/hasn't been test-restored/);
+  assert.doesNotMatch(r.app.textContent,/Backup size/);
+  let grant=await approve(r);
+  assert.equal(grant.op,"approvalGrant"); assert.equal(grant.siteBackup,at); assert.ok(!("backup" in grant));
+  assert.match(r.app.textContent,/Desktop approved/);
+  // Details can still be typed, and the site's own chosen again.
+  r=await open();
+  await r.click("Enter a backup yourself");
+  assert.equal((await approve(r)).op,"approvalInfo","nothing typed: not sent");
+  await r.click("Use this site's backup instead");
+  assert.equal((await approve(r)).siteBackup,at);
+  // None yet: made from here, through a dropped reply and a step another page is on.
+  recovery={backup:null,canMake:true,problem:null};
+  r=await open();
+  assert.match(r.app.textContent,/no backup from the last 24 hours/);
+  assert.equal((await approve(r)).op,"approvalInfo");
+  assert.match(r.app.textContent,/Back up the web database first/);
+  steps=[{id:"b1",running:true},Error("network"),{id:"b1",running:true,busy:true},{id:"b1",running:true},
+    {id:"b1",running:false,after:()=>{recovery={backup:{at:newer,bytes:2048},canMake:true,problem:null};}}];
+  await r.click("Back up now");
+  assert.deepEqual(r.calls.filter(c=>c.op==="approvalBackup").map(c=>c.id),[undefined,"b1","b1","b1","b1"]);
+  assert.match(r.app.textContent,/2 KB/);
+  assert.equal((await approve(r)).siteBackup,newer);
+  // A failure is shown, and the page can try again. A failed new backup leaves the one it had.
+  recovery={backup:{at,bytes:1395895},canMake:true,problem:null};
+  r=await open();
+  steps=[{id:"b2",running:true},{id:"b2",running:false,error:"R2 is off."}];
+  await r.click("Make a new backup");
+  assert.match(r.app.textContent,/R2 is off/);
+  assert.equal((await approve(r)).siteBackup,at);
+  // The backup is made but can't be confirmed at first: checking again doesn't make another.
+  recovery={backup:null,canMake:true,problem:null};
+  r=await open();
+  steps=[{id:"b4",running:false,after:()=>{recovery={backup:null,canMake:true,problem:"Couldn't check."};}}];
+  await r.click("Back up now");
+  assert.match(r.app.textContent,/Couldn't check\./);
+  recovery={backup:{at:newer,bytes:2048},canMake:true,problem:null};
+  await r.click("Check again");
+  assert.equal(r.calls.filter(c=>c.op==="approvalBackup").length,1);
+  assert.equal((await approve(r)).siteBackup,newer);
+  recovery={backup:{at,bytes:1395895},canMake:true,problem:null};
+  // The ten-minute link ran out during a long backup.
+  r=await open();
+  steps=[{id:"b3",running:false}]; linkGone=true;
+  await r.click("Make a new backup");
+  assert.match(r.app.textContent,/link expired.*finished backup will be filled in/);
+  proposal.expires=consent.expires; linkGone=false;
+  // Without Cloudflare the details are typed, and the page says how to have them filled in.
+  recovery={backup:null,canMake:false,problem:null};
+  r=await open();
+  assert.match(r.app.textContent,/connect Cloudflare/);
+  assert.ok(r.input("Backup size") && !r.button("Back up now") && !r.button("Use this site's backup instead"));
+}
 async function run() {
   await approvalScreens();
+  await siteBackups();
   const transitions=[];
   let active=false,paired=false,approval,state={},webApproved=false,drop=true;
   const desktop=browser("http://localhost/#exchange",async body=>{

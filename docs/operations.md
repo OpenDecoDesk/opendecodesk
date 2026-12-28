@@ -219,7 +219,8 @@ only after checking your records policy and testing a restore.
 Each window is independent. Use whole days from 35 to 99999. An unset window never
 authorizes deletion. Run `preview` first and review the keys before selecting `apply`.
 The monitor preserves the newest copy per class, objects modified within the window,
-unrecognized names and all file backups. It rechecks the listing and processes at most
+unrecognized names and all file backups. Copies made while approving a desktop migration
+(`…-before-hybrid.sql`) are counted as unrecognized, so delete those yourself when you no longer need them. It rechecks the listing and processes at most
 50 eligible SQL copies per check, oldest first. A failed deletion stops the batch.
 After a failure, review the log and preview the remaining copies before resuming.
 [File retention](#automatic-file-retention) has its own settings.

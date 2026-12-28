@@ -136,22 +136,107 @@ async function renderHybridApproval_({node,button,ask,page,app,state}) {
     },box);
     return;
   }
-  node("h3","Confirm your web recovery copy",box);
-  node("p","Use a backup you verified in the last 24 hours. Only these details are shared. Keep the backup itself on the web side.",box);
-  const at=input("Backup date and time (local)","datetime-local");
-  const bytes=input("Backup size in bytes","number");
-  bytes.min="1"; bytes.step="1";
-  const files=input("Includes pictures, receipts, artwork and digital downloads.","checkbox");
-  node("p","If you only backed up the database, you will need a separate plan for restoring files.",box);
-  const verified=input("I verified the web backup.","checkbox");
+  const recovery=node("div",null,box);
+  const wait=ms=>new Promise(done=>setTimeout(done,ms));
+  let backupFields;
+  function typedBackup(found) {
+    recovery.replaceChildren();
+    node("h3","Confirm your web recovery copy",recovery);
+    node("p","Use a backup you verified in the last 24 hours. Only these details are shared. Keep the backup itself on the web side.",recovery);
+    if (!found?.canMake) node("p","To have this site make and fill in its own backup, connect Cloudflare in Settings → Setup questions.",recovery);
+    const at=input("Backup date and time (local)","datetime-local",recovery);
+    const bytes=input("Backup size in bytes","number",recovery);
+    bytes.min="1"; bytes.step="1";
+    const files=input("Includes pictures, receipts, artwork and digital downloads.","checkbox",recovery);
+    node("p","If you only backed up the database, you will need a separate plan for restoring files.",recovery);
+    const verified=input("I verified the web backup.","checkbox",recovery);
+    if (found?.canMake) button("Use this site's backup instead",()=>siteBackup(found),recovery);
+    backupFields=()=>{
+      const when=Date.parse(at.value), size=Number(bytes.value);
+      if (!verified.checked || !Number.isFinite(when) || !Number.isSafeInteger(size) || size<1)
+        throw new Error("Enter the backup date, time and size, and confirm verification.");
+      return {backup:{at:new Date(when).toISOString(),bytes:size,coverage:files.checked?"database+files":"database",verified:true}};
+    };
+  }
+  function siteBackup(found) {
+    recovery.replaceChildren();
+    node("h3","Web backup",recovery);
+    const b=found.backup;
+    if (b) {
+      const size=b.bytes<1048576 ? Math.ceil(b.bytes/1024)+" KB" : (b.bytes/1048576).toFixed(1)+" MB";
+      node("strong",new Date(b.at).toLocaleString()+" · "+size,recovery);
+      node("p","This site made this database backup, and the whole file is in your Cloudflare storage. It hasn't been test-restored.",recovery);
+      node("p","Pictures, receipts, artwork and digital downloads aren't in it. The desktop will ask how you would restore those files.",recovery);
+      node("p","It counts until "+new Date(Date.parse(b.at)+86400000).toLocaleString()+". If you won't pause sales by then, make a new one now.",recovery);
+    } else {
+      node("p",found.problem || "This site has no backup from the last 24 hours.",recovery);
+      if (found.problem) button("Check again",async()=>{ idle(); siteBackup(await look()); },recovery);
+    }
+    node("p","A new backup saves a copy of the database in your Cloudflare storage, usually in under a minute. The shop stays open but can be slower meanwhile.",recovery);
+    const progress=node("p","",recovery);
+    progress.setAttribute("role","status");
+    let working=false;
+    const idle=()=>{ if (working) throw new Error("Wait for the backup to finish."); };
+    button(b?"Make a new backup":"Back up now",async()=>{
+      working=true;
+      try {
+        progress.textContent="Backing up the database. Keep this page open.";
+        await makeBackup();
+        const again=await look();
+        siteBackup(again);
+        if (again.backup) showToast("Backup saved.");
+      } finally { working=false; progress.textContent=""; }
+    },recovery);
+    button("Enter a backup yourself",()=>{
+      idle();
+      typedBackup(found);
+    },recovery);
+    backupFields=()=>{
+      idle();
+      if (!b) throw new Error("Back up the web database first.");
+      return {siteBackup:b.at};
+    };
+  }
+  // Ask for the site's backup again. The backup itself is saved by now, so a lost reply never means making another.
+  async function look() {
+    let problem;
+    for (let i=0; i<3; i++) {
+      if (i) await wait(2000);
+      try {
+        const found=(await ask("approvalInfo",{token})).recovery;
+        if (found?.backup) return found;
+        problem=found?.problem;
+      } catch(e) {
+        if (p.expires<=Date.now()) throw new Error("This approval link expired. Start a new approval on the desktop. A finished backup will be filled in.");
+        problem=e.message;
+      }
+    }
+    return {backup:null,canMake:true,problem:problem || "This site couldn't find a finished backup in its storage."};
+  }
+  // One step a request. A big database takes several, and it can be slow to answer while it exports.
+  async function makeBackup() {
+    let id, missed=0;
+    for (const until=Date.now()+30*60000; Date.now()<until && box.isConnected;) {
+      let run;
+      try { ({run}=await ask("approvalBackup",{id,confirm:true})); missed=0; }
+      catch(e) {
+        if (!id || ++missed>5) throw e;
+        await wait(3000);
+        continue;
+      }
+      if (run.error) throw new Error(run.error);
+      if (!run.running) return;
+      id=run.id;
+      await wait(run.busy ? 3000 : 500);
+    }
+    throw new Error("The backup is taking too long. Try again.");
+  }
+  if (info.recovery?.canMake) siteBackup(info.recovery); else typedBackup(info.recovery);
   const password=input("Current web administrator password","password");
   button("Approve this desktop once",async()=>{
     if (!matches.checked) throw new Error("Check the codes and device before approving.");
-    const when=Date.parse(at.value), size=Number(bytes.value);
-    if (!verified.checked || !Number.isFinite(when) || !Number.isSafeInteger(size) || size<1)
-      throw new Error("Enter the backup date, time and size, and confirm verification.");
-    await ask("approvalGrant",{token,code:p.code,scope:p.scope,password:passwordFrom(password),confirm:true,
-      backup:{at:new Date(when).toISOString(),bytes:size,coverage:files.checked?"database+files":"database",verified:true}});
+    const fields=backupFields();
+    await ask("approvalGrant",{token,code:p.code,scope:p.scope,password:passwordFrom(password),confirm:true,...fields});
     box.replaceChildren();
     node("h2","Desktop approved",box);
     node("p","Return to the desktop and continue before "+new Date(p.expires).toLocaleString()+".",box).setAttribute("role","status");

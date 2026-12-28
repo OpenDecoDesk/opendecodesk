@@ -53,6 +53,9 @@ const cookie="sess_"+"c".repeat(48);
     await db.prepare("INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,totalCents,subtotalCents) VALUES('A','shop','Private customer','','2026-12-01',100,100)").run();
     await db.prepare("INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('A','shop','Tee','shirt',1,100,100)").run();
     await db.prepare("INSERT INTO order_item_files(itemId,fileKey,fileName,fileExt,createdAt) VALUES(1,'order-files/example','art.png','png','t')").run();
+    await db.prepare("INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,isTest) VALUES('test','shop','Demo','','2026-12-01',1)").run();
+    await db.prepare("INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('test','shop','Demo','shirt',1,100,100)").run();
+    await db.prepare("INSERT INTO order_item_files(itemId,fileKey,fileName,fileExt,createdAt) VALUES(2,'missing-demo','art.png','png','t')").run();
     const original=Buffer.alloc(1100000,42);
 
     await (await mf.getR2Bucket("IMAGES")).put("logo.png",Buffer.from("test logo"));
@@ -76,8 +79,11 @@ const cookie="sess_"+"c".repeat(48);
     await (await mf.getR2Bucket("DESIGNS")).put("order-files/example",original,{customMetadata:{name:"customer art"}});
     const evidence=()=>db.prepare("SELECT value FROM global_settings WHERE key='hybridWebBackup'").first();
     assert.equal(await evidence(),null);
-    let result;
-    for(let i=0;i<15;i++){
+    const images=await mf.getR2Bucket("IMAGES"),designs=await mf.getR2Bucket("DESIGNS");
+    await images.put("deleted.png",original);
+    await designs.put("order-files/example",Buffer.alloc(original.length,7));
+    let result,deleted=false,replaced=false;
+    for(let i=0;i<60;i++){
       result=await step();
       if(result.error==="lost final answer") {
         assert.ok(await evidence());
@@ -85,6 +91,15 @@ const cookie="sess_"+"c".repeat(48);
       }
       assert.ok(!result.error,result.error);
       assert.ok(!result.encrypted);
+      const pending=JSON.parse((await db.prepare("SELECT local FROM exchange_links WHERE kind='guidedApproval'").first()).local).recovery.pending;
+      if(pending?.next.offset && pending.next.key==="deleted.png" && !deleted) {
+        await images.delete("deleted.png");
+        deleted=true;
+      }
+      if(pending?.next.offset && pending.next.key==="order-files/example" && !replaced) {
+        await designs.put("order-files/example",original,{customMetadata:{name:"customer art"}});
+        replaced=true;
+      }
       if(result.ready) break;
       assert.equal(await evidence(),null);
     }
@@ -94,7 +109,8 @@ const cookie="sess_"+"c".repeat(48);
     assert.deepEqual(JSON.parse((await evidence()).value),result.backup);
     const archive=await mf.getR2Bucket("HYBRID_RECOVERY");
     const list=(await archive.list()).objects;
-    assert.equal(list.length,6);
+    assert.ok(deleted && replaced);
+    assert.equal(list.length,8+Math.ceil(original.length/(48*1024)));
     for(const obj of list) {
       const content=await (await archive.get(obj.key)).text();
       assert.doesNotMatch(content,/Private customer|shop receipt|web password|customer art/);

@@ -97,6 +97,7 @@ export async function guidedWeb(env,op,f,id) {
       return {waiting:!!checkout,orderId:checkout?.orderId};
     }
     const web=await webReadiness(env);
+    if(web.counts.activeCheckouts) web.checkoutId=(await activeCheckout(db))?.orderId;
     web.defaults={stock:web.totals.pieces>0,
       gifts:web.counts.outstandingCards>0 || (await getGiftCardSettings(db)).sellOnline};
     return {web,version:WEB_VERSION};
@@ -125,7 +126,11 @@ export async function guidedWeb(env,op,f,id) {
   }
   if(op==="stage") {
     if(!current) {
-      if(f.automatic && await activeCheckout(db)) return {waiting:true};
+      if(f.automatic) {
+        if(f.expired) return {refresh:true};
+        const checkout=await activeCheckout(db);
+        if(checkout) return {waiting:true,orderId:checkout.orderId};
+      }
       const fresh=await webReadiness(env);
       if(f.automatic && fresh.counts.activeCheckouts) return {waiting:true};
       try { assertStageReadiness(f.expected,fresh); }
@@ -185,6 +190,11 @@ async function readiness(env,s,call) {
   const result=await desktopReadiness(env,{web,accounts:s.accounts,recoveryPlan:s.recoveryPlan,
     bytes:s.bytes,packages:s.packages,elapsedMs:s.elapsedMs,clockSkewMs:Date.parse(web.at)-Date.now(),
     versionMatch:version===s.version,conflicts:web.counts.activeCheckouts?["Wait for active checkouts to finish."]:[]});
+  if(s.automatic) {
+    s.checkoutId=web.checkoutId;
+    if(Date.now()-Date.parse(result.backup?.at)>BACKUP_MAX_AGE_MS)
+      result.conflicts=["The desktop backup expired. Cancel setup and reconnect to make a new copy."];
+  }
   return {...result,totals:web.totals,counts:{...web.counts,orders:web.totals.orders}};
 }
 
@@ -246,7 +256,9 @@ async function step(env,s,pair,actor,call) {
 }
 
 const onlyCheckout=conflicts=>conflicts.length>0 && conflicts.every(c=>/checkout/i.test(c));
-const waitForCheckout=s=>{
+const finishExpired=s=>!s.finishAt || Date.now()-s.finishAt>=180000;
+const waitForCheckout=(s,id)=>{
+  s.checkoutId=id||s.checkoutId;
   s.waitingForCheckout=true;
   s.progress="Waiting for checkout to finish…";
 };
@@ -339,6 +351,30 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
     }
     const desktopVersion=env.DESKTOP_VERSION||"dev";
     check(!s.desktopVersion || s.desktopVersion===desktopVersion,"The desktop version changed. Stop and verify both copies before continuing.");
+    if(s.automatic && ["rehearsed","ready"].includes(s.phase) && ["guideReport","guideNext","guideFinish"].includes(op)) {
+      const age=Date.now()-Date.parse(s.report?.webBackup?.at);
+      // A snapshot made on this desktop is newer than its own backup.
+      // Only preemptively renew an older, reused website export.
+      const reused=Date.parse(s.report?.backup?.at)-Date.parse(s.report?.webBackup?.at)>120000;
+      if(s.renewingBackup || age>=BACKUP_MAX_AGE_MS-(reused?3600000:0)) {
+        const copy=await call(env,"backup",{});
+        s.finishApproved=false;
+        s.waitingForCheckout=false;
+        s.renewingBackup=!copy.ready;
+        s.progress=copy.ready?"":"Renewing the website backup…";
+        if(copy.ready) s.report=await readiness(env,s,call);
+        await save();
+        return {state:s};
+      }
+      if(s.finishApproved && finishExpired(s)) {
+        s.finishApproved=false;
+        s.waitingForCheckout=false;
+        s.progress="";
+        s.report=await readiness(env,s,call);
+        await save();
+        return {state:s};
+      }
+    }
     // A transient checkout may span several polls. Do not run the full
     // history assessment repeatedly while the buyer is still paying.
     if(s.automatic && ((s.waitingForCheckout && op==="guideNext") ||
@@ -379,7 +415,7 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
         const {version,web}=await call(env,"read",{});
         check(web.backup?.verified && web.backup.coverage==="database+files",
           "The website backup must include files. Check your backup storage and retry.");
-        if(onlyCheckout(web.conflicts)) waitForCheckout(s);
+        if(onlyCheckout(web.conflicts)) waitForCheckout(s,web.checkoutId);
         else {
           check(!web.conflicts.length,web.conflicts.join(". "));
           check(web.defaults,"Update the website before connecting.");
@@ -395,6 +431,7 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
       check(s.report?.ready && !s.conflicts.length && !pendingReview(s),"Resolve the connection issues before pausing.");
       // Authorize exactly the reviewed connection. The native switch copies
       // this intent to the clean workspace before any request can pause sales.
+      s.finishAt=Date.now();
       s.finishApproved=true;
       await save();
       return {state:s};
@@ -443,9 +480,10 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
     } else check(op==="guideNext" && ["practice","starting","transfer","checking","activating"].includes(s.phase),"Refresh the wizard and check the current step.");
     if(s.phase==="starting") {
       const result=await call(env,"stage",{version:s.version,expected:s.report.expected,confirm:true,
-        automatic:!!s.automatic,stock:s.stock,gifts:s.gifts,recoveryPlan:!!s.recoveryPlan.trim()});
+        automatic:!!s.automatic,expired:finishExpired(s),stock:s.stock,gifts:s.gifts,recoveryPlan:!!s.recoveryPlan.trim()});
       if(result.waiting) {
-        waitForCheckout(s);
+        s.phase="ready";
+        waitForCheckout(s,result.orderId);
         await save();
         return {state:s};
       }
@@ -483,6 +521,8 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
             await save();
             return {state:s};
           }
+          // Only count changes accepted against the signed practice pages.
+          s.changedAreas=[...new Set([...(s.changedAreas||[]),...result.issues.map(i=>i.area)])];
         } else if(result.issues.length) {
           // Keep every difference on the disposable desktop, one bounded page
           // at a time. Save its index and comparison cursor in the same batch.
@@ -497,9 +537,16 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
         s.conflicts=[];
         if(!result.next && trial) {
           if(s.automatic) {
-            // Unchanged web totals with a different desktop result indicate
-            // an import problem, not a customer buying during preparation.
-            const unknown=s.totalDifferences.filter(c=>s.baseline[c.field]===c.web);
+            // Equal starting and ending totals don't rule out intermediate
+            // changes. The paused transfer still requires exact agreement.
+            const fields={
+              orders:["orders","salesCents","salesTaxCents","outstandingCents","proofs"],
+              receipts:["entries","paymentsCents","adjustmentsCents","feesCents","outstandingCents"],
+              cards:["liabilityCents","giftEntries"],stock:["pieces","stockCostCents"],transfers:["transfersCents"]
+            };
+            const explained=new Set(s.changedAreas.flatMap(area=>fields[area]||[]));
+            if(s.reviewPages) explained.add("quotes");
+            const unknown=s.totalDifferences.filter(c=>s.baseline[c.field]===c.web && !explained.has(c.field));
             if(unknown.length) {
               s.conflicts=["The copied totals differ from the website. Check "+unknown.map(c=>c.field).join(", ")+" before connecting."];
               await save();

@@ -89,9 +89,18 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
         if(!page.isConnected || stopping) return;
         if(current.phase==="discarding") return await change("cancel");
         if(current.phase==="activated") return await change("promote");
+        if(current.renewingBackup || current.waitingForCheckout) {
+          panel.replaceChildren();
+          progress(current.renewingBackup?current.progress:
+            current.checkoutId?"Waiting for checkout on order "+current.checkoutId+"…":"Waiting for checkout to finish…");
+          restore("practice");
+          op="guideNext"; params={}; retries=0;
+          await wait(current.renewingBackup?1000:20000);
+          continue;
+        }
         if(current.phase==="rehearsed" && current.finishApproved) return await change("reset");
-        if(!current.waitingForCheckout && (current.conflicts?.length || current.phase==="rehearsed" ||
-          (!current.finishApproved && ["ready","verified"].includes(current.phase)))) return await refresh();
+        if(current.conflicts?.length || current.phase==="rehearsed" ||
+          (!current.finishApproved && ["ready","verified"].includes(current.phase))) return await refresh();
         const labels={
           backup:"Backing up the website…",practice:"Preparing your orders…",ready:"Checking the website…",
           starting:"Pausing online ordering…",transfer:"Transferring your records…",
@@ -101,7 +110,7 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
         status.textContent=current.progress || (current.phase==="practice" && current.position?"Checking your records…":labels[current.phase]);
         retries=0;
         op="guideNext"; params={};
-        await wait(current.waitingForCheckout?20000:150);
+        await wait(150);
       } catch(e) {
         const locked=/already in progress|migration step is still running/i.test(e.message);
         if(locked && retries<12) {
@@ -203,7 +212,9 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
   } else if(phase==="cancelled") {
     status.textContent="The website cancelled this connection.";
     restore(phase);
-  } else if(s.conflicts?.length && !s.waitingForCheckout) {
+  } else if(s.renewingBackup || s.waitingForCheckout) {
+    await resume();
+  } else if(s.conflicts?.length) {
     status.textContent="Your attention is needed";
     for(const issue of s.conflicts) node("p",issue,panel);
     const mapping=[];
@@ -230,6 +241,7 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
       for(const item of r.conflicts) node("p",item,panel);
       const recheck=async()=>{await ask("guideReport",{recoveryPlan:s.recoveryPlan});await refresh();};
       if(r.conflicts.length && r.conflicts.every(c=>/checkout/i.test(c))) {
+        if(s.checkoutId) node("p","Order "+s.checkoutId,panel);
         setTimeout(()=>{ if(page.isConnected && !stopping) recheck().catch(e=>problem(e,phase)); },30000);
       } else button("Try again",recheck,panel);
       restore(phase);

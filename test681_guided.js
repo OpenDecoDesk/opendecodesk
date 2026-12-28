@@ -104,6 +104,7 @@ async function run(cancel,automatic=false) {
     assert.equal(s.phase,phase);
     return s;
   }
+  if(automatic) web(sale("NET"));
   let state=(await call("guidePractice",automatic?{automatic}:{stock:true})).state;
   if(automatic) {
     assert.equal(state.phase,"backup");
@@ -117,7 +118,8 @@ async function run(cancel,automatic=false) {
   for(let i=0;i<20 && !one(d,"SELECT 1 FROM products");i++) state=(await call("guideNext")).state;
   assert.ok(one(d,"SELECT 1 FROM products"));
   assert.ok(!one(d,"SELECT 1 FROM orders"));
-  web(sale("NET")+`INSERT INTO customers(name,email,createdAt,updatedAt,allowNet30)
+  if(automatic) web("UPDATE ready_to_ship SET quantity=4");
+  web((automatic?"":sale("NET"))+`INSERT INTO customers(name,email,createdAt,updatedAt,allowNet30)
     VALUES('Buyer','first@example.com','t','t',1);
     UPDATE orders SET net30=1,customerId=1,paymentMethod='Net 30',poNumber='ABC',
       poAcceptedAt='2026-03-03',invoicedAt='2026-03-03',termsDays=30 WHERE orderId='NET';
@@ -133,7 +135,7 @@ async function run(cancel,automatic=false) {
   assert.ok(!state.position);
   assert.equal(one(d,"SELECT accountId FROM order_payments WHERE id=3").accountId,4);
   for(let i=0;i<10 && !one(d,"SELECT 1 FROM ready_to_ship");i++) state=(await call("guideNext")).state;
-  assert.equal(one(d,"SELECT quantity FROM ready_to_ship").quantity,5);
+  assert.equal(one(d,"SELECT quantity FROM ready_to_ship").quantity,automatic?4:5);
   assert.ok(!state.position);
   web(sale("B")+`UPDATE orders SET paymentMethod='Card',paid=1 WHERE orderId='B';
     UPDATE order_items SET productId='tee',fromStock=1 WHERE orderId='B';
@@ -141,7 +143,7 @@ async function run(cancel,automatic=false) {
     UPDATE orders SET trackingNumber='in transit',deliveredAt='2026-03-05' WHERE orderId='A';
     INSERT INTO order_payments(orderId,amountCents,method,receivedAt,externalRef)
     VALUES('B',500,'card','2026-03-04','pi_B')`);
-  if(automatic) web(`UPDATE orders SET paymentMethod='Venmo' WHERE orderId='B';
+  if(automatic) web(`UPDATE ready_to_ship SET quantity=5; UPDATE orders SET paymentMethod='Venmo' WHERE orderId='B';
     UPDATE order_payments SET method='venmo',externalRef='',accountId=3 WHERE orderId='B'`);
   for(let i=0;i<30 && !state.position;i++) state=(await call("guideNext")).state;
   assert.equal(state.phase,"practice");
@@ -169,6 +171,11 @@ async function run(cancel,automatic=false) {
     assert.equal(trial.accounts["Cash on hand"],4);
     assert.equal(trial.report.counts.orders,4);
     assert.equal(trial.report.counts.shops,1);
+    desk("UPDATE exchange_links SET local=json_set(local,'$.report.webBackup.at','2025-01-01T00:00:00Z') WHERE kind='guided' AND remote='state'");
+    const renewCalls=backupCalls;
+    const renewed=(await call("guideFinish",{confirm:true,followUp:true})).state;
+    assert.equal(backupCalls,renewCalls+1);
+    assert.ok(!renewed.finishApproved && renewed.report.ready);
     await assert.rejects(call("guideFinish",{confirm:true}),/Confirm/);
     assert.ok(!(await call("guideStatus")).state.finishApproved);
     trial=(await call("guideFinish",{confirm:true,followUp:true})).state;
@@ -221,6 +228,11 @@ async function run(cancel,automatic=false) {
     assert.ok((await call("guideNext")).state.waitingForCheckout);
     assert.equal((await call("guideNext")).state.checkoutId,"NET");
     assert.ok(!one(w,"SELECT 1 FROM exchange_stage"));
+    desk("SAVEPOINT late; UPDATE exchange_links SET local=json_set(local,'$.finishAt',1) WHERE kind='guided' AND remote='state'");
+    const late=(await call("guideNext")).state;
+    assert.ok(!late.finishApproved && !late.waitingForCheckout && !late.report.ready);
+    assert.ok(!one(w,"SELECT 1 FROM exchange_stage"));
+    desk("ROLLBACK TO late; RELEASE late");
     web("ROLLBACK TO checkout; RELEASE checkout");
     web("UPDATE estimates SET status='cancelled' WHERE number='Q9'");
     const changed=(await call("guideNext")).state;

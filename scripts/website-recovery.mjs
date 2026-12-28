@@ -65,7 +65,7 @@ export function extract(source,destination,password) {
     const page=decrypt(source,i,hash,key);
     check(header.id===page.header.id && header.salt===page.header.salt);
     if(i===Number(last)) check(page.record.type==="complete");
-    else check(page.record.type===(i===0?"database":"file"));
+    else check(i===0?page.record.type==="database":["file","discard"].includes(page.record.type));
     chain[i]=hash;
     hash=page.header.previous;
   }
@@ -78,6 +78,13 @@ export function extract(source,destination,password) {
     let offset=0,meta;
     for(let i=1;i<chain.length-1;i++) {
       const {record}=decrypt(source,i,chain[i],key);
+      if(record.type==="discard") {
+        check(offset>0 && meta.key===record.key && meta.binding===record.binding);
+        rmSync(join(temp,meta.file));
+        files.pop();
+        offset=0;
+        continue;
+      }
       if(!offset) {
         meta={file:"file-"+files.length,binding:record.binding,key:record.key,size:record.size,
           httpMetadata:record.httpMetadata,customMetadata:record.customMetadata};

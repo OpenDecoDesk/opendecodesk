@@ -71,8 +71,11 @@ async function run() {
   const drop = key => w.DB.q("DELETE FROM global_settings WHERE key=?", key);
   await exchange(d, { op: "pair", confirm: true }, "Owner");
   // What desktopApproval's Start puts in the link (its own fetch, "hello", is answered here).
+  global.fetch=async()=>Response.json({status:"ok",clock:Date.now(),version:5,migration:4});
+  await assert.rejects(desktopApproval(d,{op:"approvalStart",url:origin}),/Update the website/);
+  global.fetch=cf.fetch;
   const link = async () => {
-    global.fetch = async () => Response.json({ status: "ok", clock: Date.now(), version: 5, migration: 4 });
+    global.fetch = async () => Response.json({ status: "ok", clock: Date.now(), automaticSetup: 1, version: 5, migration: 4 });
     const p = await desktopApproval(d, { op: "approvalStart", url: origin, device: "Shop computer" });
     global.fetch = cf.fetch;
     return { token: new URL(p.url).searchParams.get("oddApproval"), code: p.code };
@@ -207,11 +210,23 @@ async function run() {
   for(const fresh of [true,false]) {
     const oldCount=cf.exports;
     const request=await link();
+    const legacy=JSON.parse(Buffer.from(request.token,"base64url"));
+    delete legacy.automaticSetup;
+    await assert.rejects(web("approvalInfo",{token:Buffer.from(JSON.stringify(legacy)).toString("base64url")}),/Update the desktop/);
     const {proposal}=await web("approvalInfo",{token:request.token});
     await web("approvalGrant",{...request,scope:proposal.scope,confirm:true,password});
     assert.equal(get("hybridWebBackup"),undefined);
     const current=()=>JSON.parse(w.DB.q("SELECT local FROM exchange_links WHERE kind='guidedApproval'")[0].local);
     let response,ack="";
+    if(fresh) {
+      updated({at:at(23*HOUR)});
+      assert.ok(!(await recoveryStep(w,current(),ack)).ready);
+      assert.ok(current().recovery.run);
+      cf.down=true;
+      await assert.rejects(recoveryStep(w,current(),ack),/didn't answer/);
+      cf.down=false;
+      assert.ok(!current().recovery.run);
+    }
     for(let i=0;i<12;i++) {
       response=await recoveryStep(w,current(),ack);
       if(response.ready) break;
@@ -224,7 +239,26 @@ async function run() {
     assert.equal(response.backup.coverage,"database+files");
     assert.equal(cf.exports,oldCount+Number(fresh));
     assert.deepEqual(response.backup,get("hybridWebBackup"));
-    assert.deepEqual(current().recovery,{done:response.backup});
+    assert.deepEqual(current().recovery.done,response.backup);
+    assert.ok(!current().recovery.wrapped);
+    if(!fresh) {
+      // Model the 48-hour approval granted at redemption.
+      w.DB.q("UPDATE exchange_links SET revision=? WHERE kind='guidedApproval'",Date.now()+48*HOUR);
+      const before=Date.now;
+      const now=before()+25*HOUR;
+      Date.now=()=>now;
+      try {
+        for(let i=0;i<12;i++) {
+          response=await recoveryStep(w,current(),ack);
+          assert.ok(!response.encrypted,"files already verified");
+          if(response.ready) break;
+        }
+        assert.ok(response.ready && response.renewal);
+        assert.equal(response.backup.at,new Date(now).toISOString());
+        assert.equal(cf.exports,oldCount+1);
+        assert.deepEqual(response.backup,get("hybridWebBackup"));
+      } finally {Date.now=before;}
+    }
     await web("approvalRevoke",{id:current().identity.id,confirm:true,password});
   }
 

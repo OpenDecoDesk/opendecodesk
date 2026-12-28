@@ -17,6 +17,7 @@ async function probe(url,options){
   for(const site of [admin,"https://team.example.org/cart?session=private","https://www.example.org","https://example.org/"]){
     assert.deepEqual(await resolveWebsite(site,probe),{url:admin});
   }
+  await assert.rejects(resolveWebsite(admin,async()=>Response.json({status:"error"},{status:400})),/update the website/);
   assert.equal(calls.length,7);
   assert.ok(calls.every(c=>c.endsWith("/api/orders")));
   assert.equal(addressHint({EDITION:"desktop"},{kind:"admin"}),null);

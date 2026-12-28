@@ -19,7 +19,7 @@ function browser(url,api,native) {
     code+"\nreturn renderExchange_;")(window,document,loc,window.history,async body=>{
       calls.push(body);
       return JSON.parse(JSON.stringify(await api(body)));
-    },text=>toasts.push(text),(fn,ms)=>{delays.push(ms); if(ms===3500 || ms===30000) pending.push(fn); else fn();});
+    },text=>toasts.push(text),(fn,ms)=>{delays.push(ms); if(ms===3500 || ms===20000 || ms===30000) pending.push(fn); else fn();});
   const button=label=>[...app.querySelectorAll("button")].find(b=>b.textContent===label);
   const click=async label=>{
     const b=button(label);

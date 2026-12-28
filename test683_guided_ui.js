@@ -255,6 +255,21 @@ async function idleAndRecovery() {
   assert.ok(blocked.button("Try again"));
   assert.ok(blocked.button("Check for cancellation"));
   assert.ok(!blocked.button("Cancel") && !blocked.button("Restore previous setup"));
+  let cancelled=false;
+  const waiting=browser("http://localhost/#exchange",async body=>{
+    if(body.op==="status") return {...basic,side:"desktop"};
+    if(body.op==="guideStatus") return {active:true,state:{phase:"ready",automatic:true,
+      finishApproved:true,waitingForCheckout:true,checkoutId:"OPEN-123"}};
+    if(body.op==="guideDiscard") return {state:{phase:"discarding"}};
+    throw Error(body.op);
+  },async action=>{assert.equal(action,"cancel");cancelled=true;return {};});
+  const rendered=waiting.render();
+  await tick();
+  assert.match(waiting.app.textContent,/OPEN-123/);
+  await waiting.click("Cancel");
+  waiting.pending.shift()();
+  await rendered;
+  assert.ok(cancelled && !waiting.calls.some(c=>c.op==="guideNext"));
   let abandoned=false;
   const pending=browser("http://localhost/#exchange",async body=>{
     if(body.op==="status") return {...basic,side:"desktop"};

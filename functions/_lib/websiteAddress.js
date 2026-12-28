@@ -2,7 +2,7 @@ import { webOrigin, check } from "./hybridApprovalCommon.js";
 import { readBodyWithLimit } from "./fileUpload.js";
 import { adminSubdomains, isDesktopEdition } from "./hostConfig.js";
 
-const problem="We couldn’t find the website. Check the address or enter the web admin address.";
+const problem="We couldn’t find the website. Check the web admin address. If it’s correct, update the website before connecting.";
 // Return only the configured host label for a recognized website. No session,
 // approval token or desktop identity travels during address discovery.
 export function addressHint(env,host) {

@@ -67,6 +67,11 @@ export async function retireForRollback(env,id) {
   check(changed.results?.length===1 || await rollbackRecord(db,id),expired);
 }
 // Called only after requireAdmin. Check the password again using the same rate budgets as key setup.
+async function setupLink(token,origin) {
+  const link=await parseLink(token,origin);
+  check(link.request.automaticSetup===1,"Update the desktop app and start a new connection.");
+  return link;
+}
 export async function webApproval(env,body,request,emergency) {
   const db=env.DB, me=adminUser(request);
   check(!isDesktopEdition(env) && me?.role==="admin" && me.id && !me.bootstrap && !me.pending,"Sign in with your web administrator account.");
@@ -83,7 +88,7 @@ export async function webApproval(env,body,request,emergency) {
     const info = {active:!!live(old),staged:!!stage,resumable};
     if (old && sameStage(old.identity) && (stage || live(old))) Object.assign(info,{id:old.identity.id,device:old.identity.device,expires:old.expires,redeemed:!!old.redeemed});
     if (!body.token || staged) return info;
-    const link=await parseLink(body.token,origin);
+    const link=await setupLink(body.token,origin);
     check(sameStage(link.identity),"This migration belongs to another desktop.");
     const proposal={device:link.identity.device,code:link.code,expires:link.expires,...await webContext(db)};
     return {...info,proposal,recovery:live(old) ? null : await siteBackup(env,hostname)};
@@ -119,7 +124,7 @@ export async function webApproval(env,body,request,emergency) {
     await expireApproval(env,body.id);
     return {revoked:true};
   }
-  const link=await parseLink(body.token,origin);
+  const link=await setupLink(body.token,origin);
   check(!live(old),"Revoke the existing approval before approving another desktop.");
   check(body.code===link.code && !staged,"The desktop and the approval code must match. Resolve any active migration first.");
   check(body.scope===(await webContext(db)).scope,"The business or shops changed. Review the approval again.");
@@ -167,7 +172,7 @@ const cancelledMessage = i => encode(JSON.stringify(["odd-cancelled-v1",i.id,i.o
 export async function approvalTransport(env,m,origin,dispatch) {
   check(!isDesktopEdition(env) && webOrigin(origin)===origin,unavailable);
   if (m.verb==="replacementReceipt") return replacementReceipt(env,m,origin);
-  if (m.verb==="hello") return {clock:Date.now(),version:VERSION,migration:MIGRATION};
+  if (m.verb==="hello") return {clock:Date.now(),automaticSetup:1,version:VERSION,migration:MIGRATION};
   check(uuid(m.id),expired);
   if (m.verb==="cancelStatus") {
     const receipt=await env.DB.prepare(`SELECT local FROM exchange_links WHERE kind='guidedEmergency' AND remote=?
@@ -294,9 +299,10 @@ export async function desktopApproval(env,body) {
   if (body.op==="approvalStart") {
     const origin=webOrigin(body.url);
     const hello=await post(origin,{verb:"hello"});
+    check(hello.automaticSetup===1,"Update the website before connecting this desktop.");
     check(hello.version===VERSION && hello.migration===MIGRATION,update);
     check(validTime(hello.clock),"The web and desktop clocks differ by more than two minutes. Correct the time on this computer.");
-    const created=Date.now(), token=tokenFor({origin,id:crypto.randomUUID(),created,device:String(body.device || "Desktop").trim(),
+    const created=Date.now(), token=tokenFor({origin,automaticSetup:1,id:crypto.randomUUID(),created,device:String(body.device || "Desktop").trim(),
       migration:MIGRATION,version:VERSION,workspace:d.workspace,publicKey:d.publicMaterial});
     const {identity,expires,code}=await parseLink(token,origin);
     const r={identity,expires,code,token,clockSkewMs:hello.clock-created};

@@ -874,7 +874,7 @@ async function acceptReturn(db,pair,data,connected=false) {
   const publish=stock && Number.isSafeInteger(stock.revision) && (pair.staged ? pair.stock :
     publication && publication.revision<stock.revision);
   // A repeated status page can still carry a new stock publication.
-  if (!pair.staged) await verifyHistory(db,pair,data,connected || !!publish);
+  if (!pair.staged) await verifyHistory(db,pair,data,connected,!!publish);
   if (!publish && through<=pair.cursor && receipt<=pair.acknowledged) return {duplicate:true,cursor:pair.cursor};
 
   const statements=[];

@@ -221,7 +221,7 @@ async function renderExchange_(app) {
         node("p","While a desktop administrator is signed in, send receipts, status and tracking and import all new pages automatically. Review warnings in receipts. Set minutes to 0 for offline use.");
         if(state.historyWarning) {
           node("strong",state.historyWarning).setAttribute("role","alert");
-          node("p","Automatic retries are paused. After restoring matching records, choose Sync now to verify the connection.");
+          node("p","Automatic retries are paused. Keep both backups. If only incoming orders are missing on desktop, export from its last imported position on the web and import the missing pages. If outgoing history was lost, recover the original database with its checkpoints. Retyping records cannot restore them. Choose Sync now to verify recovery.");
         }
         node("p","Last successful check — "+(state.lastSync || "Never"));
         const url=field("Web admin address","url",state.remoteUrl);

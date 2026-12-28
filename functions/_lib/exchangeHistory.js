@@ -48,9 +48,10 @@ export function recordHistory(db,seq,history) {
     .bind(key(seq),history.end,seq);
 }
 
-// Null on BOTH sides is an existing pair's pre-upgrade position. A one-sided
-// missing token is never silently enrolled as a new baseline.
-export async function verifyHistory(db,pair,page,requireContinuity=false) {
+// A v5 import always records receipt. A pre-upgrade receiver has no identity
+// even if the sender subsequently regenerated that page with v5. Once a
+// receipt exists the sender must prove it, including on idle exchanges.
+export async function verifyHistory(db,pair,page,connected=false,publish=false) {
   const {history:h,after,through}=page;
   const web=pair.side==="web";
   const source=web?"desktop":"web";
@@ -60,15 +61,20 @@ export async function verifyHistory(db,pair,page,requireContinuity=false) {
   if (web) requireHistory(after<=current,mismatch("web"));
   // Only treat a previously accepted offline boundary as a harmless replay.
   // Live pulls must prove continuity even if neither side has new rows.
-  if (!requireContinuity && through<=current && through>after && (!web || page.receipt<=pair.acknowledged)) {
-    requireHistory(await token(db,"receivedCheckpoint",through)===h.end,mismatch(source));
-    return;
+  if (!connected && through<=current) {
+    const received=await token(db,"receivedCheckpoint",through);
+    if (!publish && through>after && (!web || page.receipt<=pair.acknowledged) &&
+        (received===h.end || (!received && through===current))) return;
+    if (through<current) {
+      const position=web?"web return":"desktop";
+      throw Object.assign(new Error("This file is out of date. Export again from the current "+position+" position "+current+"."),{exchange:true});
+    }
   }
   requireHistory(through>=current && h.cursor>=pair.acknowledged,mismatch(source));
-  requireHistory(h.seen===await token(db,"sentCheckpoint",h.cursor),mismatch(pair.side));
+  requireHistory(h.seen===null || h.seen===await token(db,"sentCheckpoint",h.cursor),mismatch(pair.side));
   if (h.cursor && !h.seen) await checkLegacyPosition(db,pair.side,h.cursor);
   const expected=await token(db,"receivedCheckpoint",current);
   const proof=current===after ? h.start : current===through ? h.end :
     h.overlap.find(row=>row.revision===current)?.local ?? null;
-  requireHistory(expected===proof,mismatch(source));
+  requireHistory(expected===null || expected===proof,mismatch(source));
 }

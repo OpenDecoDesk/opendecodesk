@@ -113,6 +113,78 @@ async function retry() {
   assert.equal(w.one("SELECT trackingNumber FROM orders").trackingNumber,"upgraded");
   assert.equal(d.one("SELECT count(*) n FROM orders").n,2);
 }
+async function upgrade() {
+  for (const mode of ["regenerate","manual","lost"]) {
+    const {w,d}=await setup();
+    if(mode!=="regenerate") {
+      d.sql(track("before"));
+      if(mode==="manual") await w.call("accept",await d.call("return",{after:0}));
+      else {
+        const forward=global.fetch;
+        global.fetch=async(...args)=>{ await forward(...args); throw Error("lost"); };
+        await assert.rejects(d.call("sync"),/could not reach/);
+        global.fetch=forward;
+      }
+    }
+    // Simulate a v4 pair without resetting either cursor or acknowledgement.
+    for(const s of [w,d]) s.sql("DELETE FROM exchange_links WHERE kind IN ('sentCheckpoint','receivedCheckpoint')");
+    if(mode==="regenerate") {
+      const page=await w.call("export",{after:0});
+      assert.equal(page.summary.through,state(d).cursor);
+      assert.ok((await d.call("preview",{file:page.file})).duplicate);
+    }
+    await d.call("sync");
+    if(mode!=="regenerate") assert.equal(w.one("SELECT trackingNumber FROM orders").trackingNumber,"before");
+    d.sql(track("after"));
+    w.sql(order("after"));
+    await d.call("sync");
+    await d.call("sync");
+    assert.equal(w.one("SELECT trackingNumber FROM orders WHERE orderId='A'").trackingNumber,"after");
+    assert.equal(d.one("SELECT count(*) n FROM orders").n,2);
+    // A v5 receipt still requires its sender's checkpoint.
+    w.sql("DELETE FROM exchange_links WHERE kind='sentCheckpoint'");
+    await assert.rejects(d.call("sync"),restore);
+  }
+}
+
+async function staleFiles() {
+  const {w,d}=await setup();
+  const after=state(d).cursor;
+  w.sql(order("B"));
+  const small=await w.call("export",{after});
+  w.sql(order("C"));
+  const large=await w.call("export",{after});
+  await d.call("import",{file:large.file,confirm:large.summary.packageId});
+  await assert.rejects(d.call("preview",{file:small.file}),/out of date.*desktop position/);
+  d.sql(track("first"));
+  const early=await d.call("return",{after:0});
+  d.sql(track("second"));
+  await w.call("accept",await d.call("return",{after:0}));
+  await assert.rejects(w.call("accept",early),/out of date.*web return position/);
+  assert.equal(w.one("SELECT trackingNumber FROM orders WHERE orderId='A'").trackingNumber,"second");
+  await d.call("sync");
+}
+
+async function recoverSender() {
+  for(const side of ["desktop","web"]) {
+    const {d,w}=await setup();
+    const sender=side==="desktop"?d:w;
+    sender.sql(side==="desktop"?track("sent"):order("sent"));
+    await d.call("sync");
+    await d.call("sync");
+    // Same records, missing original identity. Retyping cannot repair it.
+    sender.sql("SAVEPOINT original; DELETE FROM exchange_links WHERE kind='sentCheckpoint'");
+    await assert.rejects(d.call("sync"),restore);
+    if(sender===d) w.sql(order("live"));
+    else d.sql(track("live"));
+    sender.sql("ROLLBACK TO original; RELEASE original");
+    await d.call("sync");
+    assert.ok(!(await d.call("status")).historyWarning);
+    if(sender===d) assert.ok(d.one("SELECT 1 FROM orders WHERE orderId='live'"));
+    else assert.equal(w.one("SELECT trackingNumber FROM orders WHERE orderId='A'").trackingNumber,"live");
+  }
+}
+
 async function receiverRestore() {
   for(const side of ["desktop","web"]) {
     const {d,w}=await setup();
@@ -125,12 +197,25 @@ async function receiverRestore() {
     target.sql("ROLLBACK TO receiver; RELEASE receiver");
     await assert.rejects(d.call("sync"),restore);
     assert.match((await d.call("status")).historyWarning,new RegExp(side,"i"));
+    if(target===d) {
+      const page=await w.call("export",{after:state(d).cursor});
+      await d.call("import",{file:page.file,confirm:page.summary.packageId});
+      assert.ok(d.one("SELECT 1 FROM orders WHERE orderId='new'"));
+    } else {
+      await w.call("accept",await d.call("return",{after:state(w).cursor}));
+      assert.equal(w.one("SELECT trackingNumber FROM orders").trackingNumber,"sent");
+    }
+    await d.call("sync");
+    assert.ok(!(await d.call("status")).historyWarning);
   }
 }
 
 (async()=>{
   const saved=global.fetch;
   try {
+    await upgrade();
+    await staleFiles();
+    await recoverSender();
     await offline();
     await retry();
     await receiverRestore();

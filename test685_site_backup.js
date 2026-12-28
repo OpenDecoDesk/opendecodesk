@@ -293,7 +293,45 @@ async function run() {
     const {recoveryPart}=require("./functions/_lib/hybridRecovery.js");
     const digest=data=>require("node:crypto").createHash("sha256").update(data).digest("hex");
     const ack=digest(reply.encrypted);
-    const finished=await recoveryPart(w,current(),{ack});
+    // The worker integration tests don't contribute to Node coverage. Drive
+    // both sides here too, with an interrupted disk write and a changing file.
+    const {desktopRecovery}=require("./functions/_lib/hybridRecovery.js");
+    const parts=new Map(),reads=[];
+    const desktop={identity:current().identity};
+    let etag="first",diskOK=false;
+    const local={HYBRID_RECOVERY:{
+      put:async(path,bytes)=>parts.set(path,bytes),
+      get:async path=>new Response(diskOK?parts.get(path):"corrupt")
+    }};
+    const site={...w,IMAGES:{
+      list:async()=>({objects:etag?[{key:"logo",size:70000,etag}]:[]}),
+      get:async(key,{range})=>{
+        assert.equal(key,"logo");
+        reads.push([etag,range.offset]);
+        return {etag,arrayBuffer:async()=>new Uint8Array(Math.min(70000-range.offset,range.length)).buffer};
+      }
+    }};
+    const next=()=>desktopRecovery(local,desktop,params=>params.part?
+      recoveryPart(site,current(),params):reply,(hash,position)=>{
+        desktop.recoveryAck=hash;
+        desktop.recoveryPosition=position;
+      });
+    await assert.rejects(next(),/verify the website backup/);
+    assert.ok(!desktop.recoveryAck);
+    diskOK=true;
+    await next();
+    assert.equal(desktop.recoveryAck,ack);
+    await next(); // first part
+    etag="replacement";
+    await next(); // discard first
+    await next(); // restart replacement at offset zero
+    etag=null;
+    await next(); // discard deleted replacement
+    assert.deepEqual(reads,[["first",0],["replacement",0]]);
+    assert.equal(parts.size,5);
+    const finished=await recoveryPart(site,current(),{ack:desktop.recoveryAck,...desktop.recoveryPosition});
+    assert.equal(finished.index,5);
+    assert.equal(finished.part,false);
     const end=digest(finished.encrypted);
     const bad={...finished.cursor,data:"bad"};
     await assert.rejects(recoveryStep(w,current(),end,{cursor:bad}),/position/);

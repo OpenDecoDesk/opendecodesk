@@ -17,6 +17,7 @@ import { selfUpdateStatus, connectSelfUpdate, disconnectSelfUpdate, startSelfUpd
 import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
 import { guidedWeb, guidedDesktop, cancelGuided } from "../_lib/hybridGuided.js";
+import { addressHint, resolveWebsite } from "../_lib/websiteAddress.js";
 import { webApproval, desktopApproval, approvalTransport } from "../_lib/hybridApproval.js";
 import { exchange, transport, sealGiftRequest } from "../_lib/exchange.js";
 import { desktopOwns } from "../_lib/exchangePolicy.js";
@@ -2071,6 +2072,10 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (catalogData.migrationPaused && (!body.action || body.action==="buyGiftCard"))
     return jsonResponse({status:"error",message:"The shop is temporarily paused for maintenance. Please try again later."},503);
 
+  if(body.action==="hybridExchange" && body.op==="websiteAddress") {
+    const hint=addressHint(env,host);
+    return hint ? jsonResponse({status:"ok",...hint}) : forbidden_("Use the website address.");
+  }
   if(body.action==="hybridExchange" && typeof env.pilotLabel==="function") env.pilotLabel(body.op,body.verb,body.fields?.trial);
   if (env.HYBRID_WORKSPACE && !["hybridExchange","listOrgs","listOrgsAdmin","getGlobalSettings","getDecorationSettings","getCampaignStatus"].includes(body.action))
     return jsonResponse({status:"error",message:"This is an isolated migration workspace. Finish or cancel migration before editing."},409);
@@ -2094,6 +2099,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Only an administrator can exchange records.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     try {
+      if(body.op==="guideResolve") {
+        if(!isDesktopEdition(env) || env.HYBRID_WORKSPACE) return forbidden_("Start on desktop.");
+        return jsonResponse({status:"ok",...await resolveWebsite(body.url)});
+      }
       const guided=String(body.op).startsWith("guide");
       if(body.op==="approvalStart") return forbidden_("Start approval from the desktop connection screen.");
       if(env.HYBRID_WORKSPACE && !guided && body.op!=="status")
@@ -2103,7 +2112,9 @@ async function handleOrdersPost_(context, listBefore = null) {
           await webApproval(env,body,request,id=>cancelGuided(env,id))) :
           await exchange(env, body, adminActor(request));
       if (["pair","accept","stage","cancelStage","approvalEmergency"].includes(body.op)) invalidateCatalogVersionCache();
-      if (body.op==="approvalBackup" ? result.run.started : !["status","preview","guideStatus","approvalStatus","approvalInfo","guideNext","guideCompare","compare"].includes(body.op))
+      if (body.op==="approvalBackup" ? result.run.started :
+          body.op==="approvalPoll" ? result.approved :
+          !["status","preview","guideStatus","approvalStatus","approvalInfo","guideNext","guideCompare","compare"].includes(body.op))
         audit({ orgId: null, orderId: null, action: "hybrid." + body.op, detail: { packageId: result.summary?.packageId, through: result.summary?.through } });
       return jsonResponse({ status: "ok", ...result });
     } catch (error) {

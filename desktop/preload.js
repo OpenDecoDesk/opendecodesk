@@ -2,6 +2,9 @@
 // page gets no Node.js and no other access to this computer.
 const { contextBridge, ipcRenderer } = require("electron");
 
+// Refresh the header after the native scheduler runs. No second poller.
+ipcRenderer.on("odd:sync-checked", () => window.dispatchEvent(new Event("odd-sync-checked")));
+
 contextBridge.exposeInMainWorld("oddDesktop", {
   edition: "desktop",
   // The passphrase for the very first sign-in, while no admin has a password yet (null after
@@ -26,6 +29,7 @@ contextBridge.exposeInMainWorld("oddDesktop", {
   saveReportPdf: (doc) => ipcRenderer.invoke("odd:save-report-pdf", doc),
   // Migration workspace and a request to recheck the saved sync schedule.
   hybridActive: () => ipcRenderer.invoke("odd:hybrid-active"),
+  computerName: () => ipcRenderer.invoke("odd:computer-name"),
   hybridWorkspace: (action) => ipcRenderer.invoke("odd:hybrid-workspace", action),
   checkHybrid: () => ipcRenderer.send("odd:hybrid-check"),
   // Last completed copies, including the most recent copy on another volume.

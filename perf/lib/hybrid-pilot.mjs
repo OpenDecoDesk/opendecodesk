@@ -1,9 +1,9 @@
 // Measurements are per invocation. The actual CPU time comes from Cloudflare's
 // invocation record, joined by request ID. Never log input, SQL or record IDs.
-export const phases = ["hello","poll","redeem","confirm","read","plan","practice","stage","transfer","cancel","pull"];
+export const phases = ["hello","poll","redeem","confirm","backup","read","inspect","progress","plan","practice","stage","transfer","cancel","pull"];
 export const kinds = ["artwork","order","manifest","customer","gift","shop","product","payout","stock","quote","ledger","finish","activated"];
 
-function metered(db, counters) {
+export function metered(db, counters) {
   const statements = new WeakMap();
   const tally = result => {
     const { rows_read, rows_written } = result?.meta || {};

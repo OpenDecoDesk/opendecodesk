@@ -103,6 +103,7 @@ async function prepareWorkspace(dir, opts = {}) {
     WHERE p.side='desktop' AND p.peer IS NULL AND p.revoked=0
       AND json_extract(a.local,'$.identity.workspace')=p.workspace
       AND json_extract(a.local,'$.identity.publicKey')=p.publicMaterial
+      AND COALESCE(json_extract(a.local,'$.rollbackPending'),0)=0
       AND json_extract(a.local,'$.redeemed')=1 AND json_extract(a.local,'$.expires')>?
       AND COALESCE(json_extract(a.local,'$.revoked'),0)=0
   `).bind(Date.now()).first());
@@ -149,8 +150,31 @@ async function changeWorkspace(dir, action, opts = {}) {
     "SELECT local,revision FROM exchange_links WHERE kind='guided' AND remote='state'").first());
   const guided = row && JSON.parse(row.local);
   if (guided?.phase !== expected) throw Error("This migration has changed. Refresh its status before continuing.");
+  if (action === "cancel") {
+    // Persist the pending web cancellation in the copy that will boot even
+    // if power is lost between the two renames or before the web replies.
+    await require("./server.js").withDatabase_(path.join(root(dir, note.id), "original"), DB =>
+      DB.prepare("UPDATE exchange_links SET local=json_set(local,'$.rollbackPending',1) WHERE kind='guidedApproval' AND remote='current'").run());
+  }
+  if (action === "promote") {
+    const { copyState, openWithKey, recoveryKey, renameFolder } = require("./server.js");
+    const destination = path.join(dir, "backups", "after-hybrid-" + note.id);
+    const temp = destination + ".checking";
+    const key = recoveryKey(dir, opts)?.key;
+    // Activation is confirmed. The artwork cache is disposable at this point.
+    for (const part of cachePaths) fs.rmSync(path.join(state(dir), part), { recursive: true, force: true });
+    fs.rmSync(temp, { recursive: true, force: true });
+    try {
+      if (!key || !copyState(dir, temp, opts) || !openWithKey(temp, key).secrets)
+        throw Error("The connected desktop backup could not be opened.");
+      await verifyFiles(state(dir), temp);
+      if (fs.existsSync(destination)) renameFolder(temp, destination + "-" + randomUUID());
+      else renameFolder(temp, destination);
+    } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+  }
   if (action === "reset") {
-    if (guided.reviewed < guided.reviewPages || (guided.totalDifferences?.length && !guided.confirmedTotals))
+    if (guided.automatic && guided.finishApproved !== true) throw Error("Confirm Finish connection before pausing sales.");
+    if (!guided.automatic && (guided.reviewed < guided.reviewPages || (guided.totalDifferences?.length && !guided.confirmedTotals)))
       throw Error("Review and confirm all practice differences before continuing.");
     const base = root(dir, note.id), next = path.join(base, "incoming");
     const { recoveryKey, openWithKey, withDatabase_ } = require("./server.js");

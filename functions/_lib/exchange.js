@@ -1,7 +1,7 @@
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { stageReadinessGuard } from "./hybridReadiness.js";
-import { comparisonPage,comparePage } from "./hybridCompare.js";
+import { comparisonPage,comparePage,practiceSource } from "./hybridCompare.js";
 import { hybridHealth, clearRestoreReview } from "./hybridHealth.js";
 import { WEB_VERSION } from "./version.js";
 import { requireHistory, outgoingHistory, verifyHistory, recordHistory } from "./exchangeHistory.js";
@@ -403,8 +403,11 @@ export async function receive(env, pair, body, actor, guided=null) {
     report.phase=d.changes[0].kind;
     report.records=d.changes.length;
     const practice=guided==="practice",skipped=[];
-    if(practice) await deferPracticeOrders(d,mapped,skipped);
-    await importMigration({db,m:d.migration,add,insert,link,mapped,report,warnings,body,period,practice,skipped});
+    if(practice) {
+      await deferPracticeOrders(d,mapped,skipped);
+      if(body.automatic) practiceSource(d,add);
+    }
+    await importMigration({db,m:d.migration,add,insert,link,mapped,report,warnings,body,period,practice,skipped,guided});
     if(skipped.length) {
       // Record these in the same transaction as the receipt and cursor.
       const {page}=await db.prepare("SELECT COUNT(*)+1 page FROM exchange_links WHERE kind='guided' AND remote GLOB 'review-*'").first();

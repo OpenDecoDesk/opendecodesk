@@ -1,8 +1,9 @@
 // Guided migration runs in a disposable desktop installation. The browser never
 // receives a private key, grant secret, import package or financial export.
-import {comparisonPage,comparePage} from "./hybridCompare.js";
+import {getGiftCardSettings} from "./db.js";
+import {comparisonPage,comparePage,practiceConflicts} from "./hybridCompare.js";
 import {pairOf, setupPair, makePackage, receive, exchange, sync, dbMarkExport} from "./exchange.js";
-import {beforeSales,afterSales,reconcile} from "./exchangeMigration.js";
+import {beforeSales,afterSales,reconcile,accountMatches} from "./exchangeMigration.js";
 import {desktopReadiness,webReadiness,BACKUP_MAX_AGE_MS,assertStageReadiness} from "./hybridReadiness.js";
 import {WEB_VERSION} from "./version.js";
 import {desktopApproval, guidedCall, expireApproval, retireForRollback} from "./hybridApproval.js";
@@ -47,6 +48,14 @@ async function trialChanges(db,after,size,position) {
   }
   check(false,"The practice source changed. Start a fresh rehearsal.");
 }
+// An open checkout may last for minutes. Poll its primary key, then recheck
+// the entire set before stage. Never scan order history on every timer tick.
+async function activeCheckout(db,id) {
+  const sql=`SELECT c.orderId FROM checkout_sessions c CROSS JOIN orders o USING(orderId)
+    WHERE isTest=0 AND paid=0 AND voidedAt IS NULL AND datetime(expiresAt)>datetime('now')`;
+  return typeof id==="string" ? db.prepare(sql+" AND c.orderId=?").bind(id).first()
+    : db.prepare(sql+" LIMIT 1").first();
+}
 const match=(pair,id)=>pair?.staged && pair.guided===id.id && pair.workspace===id.workspace && pair.peer===id.publicKey;
 const settings=(id,f)=>({request:id,code:id.code,op:"stage",confirm:true,followUp:true,stock:f.stock===true,gifts:f.gifts===true});
 
@@ -82,7 +91,16 @@ export async function guidedWeb(env,op,f,id) {
     check(f.rollback===id.workspace,"Restore the original desktop before cancelling.");
     return cancelGuided(env,id,true);
   }
-  if(op==="read") return {web:await webReadiness(env),version:WEB_VERSION};
+  if(op==="read") {
+    if(f.checkoutOnly) {
+      const checkout=await activeCheckout(db,f.orderId);
+      return {waiting:!!checkout,orderId:checkout?.orderId};
+    }
+    const web=await webReadiness(env);
+    web.defaults={stock:web.totals.pieces>0,
+      gifts:web.counts.outstandingCards>0 || (await getGiftCardSettings(db)).sellOnline};
+    return {web,version:WEB_VERSION};
+  }
   check(f.version===WEB_VERSION,"The web version changed. Stop and repeat the practice import.");
   if(op==="progress") {
     check(match(current,id) && current.webVersion===WEB_VERSION,"Check the approved migration and installation versions.");
@@ -107,8 +125,16 @@ export async function guidedWeb(env,op,f,id) {
   }
   if(op==="stage") {
     if(!current) {
+      if(f.automatic && await activeCheckout(db)) return {waiting:true};
       const fresh=await webReadiness(env);
-      assertStageReadiness(f.expected,fresh);
+      if(f.automatic && fresh.counts.activeCheckouts) return {waiting:true};
+      try { assertStageReadiness(f.expected,fresh); }
+      catch(e) {
+        // Never pause using an outdated list of customer links or accounts.
+        // A fresh preflight will decide whether any owner input is needed.
+        if(f.automatic && e.exchange) return {refresh:true};
+        throw e;
+      }
       check(f.confirm && fresh.backup && Date.now()-Date.parse(fresh.backup.at)<=BACKUP_MAX_AGE_MS &&
         (fresh.backup.coverage==="database+files" || f.recoveryPlan===true),"Verify backup coverage before cutover.");
       check(!fresh.counts.activeCheckouts && !fresh.conflicts.length,"Review active checkouts and web conflicts before pausing sales.");
@@ -140,12 +166,26 @@ async function webCode(key) {
   return Array.from(new Uint8Array(digest).slice(0,12),x=>x.toString(16).padStart(2,"0")).join("");
 }
 
+function applyAccounts(s,assignments) {
+  s.destinations=assignments.map(a=>({source:a.name,name:a.choices.find(c=>c.id===a.selected)?.name}));
+  s.accounts=Object.fromEntries(assignments.map(a=>[a.name,a.selected]));
+  s.assignments=[];
+}
+
 async function readiness(env,s,call) {
   const {web,version}=await call(env,"read",{});
+  if(s.automatic) {
+    const match=await accountMatches(env.DB,web,s.accounts,true);
+    s.conflicts=match.conflicts;
+    if(match.conflicts.length) s.assignments=match.assignments;
+    else applyAccounts(s,match.assignments);
+    s.stock=web.defaults?.stock===true;
+    s.gifts=web.defaults?.gifts===true;
+  }
   const result=await desktopReadiness(env,{web,accounts:s.accounts,recoveryPlan:s.recoveryPlan,
     bytes:s.bytes,packages:s.packages,elapsedMs:s.elapsedMs,clockSkewMs:Date.parse(web.at)-Date.now(),
     versionMatch:version===s.version,conflicts:web.counts.activeCheckouts?["Wait for active checkouts to finish."]:[]});
-  return {...result,totals:web.totals};
+  return {...result,totals:web.totals,counts:{...web.counts,orders:web.totals.orders}};
 }
 
 async function step(env,s,pair,actor,call) {
@@ -161,21 +201,18 @@ async function step(env,s,pair,actor,call) {
     const apply=async()=>{
       const {file,code,version}=await call(env,"page",args);
       check(version===s.version,"Web version changed during the transfer.");
-      const params={file,code,accounts:s.accounts};
+      const params={file,code,accounts:s.accounts,automatic:s.automatic};
       if(!after) {
         const {summary}=await receive(env,pair,{...params,op:"preview"},actor,s.phase);
         if(summary.conflicts.length) {
+          if(s.automatic && onlyCheckout(summary.conflicts)) return waitForCheckout(s);
           s.assignments=summary.assignments;
           s.conflicts=summary.conflicts;
           return;
         }
       }
       const {summary}=await receive(env,pair,{...params,op:"import"},actor,s.phase);
-      if(summary.assignments) {
-        s.destinations=summary.assignments.map(a=>({source:a.name,name:a.choices.find(c=>c.id===a.selected)?.name}));
-        s.accounts=Object.fromEntries(summary.assignments.map(a=>[a.name,a.selected]));
-        s.assignments=[];
-      }
+      if(summary.assignments) applyAccounts(s,summary.assignments);
       s.bytes+=JSON.stringify(file).length;
       s.packages++;
       s.elapsedMs+=Math.max(1,Date.now()-started);
@@ -208,6 +245,11 @@ async function step(env,s,pair,actor,call) {
   s.position={};
 }
 
+const onlyCheckout=conflicts=>conflicts.length>0 && conflicts.every(c=>/checkout/i.test(c));
+const waitForCheckout=s=>{
+  s.waitingForCheckout=true;
+  s.progress="Waiting for checkout to finish…";
+};
 const pendingReview=s=>s.reviewed<s.reviewPages || (s.totalDifferences?.length && !s.confirmedTotals);
 const freshRun=()=>({reviewPages:0,reviewed:0,totalDifferences:[],confirmedTotals:false,position:null,cursor:0,bytes:0,elapsedMs:0,packages:0,size:20,warnings:[],conflicts:[]});
 export async function guidedDesktop(env,body,actor,call=guidedCall) {
@@ -217,7 +259,7 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
   if(op==="guideConnect") {
     check(!active && !pair?.peer,"Use a standalone desktop for migration.");
     const old=pair && await desktopApproval(env,{op:"approvalStatus"});
-    check(!old?.approved && (!old?.redeemed || body.restart===true),
+    check(!old?.rollbackPending && !old?.approved && (!old?.redeemed || body.restart===true),
       "Resolve the previous approval and check that web sales are open before starting over.");
     const prepared=!pair && await exchange(env,{op:"pair",confirm:true},actor);
     try { return await desktopApproval(env,{...body,op:"approvalStart"}); }
@@ -228,6 +270,15 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
     }
   }
   check(pair?.side==="desktop","Prepare the desktop first.");
+  if(op==="guideAbandon") {
+    check(!active && !pair.peer && typeof body.id==="string","Only a pending connection can be cancelled.");
+    const cancelled=await db.prepare(`DELETE FROM exchange_links WHERE kind='guidedApproval' AND remote='current'
+      AND json_extract(local,'$.identity.id')=? AND COALESCE(json_extract(local,'$.redeemed'),0)=0
+      AND EXISTS(SELECT 1 FROM exchange_pair WHERE peer IS NULL AND workspace=?) RETURNING remote`)
+      .bind(body.id,pair.workspace).first();
+    check(cancelled,"The connection changed. Check the current status.");
+    return {cancelled:true};
+  }
   if(op==="guideStatus") {
     const state=await saved(db);
     let review;
@@ -237,7 +288,9 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
       check(row,"Practice comparison unavailable. Repeat practice before pausing.");
       review=JSON.parse(row.local);
     }
-    return {active,review,state:active?state:{},approval:!active && !pair.peer ? await desktopApproval(env,{op:"approvalStatus"}) : null};
+    const rollbackPending=!active && !pair.peer && !!await db.prepare(`SELECT 1 FROM exchange_links
+      WHERE kind='guidedApproval' AND remote='current' AND json_extract(local,'$.rollbackPending')=1`).first();
+    return {active,rollbackPending,review,state:active?state:{},approval:!active && !pair.peer ? await desktopApproval(env,{op:"approvalStatus"}) : null};
   }
   if(op==="guideCancel") {
     check(!active && !pair.peer && body.confirm===true,"Restore the original desktop before sending a rollback receipt.");
@@ -286,47 +339,130 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
     }
     const desktopVersion=env.DESKTOP_VERSION||"dev";
     check(!s.desktopVersion || s.desktopVersion===desktopVersion,"The desktop version changed. Stop and verify both copies before continuing.");
+    // A transient checkout may span several polls. Do not run the full
+    // history assessment repeatedly while the buyer is still paying.
+    if(s.automatic && ((s.waitingForCheckout && op==="guideNext") ||
+        (op==="guideReport" && !s.finishApproved && onlyCheckout(s.report?.conflicts||[])))) {
+      const poll=await call(env,"read",{checkoutOnly:true,orderId:s.checkoutId});
+      if(poll.waiting) {
+        if(s.checkoutId!==poll.orderId) {
+          s.checkoutId=poll.orderId;
+          await save();
+        }
+        return {state:s};
+      }
+      delete s.checkoutId;
+      s.waitingForCheckout=false;
+      s.progress="";
+    }
     if(op==="guidePractice" && !s.phase) {
       const approval=await desktopApproval(env,{op:"approvalStatus"});
       check(approval.approved,"Approve this computer on the website first.");
+      Object.assign(s,freshRun(),{desktopVersion,origin:approval.origin,automatic:body.automatic===true,
+        finishApproved:false,accounts:{},recoveryPlan:""});
+      if(s.automatic) {
+        s.phase="backup";
+        s.progress="Protecting your website…";
+        await save();
+        return {state:s};
+      }
       const {version,web}=await call(env,"read",{});
       check(!web.conflicts.length,web.conflicts.join(". "));
-      Object.assign(s,freshRun(),{version,desktopVersion,phase:"practice",origin:approval.origin,
-        stock:!!body.stock,gifts:!!body.gifts,recoveryPlan:String(body.recoveryPlan||"").slice(0,1000),accounts:{}});
+      Object.assign(s,{version,phase:"practice",stock:!!body.stock,gifts:!!body.gifts,
+        recoveryPlan:String(body.recoveryPlan||"").slice(0,1000)});
       await call(env,"plan",{version,stock:s.stock,gifts:s.gifts});
+    } else if(op==="guideNext" && s.phase==="backup") {
+      const backup=await call(env,"backup",{});
+      if(!backup.ready) {
+        s.progress=backup.progress||"Protecting your website…";
+      } else {
+        const {version,web}=await call(env,"read",{});
+        check(web.backup?.verified && web.backup.coverage==="database+files",
+          "The website backup must include files. Check your backup storage and retry.");
+        if(onlyCheckout(web.conflicts)) waitForCheckout(s);
+        else {
+          check(!web.conflicts.length,web.conflicts.join(". "));
+          check(web.defaults,"Update the website before connecting.");
+          Object.assign(s,{version,phase:"practice",progress:"",baseline:web.totals,
+            stock:web.defaults.stock===true,gifts:web.defaults.gifts===true});
+          await call(env,"plan",{version,stock:s.stock,gifts:s.gifts});
+        }
+      }
+      await save();
+      return {state:s};
+    } else if(op==="guideFinish" && s.automatic && ["rehearsed","ready"].includes(s.phase)) {
+      check(body.confirm===true && body.followUp===true,"Confirm the brief pause to finish connecting.");
+      check(s.report?.ready && !s.conflicts.length && !pendingReview(s),"Resolve the connection issues before pausing.");
+      // Authorize exactly the reviewed connection. The native switch copies
+      // this intent to the clean workspace before any request can pause sales.
+      s.finishApproved=true;
+      await save();
+      return {state:s};
     } else if(op==="guideReview" && s.phase==="rehearsed") {
       check(pendingReview(s) && body.confirm===true && body.page===(s.reviewed<s.reviewPages?s.reviewed+1:0),
         "Review the current practice differences before confirming.");
       s.confirmedTotals=true;
       if(body.page) s.reviewed++;
-    } else if(op==="guideCutover" && s.phase==="ready") {
+    } else if(s.automatic && op==="guideNext" && ["ready","rehearsed"].includes(s.phase) && s.conflicts.length) {
+      if(body.accounts) s.accounts=body.accounts;
+      s.report=await readiness(env,s,call);
+      s.finishApproved=false;
+    } else if(s.phase==="ready" && op===(s.automatic?"guideNext":"guideCutover")) {
       check(!pendingReview(s),"Confirm the practice differences before pausing.");
-      check(body.confirm===true && body.followUp===true,"Review affected links and approve the pause.");
+      check(s.automatic?s.finishApproved===true:body.confirm===true && body.followUp===true,"Review affected links and approve the pause.");
       const report=await readiness(env,s,call);
+      if(s.automatic && onlyCheckout(report.conflicts)) {
+        waitForCheckout(s);
+        await save();
+        return {state:s};
+      }
+      if(s.automatic && (s.conflicts.length || !report.ready ||
+        JSON.stringify(s.report.expected.links)!==JSON.stringify(report.expected.links))) {
+        s.finishApproved=false;
+        s.report=report;
+        await save();
+        return {state:s};
+      }
       check(report.ready,report.conflicts.join(" "));
-      assertStageReadiness(s.report.expected,report.expected);
+      if(s.automatic) s.report=report;
+      else assertStageReadiness(s.report.expected,report.expected);
       // Persist intent before the network call. Repeating a lost stage reply
       // resumes the same frozen set, including after restarting the app.
-      Object.assign(s,freshRun(),{phase:"starting"});
+      s.phase="starting";
       await save();
-    } else if(op==="guideActivate" && s.phase==="verified") {
-      check(body.confirm===true,"Review the totals and confirm activation.");
+    } else if(s.phase==="verified" && op===(s.automatic?"guideNext":"guideActivate")) {
+      check(s.automatic?s.finishApproved===true:body.confirm===true,"Review the totals and confirm activation.");
       check(JSON.stringify(await reconcile(db,true))===JSON.stringify(s.totals),"Desktop totals changed. Keep the web paused and reconcile both copies.");
       const progress=await call(env,"progress",{version:s.version});
       check(progress.id===s.id,"Verify the approved website before activation.");
       s.phase="activating";
       await save();
-    } else if(op==="guideReport" && s.phase==="rehearsed") {
-      s.recoveryPlan=String(body.recoveryPlan||"").slice(0,1000);
+    } else if(op==="guideReport" && !s.finishApproved && (s.phase==="rehearsed" || (s.automatic && s.phase==="ready"))) {
+      if(!s.automatic) s.recoveryPlan=String(body.recoveryPlan||"").slice(0,1000);
       s.report=await readiness(env,s,call);
     } else check(op==="guideNext" && ["practice","starting","transfer","checking","activating"].includes(s.phase),"Refresh the wizard and check the current step.");
     if(s.phase==="starting") {
-      const result=await call(env,"stage",{version:s.version,expected:s.report.expected,confirm:true,stock:s.stock,gifts:s.gifts,recoveryPlan:!!s.recoveryPlan.trim()});
+      const result=await call(env,"stage",{version:s.version,expected:s.report.expected,confirm:true,
+        automatic:!!s.automatic,stock:s.stock,gifts:s.gifts,recoveryPlan:!!s.recoveryPlan.trim()});
+      if(result.waiting) {
+        waitForCheckout(s);
+        await save();
+        return {state:s};
+      }
+      s.waitingForCheckout=false;
+      s.progress="";
+      if(result.refresh && s.automatic) {
+        s.phase="ready";
+        await save();
+        return {state:s};
+      }
+      check(result.started && typeof result.id==="string","Check the approved website before continuing.");
+      Object.assign(s,freshRun());
       s.id=result.id;
       s.phase="transfer";
       s.lastProgress=iso();
     } else if((s.phase==="practice" && !s.position) || s.phase==="transfer") {
-      if(!pair.cursor && body.accounts) s.accounts=body.accounts;
+      if(!pair.cursor && body.accounts && (!s.automatic || s.assignments?.length)) s.accounts=body.accounts;
       try { await step(env,s,pair,actor,call); }
       catch(e) {
         s.size=Math.max(1,Math.floor(s.size/2));
@@ -340,7 +476,14 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
       if(trial) {
         s.bytes+=JSON.stringify(rows).length;
         s.elapsedMs+=Math.max(1,Date.now()-started);
-        if(result.issues.length) {
+        if(s.automatic) {
+          const conflicts=await practiceConflicts(db,result.issues);
+          if(conflicts.length) {
+            s.conflicts=conflicts.slice(0,10).map(x=>"Check "+x.area+" "+x.ref+". The copy differs from the original record.");
+            await save();
+            return {state:s};
+          }
+        } else if(result.issues.length) {
           // Keep every difference on the disposable desktop, one bounded page
           // at a time. Save its index and comparison cursor in the same batch.
           const page=++s.reviewPages;
@@ -353,6 +496,20 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
       } else {
         s.conflicts=[];
         if(!result.next && trial) {
+          if(s.automatic) {
+            // Unchanged web totals with a different desktop result indicate
+            // an import problem, not a customer buying during preparation.
+            const unknown=s.totalDifferences.filter(c=>s.baseline[c.field]===c.web);
+            if(unknown.length) {
+              s.conflicts=["The copied totals differ from the website. Check "+unknown.map(c=>c.field).join(", ")+" before connecting."];
+              await save();
+              return {state:s};
+            }
+            // Deferred dependencies are validated by sourceConflicts and
+            // must be complete on the fresh, strict transfer.
+            s.reviewPages=0;
+            s.totalDifferences=[];
+          }
           s.report=await readiness(env,s,call);
           s.phase="rehearsed";
         } else if(!result.next) s.phase="verified";
@@ -362,7 +519,8 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
       await exchange(env,{op:"connect",url:s.origin,minutes:5},actor);
       await sync(env,await pairOf(db),actor,0,s.id);
       s.phase="activated";
-      await db.prepare("DELETE FROM exchange_links WHERE kind='guidedApproval'").run();
+      await db.batch([flag(db,"state",s),db.prepare("DELETE FROM exchange_links WHERE kind='guidedApproval'")]);
+      return {state:s};
     }
     await save();
     return {state:s};

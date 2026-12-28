@@ -5,10 +5,11 @@ import { desktopReplacement, webReplacement, replacementReceipt } from "./hybrid
 import { VERSION,MIGRATION,CLOCK,DURATION,rsa,encode,b64,raw,tokenFor,check,expired,update,unavailable,uuid,validTime,webOrigin,parseLink,webContext,post,verifyOwner } from "./hybridApprovalCommon.js";
 import { adminUser } from "./adminAuth.js";
 import { isDesktopEdition } from "./hostConfig.js";
+import { desktopRecovery, newRecovery, recoveryStep } from "./hybridRecovery.js";
 import { backupForGrant } from "./hybridReadiness.js";
 import { siteBackup, makeSiteBackup } from "./siteBackup.js";
 
-const allowed = new Set(["read","plan","inspect","art","stage","page","finish","cancel","progress"]);
+const allowed = new Set(["backup","read","plan","inspect","art","stage","page","finish","cancel","progress"]);
 async function current(db) {
   const row = await db.prepare("SELECT local FROM exchange_links WHERE kind='guidedApproval' AND remote='current'").first();
   return row ? JSON.parse(row.local) : null;
@@ -132,7 +133,11 @@ export async function webApproval(env,body,request,emergency) {
     check(backup,problem ? problem+" Try again, or enter a backup yourself." : "That web backup is no longer available. Open the approval link again to review the current one.");
     proof={backup:{...backup,coverage:"database",verified:true}};
   }
-  const evidence=backupForGrant(env,proof,r);
+  if (body.backup===undefined && body.siteBackup===undefined)
+    r.recovery=await newRecovery(env,r.identity.id,body.password);
+  const evidence=r.recovery ? db.prepare(`DELETE FROM global_settings WHERE key='hybridWebBackup' AND EXISTS(
+    SELECT 1 FROM exchange_links WHERE kind='guidedApproval' AND remote='current' AND local=?)`).bind(JSON.stringify(r))
+    : backupForGrant(env,proof,r);
   check(live(r),expired);
   // The tombstone survives revocation. Only one concurrent grant can take the current slot.
   const [grant]=await db.batch([
@@ -209,6 +214,9 @@ export async function approvalTransport(env,m,origin,dispatch) {
   if (m.verb==="confirm") return {approved:true,expires:r.expires};
   if (["read","plan","stage"].includes(m.verb) || (m.verb==="page" && m.fields?.trial)) check(r.identity.scope===(await webContext(db)).scope,
     "The business or shops changed. Review a new approval before pausing sales.");
+  if(m.verb==="backup") return recoveryStep(env,r,m.fields?.ack);
+  if(r.recovery && !r.recovery.done && ["plan","stage","page"].includes(m.verb))
+    check(false,"Finish the website backup before moving records.");
   return await dispatch(m.verb,m.fields,r.identity);
 }
 
@@ -255,16 +263,20 @@ export async function guidedCall(env,op,fields={}) {
     try { valid=await crypto.subtle.verify("HMAC",key,raw(proof),cancelledMessage(r.identity)); } catch { /* unconfirmed */ }
     return {cancelled:valid};
   }
-  return send(d,live(r) ? r : await refreshGrant(env.DB,d,r),op,fields);
+  const grant=live(r)?r:await refreshGrant(env.DB,d,r);
+  if(op==="backup") return desktopRecovery(env,grant,params=>send(d,grant,op,params),async hash=>{
+    check(await cas(env.DB,grant,{...grant,recoveryAck:hash}),"Desktop backup changed. Retry.");
+  });
+  return send(d,grant,op,fields);
 }
 function view(r) {
   if (!live(r)) {
     if (!r?.redeemed || r.revoked) return {approved:false};
     const {origin,id,device}=r.identity;
-    return {approved:false,expired:true,redeemed:true,origin,id,device,expires:r.expires};
+    return {approved:false,expired:true,rollbackPending:!!r.rollbackPending,redeemed:true,origin,id,device,expires:r.expires};
   }
   const {origin,device,id}=r.identity;
-  return {approved:!!r.redeemed,origin,device,id,expires:r.expires,clockSkewMs:r.clockSkewMs,versionMatch:true,
+  return {approved:!!r.redeemed,rollbackPending:!!r.rollbackPending,origin,device,id,expires:r.expires,clockSkewMs:r.clockSkewMs,versionMatch:true,
     ...(r.redeemed ? {} : {url:origin+"/?oddApproval="+r.token+"#exchange",code:r.code})};
 }
 export async function desktopApproval(env,body) {

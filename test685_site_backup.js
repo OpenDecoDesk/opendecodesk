@@ -200,9 +200,37 @@ async function run() {
   assert.ok((await step()).running);
   assert.equal(get(SELF_UPDATE_RUN_KEY).phase, "export", "the update's own run is never touched");
 
+  // Approval without form metadata starts the existing site backup automatically
+  // when needed. Only the encrypted archive descriptor leaves the server.
+  drop(SITE_BACKUP_RUN_KEY);drop(SELF_UPDATE_RUN_KEY);
+  const {recoveryStep}=require("./functions/_lib/hybridRecovery.js");
+  for(const fresh of [true,false]) {
+    const oldCount=cf.exports;
+    const request=await link();
+    const {proposal}=await web("approvalInfo",{token:request.token});
+    await web("approvalGrant",{...request,scope:proposal.scope,confirm:true,password});
+    assert.equal(get("hybridWebBackup"),undefined);
+    const current=()=>JSON.parse(w.DB.q("SELECT local FROM exchange_links WHERE kind='guidedApproval'")[0].local);
+    let response,ack="";
+    for(let i=0;i<12;i++) {
+      response=await recoveryStep(w,current(),ack);
+      if(response.ready) break;
+      if(response.encrypted) {
+        assert.doesNotMatch(response.encrypted,/db-1|cf-key|customer|export\.example/);
+        ack=require("node:crypto").createHash("sha256").update(response.encrypted).digest("hex");
+      }
+    }
+    assert.ok(response.ready);
+    assert.equal(response.backup.coverage,"database+files");
+    assert.equal(cf.exports,oldCount+Number(fresh));
+    assert.deepEqual(response.backup,get("hybridWebBackup"));
+    assert.deepEqual(current().recovery,{done:response.backup});
+    await web("approvalRevoke",{id:current().identity.id,confirm:true,password});
+  }
+
   // The audit log has one line for a backup, not one a step.
   const route = fs.readFileSync("functions/api/orders.js", "utf8");
-  assert.match(route, /body\.op==="approvalBackup" \? result\.run\.started : !\[/);
+  assert.match(route, /body\.op==="approvalBackup" \? result\.run\.started :\s*body\.op==="approvalPoll" \? result\.approved :\s*!\[/);
 
   assert.doesNotMatch(JSON.stringify(replies), /opendecodesk-db|db-1|cf-key|acct-1|bm-1|export\.example/, "no file, database, account or key reaches the page");
   console.log("The site's own backup: found, checked, made, refused and approved with. Passed.");

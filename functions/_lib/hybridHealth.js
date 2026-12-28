@@ -18,7 +18,7 @@ export async function hybridHealth(db, pair, now = Date.now()) {
     }
     const stale = !!since && now - Date.parse(since) >= DAY;
     return { stale, lastContact: pair.lastSync || null,
-      warning: stale ? "No recorded desktop contact for at least 24 hours. Open the paired desktop, check Hybrid exchange and compare receipts before fulfilling orders." : "" };
+      warning: stale ? "No recorded desktop contact for at least 24 hours. Open the paired desktop, check Website connection before fulfilling orders." : "" };
   }
   const row = await db.prepare(`SELECT
     (SELECT local FROM exchange_links WHERE kind='hybridHealth' AND remote='restore') restoredAt,
@@ -26,11 +26,12 @@ export async function hybridHealth(db, pair, now = Date.now()) {
     (SELECT COUNT(*) FROM exchange_requests WHERE reviewedAt IS NULL) unresolved`).first();
   const last = decodeHealth(row?.automatic);
   const newer = !pair.lastSync || last.at >= pair.lastSync;
-  const error = newer && last.error || "";
+  const retrying=!!(newer && last.transient && last.failures<4);
+  const error = newer && !retrying && last.error || "";
   const warning = row?.restoredAt ? "A backup was restored. Automatic sync is paused. Compare both installations and receipts before resuming." :
     pair.historyWarning || error;
   const due = newer && last.next || (pair.lastSync ? Date.parse(pair.lastSync) + pair.minutes * 60000 : now);
-  return { warning, restoredAt:row?.restoredAt || null, unresolved:row?.unresolved || 0,
+  return { warning, retrying, restoredAt:row?.restoredAt || null, unresolved:row?.unresolved || 0,
     nextCheck: pair.minutes && !pair.historyWarning && !row?.restoredAt ? iso(due) : null,
     lastAttempt:last.at || null, active: pair.lease > now };
 }
@@ -65,7 +66,11 @@ export async function automaticSync(env, exchange, force = false, clock = Date.n
     last.at=iso(clock());
   } catch (error) {
     last.error=error.exchange ? String(error.message).slice(0,500) : "Automatic sync failed. Check the connection and the latest exchange receipt.";
-    last.next=clock()+300000;
+    // A single network interruption is normally self-healing. Keep
+    // validation failures visible immediately and avoid a tight retry loop.
+    last.transient=/could not reach|took too long|HTTP (429|5\d\d)\b/i.test(last.error);
+    last.failures=last.transient ? Math.min(8,1+(previous.transient && (!p.lastSync || previous.at>=p.lastSync) ? previous.failures||0 : 0)) : 0;
+    last.next=clock()+(last.transient ? Math.min(900000,30000*2**(last.failures-1)) : 300000);
   }
   await db.prepare(`INSERT INTO exchange_links(kind,remote,local,revision) VALUES('hybridHealth','automatic',?,0)
     ON CONFLICT(kind,remote) DO UPDATE SET local=excluded.local`).bind(JSON.stringify(last)).run();
@@ -78,7 +83,7 @@ export async function contactWarning(db, now=Date.now()) {
 
 function migrationWarning(stage,now) {
   if(!stage.guided || !(now-Date.parse(stage.lastProgress)>=1800000)) return "";
-  return "Migration has made no progress since "+stage.lastProgress+". Web sales remain paused. Open Hybrid exchange to resume or review cancellation."+
+  return "Migration has made no progress since "+stage.lastProgress+". Web sales remain paused. Open Website connection to resume or review cancellation."+
     (stage.expectedReopen ? " Expected reopening: "+stage.expectedReopen+"." : "");
 }
 

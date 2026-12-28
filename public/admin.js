@@ -393,13 +393,33 @@ async function renderHybridHealth_(state,node,button,ask,app) {
     }
   }
 }
+let connectionLabel_="";
+function connectionBadge_() {
+  const nav=document.getElementById("adminNav");
+  nav?.querySelector?.(".website-status")?.remove();
+  if(!connectionLabel_ || adminMe?.role!=="admin" || !splitEdition_ || window.hybridIsolated_) return;
+  const badge=document.createElement("a");
+  badge.className="admin-nav-btn website-status";
+  badge.href="#exchange";
+  badge.textContent=connectionLabel_;
+  badge.setAttribute("aria-label","Website connection · "+connectionLabel_);
+  nav?.querySelector?.(".admin-nav-row")?.appendChild(badge);
+}
+if(typeof window!=="undefined") window.addEventListener?.("odd-sync-checked",()=>{
+  if(splitEdition_==="desktop" && !window.hybridIsolated_ && adminKey) hybridBanner_();
+});
 async function hybridBanner_() {
   const banner=document.getElementById("hybridStatus");
   if (banner) banner.remove();
   if (!splitEdition_ || adminMe?.role!=="admin") return;
   try {
     const state=await adminApi_({action:"hybridExchange",op:"status"});
-    if (!adminKey || adminMe?.role!=="admin" || !state.health?.warning || document.getElementById("hybridStatus")) return;
+    if (!adminKey || adminMe?.role!=="admin") return;
+    connectionLabel_=!state.paired || state.revoked ? "" : state.health?.warning ? "Sync needs attention" :
+      state.staged ? "Sales paused" : state.health?.retrying ? "Reconnecting…" :
+      state.side==="desktop" && !state.minutes ? "Manual sync" : state.health?.active ? "Syncing…" : "Connected";
+    connectionBadge_();
+    if (!state.health?.warning || document.getElementById("hybridStatus")) return;
     const nav=document.getElementById("adminNav");
     if (!nav) return;
     const note=document.createElement("div");
@@ -409,7 +429,7 @@ async function hybridBanner_() {
     note.textContent=state.health.warning+" ";
     const link=document.createElement("a");
     link.href="#exchange";
-    link.textContent="Review Hybrid exchange";
+    link.textContent="Review website connection";
     note.appendChild(link);
     nav.after(note);
   } catch (_) { /* A failed status read must not block the admin. */ }
@@ -558,6 +578,7 @@ function rememberedAdminEmail_(){ try{ return localStorage.getItem(ADMIN_EMAIL_S
 function rememberAdminEmail_(email){ try{ if(email) localStorage.setItem(ADMIN_EMAIL_STORAGE_KEY, email); }catch(e){} }
 
 function clearAdminAuth(){
+  if(typeof connectionLabel_!=="undefined") connectionLabel_="";
   if (typeof document !== "undefined") document.getElementById?.("hybridStatus")?.remove();
   // Revoke the session server-side and clear the cookie. The cookie is
   // HttpOnly, so only the server can remove it.
@@ -923,7 +944,7 @@ async function adminRoute() {
           });
           await pending[file];
         }
-      } catch (_) { app.textContent = "Could not load Hybrid exchange. Reload the page to retry."; return; }
+      } catch (_) { app.textContent = "Could not load Website connection. Reload the page to retry."; return; }
     }
     if (location.hash === "#exchange") await renderExchange_(app);
     return;
@@ -2174,8 +2195,9 @@ async function loadAdminOrgList(){
     await refreshAdminMe_();
     await navSignInLoads_();
     renderAdminNav();
-    if (window.hybridIsolated_) {
+    if (window.hybridIsolated_ || (adminMe?.role==="admin" && location.hash==="#exchange")) {
       _adminJustSignedIn=false;
+      if (!window.hybridIsolated_ && splitEdition_) hybridBanner_();
       return adminRoute();
     }
     if (splitEdition_ && adminMe?.role === "admin") hybridBanner_();
@@ -2947,7 +2969,7 @@ const ADMIN_NAV_GROUPS = [
     ["quickbooks", "QuickBooks export"], ["taxpacket", "Tax packet"] ]},
   { label: "Settings", items: [
     ["settings", "Global settings"], ["getstarted", "Setup questions"], ["vendors", "Vendor integrations"], ["comms", "Communications"], ["orphans", "Orphaned images"],
-    ["users", "Users"], ["timesheets", "Timesheets"], ["security", "Two-step sign-in"], ["password", "Change password"], ["exchange", "Hybrid exchange"],
+    ["users", "Users"], ["timesheets", "Timesheets"], ["security", "Two-step sign-in"], ["password", "Change password"], ["exchange", "Website connection"],
     { action: "navSignOut_", label: "Sign out" }, { action: "navSignOutEverywhere_", label: "Sign out everywhere" },
   ]},
 ];
@@ -4091,6 +4113,7 @@ function renderAdminNav(){
     </div>`;
   drawShopBar_();
   drawNavClock_(nav);
+  if(typeof connectionBadge_==="function") connectionBadge_();
 }
 
 // ---- The Clock in button (phase 9, migrations/0122) ----

@@ -1,7 +1,7 @@
 # OpenDecoDesk
 Free, open-source shop software for embroidery and garment decoration businesses. Online ordering, order and production tracking, inventory, expenses with receipts, and accountant-ready year-end reports. Use the storefront or just the back office. Runs on your own Cloudflare account (free or $5/mo plan), deployed in a few clicks.
 
-[Hybrid exchange guide](docs/hybrid.md) — take card orders online and run production and financial reports on desktop, offline or connected. Experimental, for test workspaces.
+[Website connection guide](docs/hybrid.md) — take orders online and run production and financial reports on desktop, offline or connected. Experimental, for test workspaces.
 
 **Status: pre-release.** Everything specific to one shop is a setting. The installer (`npm run setup`) has
 completed **one install on a real Cloudflare account, in its smallest form**: no file storage and

@@ -107,7 +107,13 @@ async function printPage(html) {
 }
 
 // Keep sync independent of the sign-in screen, window visibility and renderer throttling.
-const hybridTimer = require("./hybrid-timer.js").createHybridTimer(() => busy ? null : server, log);
+const hybridTimer = require("./hybrid-timer.js").createHybridTimer(() => busy || !server ? null : {
+  async runHybrid(force) {
+    const delay = await server.runHybrid(force);
+    if (win && !win.isDestroyed()) win.webContents.send("odd:sync-checked");
+    return delay;
+  }
+}, log);
 ipcMain.on("odd:hybrid-check", event => {
   if (isOurs(event.senderFrame && event.senderFrame.url)) hybridTimer.request();
 });
@@ -151,7 +157,7 @@ function createWindow() {
   // The title bar keeps the program's name and version: the page's own title (the business, the
   // admin page open) would otherwise replace it.
   win.on("page-title-updated", (e) => e.preventDefault());
-  win.loadURL(server.url);
+  win.loadURL(server.url + (server.resumeSetup ? "#exchange" : ""));
 }
 
 function setUpSession() {
@@ -768,6 +774,8 @@ ipcMain.handle("odd:daily-backup", async (event, enable) => {
     return {ok:true};
   } catch (e) { return {error:e.message || "Could not save the daily backup setting."}; }
 });
+ipcMain.handle("odd:computer-name", e => isOurs(e.senderFrame?.url)
+  ? require("node:os").hostname().replace(/\.local$/i, "").slice(0, 64) : "");
 ipcMain.handle("odd:hybrid-active", e => !!(isOurs(e.senderFrame && e.senderFrame.url) && server?.hybridActive));
 ipcMain.handle("odd:hybrid-workspace", async (e, action) => {
   if (!isOurs(e.senderFrame && e.senderFrame.url) || !server || !(await menuActionMayRun()))
@@ -823,6 +831,7 @@ app.whenReady().then(async () => {
   setUpSession();
   updater.begin();
   buildMenu();
+  server.resumeSetup = await server.resumeConnection().catch(() => server.hybridActive);
   createWindow();
   startTrackingChecks();
   setInterval(() => {

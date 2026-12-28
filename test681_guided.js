@@ -40,7 +40,7 @@ const delivery=async(w,type,object)=>{
   return onRequestPost({env:{...w,STRIPE_WEBHOOK_SECRET:secret,STRIPE_SECRET_KEY:"sk_test_sample"},
     request:new Request(origin+"/api/stripe-webhook",{method:"POST",body:payload,headers:{"stripe-signature":"t="+t+",v1="+sig}})});
 };
-async function run(cancel) {
+async function run(cancel,automatic=false) {
   const w=await site("web"),d=await site("desktop"),req=await admin(w);
   w.DESIGNS=files();
   d.DESIGNS=files();
@@ -70,9 +70,21 @@ async function run(cancel) {
     if(drop && (body.verb||body.op)===drop){drop="";throw Error("reply lost");}
     return Response.json({status:"ok",...result});
   };
-  const call=(op,fields={})=>guidedDesktop(d,{op,...fields},"Owner");
+  // Exercise polling and crash recovery with a deterministic two-step backup.
+  let backupCalls=0;
+  const transportStep=(env,op,args)=>op==="backup"?{ready:++backupCalls>1}:guidedCall(env,op,args);
+  const call=(op,fields={})=>guidedDesktop(d,{op,...fields},"Owner",transportStep);
   await assert.rejects(call("guideConnect",{url:"http://localhost"}),/HTTPS/);
   assert.ok(!one(d,"SELECT 1 FROM exchange_pair"));
+  if(automatic) {
+    const first=await call("guideConnect",{url:origin});
+    await assert.rejects(call("guideAbandon",{id:"wrong"}),/changed/);
+    await call("guideAbandon",{id:first.id});
+    assert.ok(!(await call("guideStatus")).approval.url);
+    desk(`UPDATE accounts SET name='Drawer' WHERE id=4;
+      UPDATE accounts SET name='Venmo one' WHERE id=3;
+      INSERT INTO accounts(name,type,createdAt,updatedAt) VALUES('Venmo two','venmo','t','t')`);
+  }
   const p=await call("guideConnect",{url:origin,device:"Office"});
   const token=new URL(p.url).searchParams.get("oddApproval");
   const {proposal}=await webApproval(w,{op:"approvalInfo",token},req);
@@ -80,6 +92,7 @@ async function run(cancel) {
   await webApproval(w,{op:"approvalGrant",token,code:p.code,scope:proposal.scope,confirm:true,password,backup},req);
   assert.ok((await desktopApproval(d,{op:"approvalPoll"})).approved);
   await assert.rejects(call("guidePractice"),/isolated/);
+  await assert.rejects(call("guideAbandon",{id:p.id}),/changed/);
   d.HYBRID_WORKSPACE=JSON.stringify({active:true,backup});
   desk("SAVEPOINT original");
   async function advance(op,args,phase) {
@@ -91,7 +104,15 @@ async function run(cancel) {
     assert.equal(s.phase,phase);
     return s;
   }
-  let state=(await call("guidePractice",{stock:true})).state;
+  let state=(await call("guidePractice",automatic?{automatic}:{stock:true})).state;
+  if(automatic) {
+    assert.equal(state.phase,"backup");
+    assert.equal((await call("guideNext")).state.phase,"backup");
+    web("SAVEPOINT pay; UPDATE orders SET paid=0 WHERE orderId='A'; INSERT INTO checkout_sessions(orderId,sessionId,createdAt,expiresAt) VALUES('A','active','now',datetime('now','+1 hour'))");
+    assert.ok((await call("guideNext")).state.waitingForCheckout);
+    assert.equal((await call("guideNext")).state.checkoutId,"A");
+    web("ROLLBACK TO pay; RELEASE pay");
+  }
   // Customers and gift cards have been paged out, but the website is open.
   for(let i=0;i<20 && !one(d,"SELECT 1 FROM products");i++) state=(await call("guideNext")).state;
   assert.ok(one(d,"SELECT 1 FROM products"));
@@ -120,40 +141,68 @@ async function run(cancel) {
     UPDATE orders SET trackingNumber='in transit',deliveredAt='2026-03-05' WHERE orderId='A';
     INSERT INTO order_payments(orderId,amountCents,method,receivedAt,externalRef)
     VALUES('B',500,'card','2026-03-04','pi_B')`);
+  if(automatic) web(`UPDATE orders SET paymentMethod='Venmo' WHERE orderId='B';
+    UPDATE order_payments SET method='venmo',externalRef='',accountId=3 WHERE orderId='B'`);
   for(let i=0;i<30 && !state.position;i++) state=(await call("guideNext")).state;
   assert.equal(state.phase,"practice");
   assert.ok(state.position);
   assert.ok(!one(d,"SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='verified'"));
-  let trial=await advance("guideNext",{},"rehearsed");
-  assert.ok(trial.warnings.some(w=>w.includes("No source account for cash")));
-  assert.equal(trial.reviewPages,7);
-  assert.ok(!one(d,"SELECT 1 FROM order_items WHERE orderId='NET'"));
-  assert.ok(!one(d,"SELECT 1 FROM estimate_items"));
-  assert.ok(!one(d,"SELECT 1 FROM gift_card_ledger"));
-  // A totals-only discrepancy also requires explicit acknowledgment.
-  desk("SAVEPOINT totals; UPDATE exchange_links SET local=json_set(local,'$.reviewPages',0) WHERE kind='guided' AND remote='state'");
-  await assert.rejects(call("guideReview",{page:0}),/current practice/);
-  assert.ok((await call("guideReview",{page:0,confirm:true})).state.confirmedTotals);
-  await assert.rejects(call("guideReview",{page:0,confirm:true}),/current practice/);
-  desk("ROLLBACK TO totals; RELEASE totals");
-  for(const key of ["orders","entries","pieces","stockCostCents"])
-    assert.ok(trial.totalDifferences.some(c=>c.field===key),key);
-  await assert.rejects(call("guideReview",{page:2,confirm:true}),/current practice/);
-  await assert.rejects(call("guideReview",{page:1}),/current practice/);
-  const issues=[];
-  for(let page=1;page<=trial.reviewPages;page++) {
-    const current=(await call("guideStatus")).review;
-    assert.equal(current.page,page);
-    issues.push(...current.issues);
-    trial=(await call("guideReview",{page,confirm:true})).state;
-    await assert.rejects(call("guideReview",{page,confirm:true}),/current practice/);
+  if(automatic) {
+    desk("SAVEPOINT mismatch; UPDATE orders SET trackingNumber='desktop change' WHERE orderId='A'");
+    assert.match((await call("guideNext")).state.conflicts[0],/orders A/);
+    await assert.rejects(call("guideFinish",{confirm:true,followUp:true}),/current step/);
+    desk("ROLLBACK TO mismatch; RELEASE mismatch");
   }
-  assert.deepEqual(issues.filter(i=>i.dependency).map(i=>[i.ref,i.dependency]),
-    [["NET","Net 30 customer"],["Q9","customer"],[1,"gift card"]]);
-  assert.deepEqual(issues.find(i=>i.ref==="A").changes.map(c=>c.field),["tracking","delivered"]);
-  assert.ok(issues.some(i=>i.ref==="B" && i.missing==="desktop"));
-  assert.ok(issues.some(i=>i.area==="receipts" && i.ref===4));
-  assert.deepEqual(issues.find(i=>i.area==="stock").changes,[{field:"quantity",web:4,desktop:5}]);
+  let trial=await advance("guideNext",{},"rehearsed");
+  if(automatic) {
+    assert.ok(trial.conflicts.some(c=>c.includes("Venmo")));
+    assert.equal(trial.assignments.find(a=>a.name==="Venmo").choices.length,2);
+    await assert.rejects(call("guideFinish",{confirm:true,followUp:true}),/Resolve/);
+    trial=(await call("guideNext",{accounts:{"Cash on hand":4,Venmo:3}})).state;
+    assert.deepEqual(trial.conflicts,[]);
+    assert.equal(trial.accounts.Venmo,3);
+  }
+  assert.ok(trial.warnings.some(w=>w.includes("No source account for cash")));
+  if(automatic) {
+    assert.ok(trial.stock && trial.gifts);
+    assert.equal(trial.reviewPages,0);
+    assert.equal(trial.accounts["Cash on hand"],4);
+    assert.equal(trial.report.counts.orders,4);
+    assert.equal(trial.report.counts.shops,1);
+    await assert.rejects(call("guideFinish",{confirm:true}),/Confirm/);
+    assert.ok(!(await call("guideStatus")).state.finishApproved);
+    trial=(await call("guideFinish",{confirm:true,followUp:true})).state;
+    assert.ok((await call("guideStatus")).state.finishApproved);
+  } else {
+    assert.equal(trial.reviewPages,7);
+    assert.ok(!one(d,"SELECT 1 FROM order_items WHERE orderId='NET'"));
+    assert.ok(!one(d,"SELECT 1 FROM estimate_items"));
+    assert.ok(!one(d,"SELECT 1 FROM gift_card_ledger"));
+    // A totals-only discrepancy also requires explicit acknowledgment.
+    desk("SAVEPOINT totals; UPDATE exchange_links SET local=json_set(local,'$.reviewPages',0) WHERE kind='guided' AND remote='state'");
+    await assert.rejects(call("guideReview",{page:0}),/current practice/);
+    assert.ok((await call("guideReview",{page:0,confirm:true})).state.confirmedTotals);
+    await assert.rejects(call("guideReview",{page:0,confirm:true}),/current practice/);
+    desk("ROLLBACK TO totals; RELEASE totals");
+    for(const key of ["orders","entries","pieces","stockCostCents"])
+      assert.ok(trial.totalDifferences.some(c=>c.field===key),key);
+    await assert.rejects(call("guideReview",{page:2,confirm:true}),/current practice/);
+    await assert.rejects(call("guideReview",{page:1}),/current practice/);
+    const issues=[];
+    for(let page=1;page<=trial.reviewPages;page++) {
+      const current=(await call("guideStatus")).review;
+      assert.equal(current.page,page);
+      issues.push(...current.issues);
+      trial=(await call("guideReview",{page,confirm:true})).state;
+      await assert.rejects(call("guideReview",{page,confirm:true}),/current practice/);
+    }
+    assert.deepEqual(issues.filter(i=>i.dependency).map(i=>[i.ref,i.dependency]),
+      [["NET","Net 30 customer"],["Q9","customer"],[1,"gift card"]]);
+    assert.deepEqual(issues.find(i=>i.ref==="A").changes.map(c=>c.field),["tracking","delivered"]);
+    assert.ok(issues.some(i=>i.ref==="B" && i.missing==="desktop"));
+    assert.ok(issues.some(i=>i.area==="receipts" && i.ref===4));
+    assert.deepEqual(issues.find(i=>i.area==="stock").changes,[{field:"quantity",web:4,desktop:5}]);
+  }
   assert.equal((await call("guideStatus")).review,undefined);
   assert.ok(trial.report.ready);
   assert.equal(trial.totals.orders,2);
@@ -164,9 +213,23 @@ async function run(cancel) {
   // Native workspace reset is independently exercised by test680_workspace.
   desk("ROLLBACK TO original");
   await d.DB.prepare("INSERT INTO exchange_links VALUES('guided','state',?,1)").bind(JSON.stringify({...trial,phase:"ready"})).run();
-  await assert.rejects(call("guideCutover"),/approve/);
+  if(automatic) {
+    desk("SAVEPOINT unconfirmed; UPDATE exchange_links SET local=json_set(local,'$.finishApproved',0) WHERE kind='guided' AND remote='state'");
+    await assert.rejects(call("guideNext"),/approve/);
+    desk("ROLLBACK TO unconfirmed; RELEASE unconfirmed");
+    web("SAVEPOINT checkout; INSERT INTO checkout_sessions(orderId,sessionId,createdAt,expiresAt) VALUES('NET','waiting','now',datetime('now','+1 hour'))");
+    assert.ok((await call("guideNext")).state.waitingForCheckout);
+    assert.equal((await call("guideNext")).state.checkoutId,"NET");
+    assert.ok(!one(w,"SELECT 1 FROM exchange_stage"));
+    web("ROLLBACK TO checkout; RELEASE checkout");
+    web("UPDATE estimates SET status='cancelled' WHERE number='Q9'");
+    const changed=(await call("guideNext")).state;
+    assert.ok(!changed.finishApproved && changed.phase==="ready");
+    assert.ok(!one(w,"SELECT 1 FROM exchange_stage"));
+    await call("guideFinish",{confirm:true,followUp:true});
+  } else await assert.rejects(call("guideCutover"),/approve/);
   drop="stage";
-  await assert.rejects(call("guideCutover",{confirm:true,followUp:true}));
+  await assert.rejects(automatic?call("guideNext"):call("guideCutover",{confirm:true,followUp:true}));
   assert.equal(one(w,"SELECT exported FROM exchange_stage").exported,0);
   await call("guideNext");
   if(cancel!=="before"){
@@ -212,6 +275,7 @@ async function run(cancel) {
   desk("ROLLBACK TO altered; RELEASE altered");
   const report=await advance("guideNext",{},"verified");
   assert.equal(report.totals.orders,4);
+  if(automatic) assert.equal(one(d,"SELECT accountId FROM order_payments WHERE orderId='B'").accountId,3);
   assert.ok(one(d,"SELECT 1 FROM orders JOIN customers ON customers.id=orders.customerId WHERE orderId='NET' AND net30=1"));
   assert.ok(one(d,"SELECT 1 FROM estimates e JOIN estimate_items i ON i.estimateId=e.id WHERE e.number='Q9'"));
   assert.ok(one(d,"SELECT 1 FROM gift_card_ledger l JOIN gift_cards c ON c.id=l.cardId WHERE l.kind='issue' AND c.balanceCents=1000"));
@@ -223,9 +287,9 @@ async function run(cancel) {
   assert.ok(calls>5);
   const key=one(d,"SELECT fileKey FROM order_item_files").fileKey;
   assert.deepEqual([...d.DESIGNS.data.get(key)],[4,5,6]);
-  await assert.rejects(call("guideActivate"),/confirm/);
+  await assert.rejects(call("guideActivate"),automatic?/current step/:/confirm/);
   drop="pull";
-  await assert.rejects(call("guideActivate",{confirm:true}),/could not reach/);
+  await assert.rejects(automatic?call("guideNext"):call("guideActivate",{confirm:true}),/could not reach/);
   await assert.rejects(call("guideDiscard",{confirm:true}),/activation/);
   assert.ok(!one(w,"SELECT 1 FROM exchange_stage"));
   web(sale("C"));
@@ -263,7 +327,7 @@ async function run(cancel) {
 }
 (async()=>{
   const orig=global.fetch;
-  try { for(const cancel of [false,"before","after"]) await run(cancel); }
+  try { for(const cancel of [false,"before","after"]) await run(cancel); await run(false,true); }
   finally { global.fetch=orig; }
   console.log("Guided practice, live sales, artwork, resume, rollback and lost activation: true");
 })().catch(e=>{ console.error(e);process.exitCode=1; });

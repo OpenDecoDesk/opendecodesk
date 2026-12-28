@@ -197,6 +197,32 @@ export async function deferPracticeOrders(d,mapped,issues) {
   d.migration.proofs=d.migration.proofs.filter(keep);
 }
 
+// Also recheck the source accounts before pausing. The first payment
+// using a method can land while the website is still taking orders.
+export async function accountMatches(db,a,accounts,guided) {
+  const conflicts=[];
+  const active=await rows(db,"SELECT id,name,type FROM accounts WHERE active=1 ORDER BY name");
+  if((a.processor.card||a.processor.payouts)&&!active.some(r=>r.type==="stripe")) conflicts.push("Activate a Stripe balance account.");
+  if(a.processor.payouts) {
+    const bank=(await getMoneyDefaults(db)).payoutAccountId;
+    if(!active.some(r=>r.id===bank&&r.type!=="stripe")) conflicts.push("Choose an active payout account.");
+  }
+  const assignments=[];
+  for(const src of a.accounts) {
+    const choices=active.filter(v=>v.type===src.type);
+    const exact=choices.filter(v=>v.name.toLowerCase()===src.name.toLowerCase());
+    const chosen=Object.hasOwn(accounts||{},src.name)?accounts[src.name]:undefined;
+    const selected=chosen ?? (exact.length===1 ? exact[0].id :
+      guided && choices.length===1 ? choices[0].id : undefined);
+    const dest=choices.find(v=>v.id===Number(selected));
+    assignments.push({name:src.name,type:src.type,choices,selected:dest?.id});
+    if(!dest) conflicts.push("Choose an active "+src.type+" account for "+src.name+".");
+  }
+  if(new Set(assignments.map(v=>v.selected).filter(Boolean)).size<assignments.filter(v=>v.selected).length)
+    conflicts.push("Choose separate destination accounts for separate web accounts.");
+  return {assignments,conflicts};
+}
+
 export async function importMigration(ctx) {
   const {db,m,add,insert,link,mapped,report,warnings,body,period}=ctx;
   const a=m.audit;
@@ -221,23 +247,10 @@ export async function importMigration(ctx) {
     if(a.zone!==await termsZone_(db)) conflicts.push("Match the web business time zone ("+a.zone+") on desktop.");
     if(a.counts.termsOrders && a.terms.startsAt!==(await getTerms(db)).startsAt)
       conflicts.push("Set desktop terms to start at "+a.terms.startsAt+" to preserve due dates.");
-    const active=await rows(db,"SELECT id,name,type FROM accounts WHERE active=1 ORDER BY name");
-    if((a.processor.card||a.processor.payouts)&&!active.some(r=>r.type==="stripe")) conflicts.push("Activate a Stripe balance account.");
-    if(a.processor.payouts) {
-      const bank=(await getMoneyDefaults(db)).payoutAccountId;
-      if(!active.some(r=>r.id===bank&&r.type!=="stripe")) conflicts.push("Choose an active payout account.");
-    }
-    report.assignments=[];
-    for(const src of a.accounts) {
-      const choices=active.filter(v=>v.type===src.type);
-      const selected=body.accounts?.[src.name] ?? choices.find(v=>v.name.toLowerCase()===src.name.toLowerCase())?.id;
-      const dest=choices.find(v=>v.id===Number(selected));
-      report.assignments.push({name:src.name,type:src.type,choices,selected:dest?.id});
-      if(dest) link("account",src.name,dest.id);
-      else conflicts.push("Choose an active "+src.type+" account for "+src.name+".");
-    }
-    if(new Set(report.assignments.map(v=>v.selected).filter(Boolean)).size<report.assignments.filter(v=>v.selected).length)
-      conflicts.push("Choose separate destination accounts for separate web accounts.");
+    const match=await accountMatches(db,a,body.accounts,ctx.guided);
+    report.assignments=match.assignments;
+    conflicts.push(...match.conflicts);
+    for(const dest of match.assignments) if(dest.selected) link("account",dest.name,dest.selected);
     report.conflicts=conflicts;
     report.reconciliation=a.totals;
     check(body.op==="preview"||!conflicts.length,conflicts.join(" "));

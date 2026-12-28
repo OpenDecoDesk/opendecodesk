@@ -2,6 +2,22 @@ OpenDecoDesk keeps orders, production, inventory and the books on your computer.
 
 **Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
 
+## Changes since 2026.12.28.01
+
+- **Website connection** is the new name for Hybrid exchange, under Settings. Moving an existing web shop here now takes
+  three steps: **Connect website**, **Approve connection** in the browser, and **Finish connection**. Sales stay open
+  until you choose Finish, and reopen by themselves once the records match.
+- **Backups are made for you,** on both sides. The website's pictures, receipts and designs are saved here too,
+  encrypted with the web password you use to approve. Keep that password: the copy can't be opened without it. Allow
+  disk space for them.
+- **If something interrupts setup,** reopen the program on the same computer and it carries on. Until the shop is
+  switched over, **Restore previous setup** puts this program back as it was.
+- **The menu shows the connection,** and new connections sync every five minutes while the program is open.
+- Exchanging files by hand is still there, under **Manual file exchange**.
+
+To set up a new connection, update the web shop to 2026.12.28.02 as well. If yours are already connected, they keep
+syncing. Finish or cancel a migration before updating either one.
+
 ## Changes since 2026.12.27.06
 
 - **Guided migration:** Settings → Hybrid exchange now walks you through moving an existing web shop here. It backs up
@@ -187,7 +203,7 @@ The downloads aren't signed yet, which is why Windows and macOS warn about them.
 
 ## Not in the desktop version
 
-The web shop itself (see Hybrid exchange above to work alongside one), card payments (Stripe), payment links, and anything that sends a customer to a web
+The web shop itself (see Website connection above to work alongside one), card payments (Stripe), payment links, and anything that sends a customer to a web
 page. Import from PDF uses its layout reader only (Read with AI needs Cloudflare). Microsoft 365
 and Outlook.com mailboxes aren't supported yet.
 

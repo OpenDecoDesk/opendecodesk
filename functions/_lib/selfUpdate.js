@@ -57,10 +57,10 @@ export function githubTokenLink() {
     "&expires_in=365&contents=write";
 }
 
-function suErr_(message, code) { const e = new Error(message); e.userFacing = true; if (code) e.code = code; return e; }
+export function suErr_(message, code) { const e = new Error(message); e.userFacing = true; if (code) e.code = code; return e; }
 
 // A fetch with a time limit (the request is aborted after it).
-function suTimed_(f, ms) {
+export function suTimed_(f, ms) {
   const limit = Number(ms) > 0 ? Number(ms) : SU_CALL_MS;
   return (url, init = {}) => new Promise((resolve, reject) => {
     const ctrl = typeof AbortController === "function" ? new AbortController() : null;
@@ -165,7 +165,7 @@ export function planFiles(oldFiles, newFiles, copyFiles) {
 }
 
 // ---- Cloudflare (D1 and R2) ------------------------------------------------------------------------------------------
-async function suCf_(f, token, method, path, body, raw) {
+export async function suCf_(f, token, method, path, body, raw) {
   const res = await f(SU_CF_API + path, {
     method,
     headers: Object.assign({ "Authorization": "Bearer " + token }, raw ? raw.headers : { "Content-Type": "application/json" }),
@@ -187,14 +187,14 @@ export function cloudflareCfg(env, hostname) {
 }
 
 // ---- Stored state ----------------------------------------------------------------------------------------------------
-async function suReadRaw_(db, key) {
+export async function suReadRaw_(db, key) {
   const row = await db.prepare("SELECT value FROM global_settings WHERE key = ?").bind(key).first();
   return row && typeof row.value === "string" ? row.value : null;
 }
-const suParse_ = (raw) => { try { const v = raw ? JSON.parse(raw) : null; return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch (_) { return null; } };
+export const suParse_ = (raw) => { try { const v = raw ? JSON.parse(raw) : null; return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch (_) { return null; } };
 async function suWrite_(db, key, value) { await db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES (?, ?)").bind(key, JSON.stringify(value)).run(); }
 // Replace the stored value only if it is still `oldRaw` (null: only if there is none). → true when it was replaced.
-async function suSwap_(db, key, oldRaw, value) {
+export async function suSwap_(db, key, oldRaw, value) {
   const text = JSON.stringify(value);
   const r = oldRaw == null
     ? await db.prepare("INSERT OR IGNORE INTO global_settings (key, value) VALUES (?, ?)").bind(key, text).run()
@@ -220,7 +220,7 @@ export async function getSelfUpdateRun(db) { return suParse_(await suReadRaw_(db
 // A run part-way that nobody has moved for a while is over: it isn't carried on, only started again (with the password).
 // The restore point is taken during a run, so a database put back to it has that run in it, part-way: going on with it
 // would install the very version that was just undone.
-function runLeft_(run, now = Date.now()) {
+export function runLeft_(run, now = Date.now()) {
   if (run && run.busyUntil && Date.parse(run.busyUntil) > now) return false;   // a step is at work on it
   if (!run || !["backup", "export", "plan", "conflicts", "copy", "commit"].includes(run.phase)) return false;
   // One waiting for GitHub is untouched until then: the time counts from the end of the wait.
@@ -524,22 +524,28 @@ async function suVerificationRequest_(f, cfg, method, path, body) {
   return r;
 }
 
-// A Worker name can itself be misconfigured. Check that its DB binding sees the
-// run we just claimed through env.DB before using the Cloudflare API for backups.
-async function suDatabase_(f, cfg, run) {
-  const account = `/accounts/${cfg.accountId}`;
-  const settings = await suVerificationRequest_(f, cfg, "GET", `${account}/workers/scripts/${encodeURIComponent(cfg.service)}/settings`);
+// The id of the D1 database this Worker has bound as DB.
+export async function suBoundDatabase_(f, cfg) {
+  const settings = await suVerificationRequest_(f, cfg, "GET", `/accounts/${cfg.accountId}/workers/scripts/${encodeURIComponent(cfg.service)}/settings`);
   if (!settings.ok) throw suErr_("Cloudflare couldn't read this Worker's settings. Check the Worker name and API token in Settings → Setup questions → Connect Cloudflare.", "worker_settings");
   const bindings = settings.data.result?.bindings;
   const matches = Array.isArray(bindings) ? bindings.filter(b => b?.name === "DB") : [];
   const dbId = matches.length === 1 && matches[0].type === "d1" && matches[0].id;
   if (typeof dbId !== "string" || !/^[a-z0-9-]+$/i.test(dbId))
     throw suErr_("This Worker needs a D1 database bound as DB. Check its bindings in Cloudflare before updating.", "no_database");
+  return dbId;
+}
+
+// A Worker name can itself be misconfigured. Check that its DB binding sees the
+// run we just claimed through env.DB before using the Cloudflare API for backups.
+// runKey: where that run is kept (siteBackup.js has its own).
+export async function suDatabase_(f, cfg, run, runKey = SELF_UPDATE_RUN_KEY) {
+  const dbId = await suBoundDatabase_(f, cfg);
   const mismatch = () => suErr_("The Worker's DB binding doesn't match this update. Check the Worker and database in Cloudflare, then start a new update.", "database_mismatch");
   if (run.phase !== "backup" && run.dbId !== dbId) throw mismatch();
-  const check = await suVerificationRequest_(f, cfg, "POST", `${account}/d1/database/${dbId}/query`, {
+  const check = await suVerificationRequest_(f, cfg, "POST", `/accounts/${cfg.accountId}/d1/database/${dbId}/query`, {
     sql: "SELECT 1 AS matched FROM global_settings WHERE key = ? AND json_extract(value, '$.id') = ?",
-    params: [SELF_UPDATE_RUN_KEY, run.id],
+    params: [runKey, run.id],
   });
   if (!check.ok) throw suCfRefusedD1_(check, "verify this site's database");
   const result = check.data.result?.[0];
@@ -548,8 +554,8 @@ async function suDatabase_(f, cfg, run) {
 }
 
 // 1. The database, the bucket (R2 switched on) and a Time Travel restore point.
-async function suStepBackup_(f, cfg, run, opts) {
-  const dbId = await suDatabase_(f, cfg, run);
+export async function suStepBackup_(f, cfg, run, opts) {
+  const dbId = await suDatabase_(f, cfg, run, opts.runKey);
   try { await ensureR2Buckets(cfg, { only: { BACKUPS: BACKUP_BUCKET }, fetch: opts.fetch, timeoutMs: opts.timeoutMs }); }
   catch (e) {
     if (e && e.code === "r2_off") throw suErr_("The backup is saved on R2 (Cloudflare's file storage), and R2 isn't switched on for this Cloudflare account yet. In Cloudflare, open R2 in the menu and switch it on (it asks for a payment method; small backups stay within the free allowance), then press Update now again. Nothing has changed yet.", "r2_off");
@@ -563,7 +569,7 @@ async function suStepBackup_(f, cfg, run, opts) {
 
 // 2. A full SQL export of the database, saved in the bucket. D1 cancels an export nobody asks about, so this keeps
 // asking (every pollMs) for up to exportWaitMs, then hands back and the page calls again at once.
-async function suStepExport_(f, cfg, run, opts, now) {
+export async function suStepExport_(f, cfg, run, opts, now) {
   const path = `/accounts/${cfg.accountId}/d1/database/${run.dbId}/export`;
   const until = now() + (Number(opts.exportWaitMs) >= 0 ? Number(opts.exportWaitMs) : EXPORT_WAIT_MS);
   const pollMs = Number(opts.pollMs) >= 0 ? Number(opts.pollMs) : 1000;

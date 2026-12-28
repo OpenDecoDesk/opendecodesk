@@ -1,4 +1,5 @@
-// Only an authenticated web administrator can attest a web backup. Never
+// Only an authenticated web administrator can attest a web backup, or accept
+// the one this site made and found in its own storage (siteBackup.js). Never
 // send a bucket name, download link, database export or recovery key to desktop.
 import { assessment } from "./exchangeMigration.js";
 import { isDesktopEdition } from "./hostConfig.js";

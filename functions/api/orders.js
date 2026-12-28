@@ -2103,7 +2103,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           await webApproval(env,body,request,id=>cancelGuided(env,id))) :
           await exchange(env, body, adminActor(request));
       if (["pair","accept","stage","cancelStage","approvalEmergency"].includes(body.op)) invalidateCatalogVersionCache();
-      if (!["status","preview","guideStatus","approvalStatus","approvalInfo","guideNext","guideCompare","compare"].includes(body.op))
+      if (body.op==="approvalBackup" ? result.run.started : !["status","preview","guideStatus","approvalStatus","approvalInfo","guideNext","guideCompare","compare"].includes(body.op))
         audit({ orgId: null, orderId: null, action: "hybrid." + body.op, detail: { packageId: result.summary?.packageId, through: result.summary?.through } });
       return jsonResponse({ status: "ok", ...result });
     } catch (error) {

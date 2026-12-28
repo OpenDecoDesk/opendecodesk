@@ -1251,7 +1251,7 @@ function urgentWords_(list) {
 // scanned yet (listed for the record, never a reason to send).
 // more = real orders still waiting after these (a roll-up takes at most 200: db.js getOrdersForDigest);
 // unconfirmed = shipments the tracking check has stopped looking up (db.js getUnconfirmedShipments).
-export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices = [], orgNames = {}, security = null, inTransit = [], awaitingPickup = [], issues = [], awaitingBlanks = [], priceReminder = null, belowTarget = [], maintenanceDue = [], rushToSet = [], recurringRecorded = [], unconfirmed = null, unpaidPos = null, adminUrl = adminSiteUrl_(env), problemsOnly = false }) {
+export async function sendDailyDigestEmail(env, { hybridWarning = "", orders = [], more = 0, notices = [], orgNames = {}, security = null, inTransit = [], awaitingPickup = [], issues = [], awaitingBlanks = [], priceReminder = null, belowTarget = [], maintenanceDue = [], rushToSet = [], recurringRecorded = [], unconfirmed = null, unpaidPos = null, adminUrl = adminSiteUrl_(env), problemsOnly = false }) {
   issues = issues || [];
   recurringRecorded = recurringRecorded || [];
   rushToSet = rushToSet || [];
@@ -1261,7 +1261,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
   const up = unpaidPos && ((unpaidPos.toCheck || []).length || (unpaidPos.late || []).length) ? unpaidPos : null;
   awaitingBlanks = awaitingBlanks || [];
   const blanksOverdue = awaitingBlanks.filter(x => x.overdue);
-  if (!orders.length && !notices.length && !(security && security.count) && !issues.length && !blanksOverdue.length && !pr && !belowTarget.length && !recurringRecorded.length) return false;
+  if (!hybridWarning && !orders.length && !notices.length && !(security && security.count) && !issues.length && !blanksOverdue.length && !pr && !belowTarget.length && !recurringRecorded.length) return false;
   // A new Net 30 order without days of its own reads with Global settings' days (migrations/0121).
   const termsDays = orders.some(o => o && Number(o.net30)) ? Number((await termsSettings_(env)).defaultDays) || 30 : 30;
   const orgName = (id) => orgNames[id] || id || "";
@@ -1293,6 +1293,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
   const sec = security && security.count ? security : null;
   const issueCount = issues.reduce((s, x) => s + (Number(x.count) || 0), 0);
   const subjectParts = [
+    hybridWarning ? "Hybrid exchange needs attention" : "",
     issueCount ? `⚠️ ${plural(issueCount, "problem")}` : "",
     blanksOverdue.length ? `⚠️ ${plural(blanksOverdue.length, "blank order")} overdue` : "",
     sec ? `🔒 ${plural(sec.count, "failed admin sign-in")}` : "",
@@ -1342,6 +1343,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
       <h3 style="margin:0 0 6px;color:#92400e;font-size:16px">🔒 ${plural(sec.count, "failed admin sign-in")}</h3>
       <p style="margin:0;font-size:14px">${Number(sec.passphrase || 0)} wrong password, ${Number(sec.code || 0)} wrong two-step code, between ${escHtml(when(sec.first))} and ${escHtml(when(sec.last))}, from ${escHtml((sec.ips || []).join(", ") || "unknown IPs")}.
       ${Number(sec.code || 0) > 0 ? "<br><strong>A wrong two-step code means the password was right — change it if that wasn't you.</strong>" : ""}</p></div>` : ""}
+    ${hybridWarning ? `<p style="padding:12px;background:#fffbeb;color:#92400e"><strong>Hybrid exchange</strong><br>${escHtml(hybridWarning)}</p>` : ""}
     ${issues.length ? `<div style="border:2px solid #b45309;border-radius:6px;padding:10px 12px;margin-bottom:18px;background:#fffbeb">
       <h3 style="margin:0 0 6px;color:#92400e;font-size:16px">⚠️ Problems since the last roll-up</h3>
       <ul style="margin:0;padding-left:18px;font-size:14px">${issues.map(x => `<li><strong>${escHtml(x.label)}: ${Number(x.count)}</strong>
@@ -1410,6 +1412,7 @@ export async function sendDailyDigestEmail(env, { orders = [], more = 0, notices
   </div>`;
   const noticeText = (x) => `  ${when(x.createdAt)}  ${kindName(x)}  ${x.orderId} (${orgName(x.orgId)})  ${x.summary}${x.detail ? " — " + x.detail : ""}`;
   const text = [
+    hybridWarning ? "HYBRID EXCHANGE\n" + hybridWarning : "",
     issues.length ? "PROBLEMS SINCE THE LAST ROLL-UP\n" + issues.map(x => `  ${x.label}: ${x.count}${(x.samples || []).length ? " — e.g. " + x.samples.join(" · ") : ""}`).join("\n") : "",
     sec ? `SECURITY: ${plural(sec.count, "failed admin sign-in")} (${Number(sec.passphrase || 0)} wrong password, ${Number(sec.code || 0)} wrong two-step code) from ${(sec.ips || []).join(", ") || "unknown IPs"}` +
       (Number(sec.code || 0) > 0 ? " — a wrong two-step code means the password was right; change it if that wasn't you." : "") : "",

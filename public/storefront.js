@@ -407,7 +407,7 @@ async function resolveCurrentOrg(){
     if(data.status === "admin"){ applyEdition_(data.edition, data.desktopSuppliers, data.desktopEmail, data.version); applyAdminIcon_(); siteInfo_ = data.site || {};
       adminScriptVersion_ = typeof data.adminScript === "string" ? data.adminScript : ""; return {admin:true}; }
     // Global settings → Features → Storefront is off: no shop is served here (see catalog.js).
-    if(data.status === "closed") return {closed:true};
+    if(data.status === "closed") return {closed:true,expectedReopen:data.expectedReopen};
     // A shop with an access code this visitor hasn't typed yet (migrations/0123): its name, colour and message only.
     if(data.status === "locked") return {locked: Object.assign({orgId: data.orgId}, data.org || {})};
     if(data.status !== "ok") return null;
@@ -1695,6 +1695,7 @@ function renderStorefrontOff(app, r){
       ${paid ? `<h2>Payment confirmed!</h2>
       ${r.orderId ? `<div class="order-number">${escapeHtml(r.orderId)}</div>` : ""}
       <p>Your card payment was processed successfully. You'll receive a Stripe receipt by email.</p>`
+      : r?.expectedReopen ? `<h2>Ordering is temporarily paused.</h2><p>${Date.parse(r.expectedReopen)>Date.now() ? "We expect to reopen by "+escapeHtml(new Date(r.expectedReopen).toLocaleString())+"." : "We’re still working on reopening. Please check back later."}</p>`
       : `<h2>Online ordering isn't available here.</h2>`}
       ${business.name ? `<p style="margin-top:14px;font-weight:600;">${escapeHtml(business.name)}</p>` : ""}
       ${business.supportEmail ? `<p style="margin-top:6px;"><a href="mailto:${escapeHtml(business.supportEmail)}" style="color:var(--accent); font-weight:600;">${escapeHtml(business.supportEmail)}</a></p>` : ""}
@@ -5265,7 +5266,7 @@ function showConfirmation(orgId, order){
     const paid = params.get("stripe") === "success";
     const paidOrderId = params.get("orderId");
     if(params.get("stripe")) history.replaceState({}, "", window.location.pathname);
-    route = {view:"closed", paid, orderId: paid ? paidOrderId : null};
+    route = {view:"closed", expectedReopen:resolved.expectedReopen, paid, orderId: paid ? paidOrderId : null};
     render();
     return;
   }

@@ -436,6 +436,10 @@ export async function onRequestGet(context){
   // same short answer — who runs the site and that ordering isn't available — and nothing about any
   // shop: no name, no products, no prices. Not an error (200), so the page can tell it from a
   // mistyped address. The admin host was answered above and is unaffected.
+  if(catalogData.migrationPaused) {
+    const stage=await env.DB.prepare("SELECT json_extract(material,'$.expectedReopen') AS target FROM exchange_stage WHERE id=1").first();
+    if(stage?.target) return noStoreIf_(true,{status:"closed",expectedReopen:stage.target,business:catalogData.business||{},country,features,...decor});
+  }
   if(features.storefront === false){
     return jsonResponse({status:"closed", message:"Online ordering isn't available here.", business: catalogData.business || {}, country, features, ...decor});
   }

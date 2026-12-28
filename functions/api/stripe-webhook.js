@@ -379,6 +379,22 @@ export async function onRequestPost(context){
     }
   }
 
+  // Keep signed deliveries out of the frozen ledger. Retain just enough
+  // information to compare pending retries with the processor dashboard.
+  // Never acknowledge a payment just because it arrived during cutover.
+  if(eventId && typeof env.DB.prepare==="function") {
+    try {
+      if(await env.DB.prepare("SELECT 1 FROM exchange_stage WHERE id=1").first()) {
+        await env.DB.prepare(`INSERT OR IGNORE INTO exchange_links(kind,remote,local,revision)
+          VALUES('deferredStripe',?,?,?)`).bind(eventId,JSON.stringify({eventId,type:event.type,ref:event.data?.object?.id}),Date.now()).run();
+        return jsonResponse({status:"error",message:"Migration pending. Retry delivery after activation."},503);
+      }
+    } catch(e) {
+      if(!/no such table: (?:main\.)?exchange_stage/i.test(String(e.message)))
+        return jsonResponse({status:"error",message:"Unable to verify migration status. Retry delivery."},503);
+    }
+  }
+
   // When the event happened (a resent/retried event keeps its original time),
   // so a payment is dated when it was made, not when it was delivered.
   const eventTime = (typeof event.created === "number" ? new Date(event.created * 1000) : new Date()).toISOString();

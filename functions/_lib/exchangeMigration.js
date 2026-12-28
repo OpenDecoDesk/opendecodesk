@@ -174,6 +174,29 @@ export async function migrationPage(db,refs,ids) {
   return m;
 }
 
+// An open shop can add dependent records after the practice copy has
+// passed the customer or gift-card page. Defer the whole sale, including
+// its lines and artwork, so the disposable ledger never has orphan rows.
+export async function deferPracticeOrders(d,mapped,issues) {
+  const skipped=new Map();
+  for(const o of d.orders) {
+    if((o.net30 || o.net30HeldAt) && o.customerId && !await mapped("customer",o.customerId))
+      skipped.set(o.orderId,"Net 30 customer");
+  }
+  for(const p of d.payments) {
+    if(p.giftCardId!=null && !await mapped("gift",p.giftCardId)) skipped.set(p.orderId,"gift card");
+  }
+  if(!skipped.size) return;
+  for(const [ref,dependency] of skipped) issues.push({area:"orders",ref,dependency});
+  const keep=r=>!skipped.has(r.orderId);
+  const removed=new Set(d.items.filter(i=>!keep(i)).map(i=>i.id));
+  d.files=d.files.filter(f=>!removed.has(f.itemId));
+  d.orders=d.orders.filter(keep);
+  d.items=d.items.filter(keep);
+  d.payments=d.payments.filter(keep);
+  d.migration.proofs=d.migration.proofs.filter(keep);
+}
+
 export async function importMigration(ctx) {
   const {db,m,add,insert,link,mapped,report,warnings,body,period}=ctx;
   const a=m.audit;
@@ -249,7 +272,12 @@ export async function importMigration(ctx) {
   }
   for(const q of m.quotes) {
     const orgId=await mapped("shop",q.orgId),customerId=await mapped("customer",q.customerId);
-    check(orgId&&customerId&&(!q.orderId||await mapped("order",q.orderId)),"Review missing dependencies on quote "+q.number);
+    const dependency=!customerId?"customer":q.orderId && !await mapped("order",q.orderId)?"order":null;
+    if(ctx.practice && orgId && dependency) {
+      ctx.skipped.push({area:"quotes",ref:q.number,dependency});
+      continue;
+    }
+    check(orgId&&!dependency,"Review missing dependencies on quote "+q.number);
     if(q.testLink) warnings.push("Quote "+q.number+" retained without its test order link.");
     insert("estimates",quote,{...q,orgId,customerId});
     remember("quote",q.id,"estimates");
@@ -262,6 +290,10 @@ export async function importMigration(ctx) {
   }
   for(const r of m.ledger) {
     const cardId=await mapped("gift",r.cardId),paymentId=r.paymentId==null?null:await mapped("payment",r.paymentId);
+    if(ctx.practice && (!cardId || (r.paymentId!=null && !paymentId))) {
+      ctx.skipped.push({area:"gift card ledger",ref:r.id,dependency:cardId?"payment":"gift card"});
+      continue;
+    }
     check(cardId&&(r.paymentId==null||paymentId),"Review gift ledger record #"+r.id+" and its payment.");
     if(r.testLink) warnings.push("Gift ledger record #"+r.id+" retained without its test payment link.");
     period(r.at);
@@ -270,10 +302,14 @@ export async function importMigration(ctx) {
   if(m.finish) {
     const actual=await reconcile(db,true);
     const failed=Object.keys(m.finish).filter(k=>m.finish[k]!==actual[k]);
-    check(!failed.length,"Reconciliation failed for "+failed.join(", ")+". Keep the web paused and review both backups.");
+    if(ctx.practice) {
+      report.differences=failed.map(field=>({field,web:m.finish[field],desktop:actual[field]}));
+    } else check(!failed.length,"Reconciliation failed for "+failed.join(", ")+". Keep the web paused and review both backups.");
     report.reconciliation=actual;
-    report.reconciled=true;
-    link("migration","verified",JSON.stringify(actual));
+    if(ctx.practice) report.practiced=true;
+    else report.reconciled=true;
+    link("migration",ctx.practice?"practiced":"verified",
+      JSON.stringify(ctx.practice?{totals:actual,differences:report.differences}:actual));
   }
 }
 export function importProofs({m,shops,insert,warnings}) {

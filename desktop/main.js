@@ -7,7 +7,7 @@
 // Support/OpenDecoDesk, on Windows %APPDATA%\OpenDecoDesk) — never next to the program, which
 // can be read-only or moved. `--data-dir=<folder>` uses another one.
 
-const { clipboard, app, BrowserWindow, Menu, dialog, shell, ipcMain, safeStorage, session, net } = require("electron");
+const { powerMonitor, clipboard, app, BrowserWindow, Menu, dialog, shell, ipcMain, safeStorage, session, net } = require("electron");
 const fs = require("fs");
 // A downloaded program refuses Chromium's remote-debugging switches: with them, anything else on this computer could
 // drive the window (and the signed-in session) over a local port. Electron has no fuse for these, so the check is
@@ -106,12 +106,19 @@ async function printPage(html) {
   } finally { page.destroy(); }
 }
 
+// Keep sync independent of the sign-in screen, window visibility and renderer throttling.
+const hybridTimer = require("./hybrid-timer.js").createHybridTimer(() => busy ? null : server, log);
+ipcMain.on("odd:hybrid-check", event => {
+  if (isOurs(event.senderFrame && event.senderFrame.url)) hybridTimer.request();
+});
 async function start() {
   server = await startServer({ dataDir, port: 47830, ...crypt(), log, onOutput: (t) => logFile.write(t, "worker"), renderPdf });
+  hybridTimer.start();
   log("Server ready on " + server.url + (server.migrations.isNew ? " (new database)" : server.migrations.applied.length ? " (database updated: " + server.migrations.applied.join(", ") + ")" : ""));
   return server;
 }
 async function stop() {
+  await hybridTimer.stop();
   if (server) { const s = server; server = null; await s.stop(); }
 }
 const isOurs = (u) => { try { const x = new URL(u); return x.hostname === "localhost" && server && Number(x.port) === server.port; } catch (e) { return false; } };
@@ -240,6 +247,10 @@ function startTrackingChecks() {
 // admin's backup reminder (odd:back-up) both come here.
 async function backUp() {
   if (!(await menuActionMayRun())) return;
+  if (server?.hybridActive) {
+    await dialog.showMessageBox(win, { message: "Finish or cancel the migration first. The original desktop backup is in the data folder under backups." });
+    return;
+  }
   const r = await dialog.showOpenDialog(win, { title: "Back up to which folder?", buttonLabel: "Back up here", properties: ["openDirectory", "createDirectory"] });
   if (r.canceled || !r.filePaths[0]) return;
   const dest = path.join(r.filePaths[0], "OpenDecoDesk backup " + stamp());
@@ -249,7 +260,7 @@ async function backUp() {
   const done = await whileStopped(async () => {
     try { made = copyState(dataDir, dest, crypt()); }
     catch (e) { made = null; throw new Error("The backup was not made.\n\n" + String((e && e.message) || e) + "\n\nYour data is unchanged. Check the folder you chose and try again."); }
-    if (made) recordBackup(dataDir, crypt());
+    if (made) recordBackup(dataDir, crypt(), made);
   });
   if (!done || !made) return;
   log("Backed up to " + made);
@@ -422,7 +433,7 @@ const updater = createUpdater({
   getWindow: () => win, mayRun: menuActionMayRun,
   fetch: (url, options) => net.fetch(url, { ...options, bypassCustomProtocolHandlers: true }),
   downloads: app.getPath("downloads"), args: argData ? ["--data-dir=" + dataDir] : [],
-  stopServer: async () => { if (busy) return false; busy = true; await stop(); return true; },
+  stopServer: async () => { if (busy || server?.hybridActive) return false; busy = true; await stop(); return true; },
   // A failed install carries on as this copy: the single-instance lock was let go for the new one, so it is taken back
   // first. If another copy took it meanwhile, that one has the data folder now and this one closes.
   startAgain: async () => {
@@ -735,6 +746,42 @@ ipcMain.handle("odd:save-report-pdf", (e, doc) => savePagePdf_(e, doc, "Save the
 // The backup reminder in the admin (admin.js adminDesktopBackupNudge_): when this data folder was first
 // used and last backed up, and a button that opens File → Back up….
 ipcMain.handle("odd:backup-status", async (e) => isOurs(e.senderFrame && e.senderFrame.url) && server ? server.backupStatus() : null);
+ipcMain.handle("odd:daily-backup", async (event, enable) => {
+  const source=server;
+  if (typeof enable!=="boolean" || !isOurs(event.senderFrame?.url) || busy || source?.hybridActive || !(await menuActionMayRun()))
+    return {error:"Sign in as an administrator and finish any migration first."};
+  let folder=null;
+  if (enable) {
+    const picked=await dialog.showOpenDialog(win,{title:"Choose a private folder on a separate drive or in synced storage",buttonLabel:"Choose folder",properties:["openDirectory","createDirectory"]});
+    if (picked.canceled || !picked.filePaths[0]) return {};
+    folder=picked.filePaths[0];
+  }
+  const confirm=await dialog.showMessageBox(win,{type:"question",buttons:[enable?"Turn on daily backups":"Stop daily backups","Cancel"],defaultId:1,cancelId:1,
+    message:enable?"Save a complete backup every 24 hours?":"Stop saving daily backups?",
+    detail:enable ? folder+"\n\nEach copy includes readable business records and files. Keep this folder private. A marker file identifies the destination. The app pauses briefly while idle or minimized. Copies stay until you remove them. Save your recovery key separately." : "Existing copies will stay where they are."});
+  if (confirm.response!==0) return {};
+  if (busy || !source || server!==source || !(await menuActionMayRun()) || server!==source || busy)
+    return {error:"The desktop changed. Review the schedule again."};
+  try {
+    source.configureDailyBackup(folder);
+    if (enable && !recoveryKey(dataDir,crypt())?.shown) await showRecoveryKey();
+    return {ok:true};
+  } catch (e) { return {error:e.message || "Could not save the daily backup setting."}; }
+});
+ipcMain.handle("odd:hybrid-active", e => !!(isOurs(e.senderFrame && e.senderFrame.url) && server?.hybridActive));
+ipcMain.handle("odd:hybrid-workspace", async (e, action) => {
+  if (!isOurs(e.senderFrame && e.senderFrame.url) || !server || !(await menuActionMayRun()))
+    return { error: "Sign in as a desktop admin to manage the migration." };
+  const workspace = require("./hybrid-workspace.js");
+  if (action === "status") return workspace.status(dataDir);
+  if (!["prepare", "reset", "promote", "cancel"].includes(action)) return { error: "Unknown migration action." };
+  let result;
+  const done = await whileStopped(async () => {
+    result = await workspace.changeWorkspace(dataDir, action, crypt());
+  }, null, { reload: false });
+  if (!done) return { error: "The desktop could not switch workspaces. Check the migration status before trying again." };
+  return result;
+});
 ipcMain.handle("odd:back-up", async (e) => { if (isOurs(e.senderFrame && e.senderFrame.url)) await backUp(); });
 
 ipcMain.handle("odd:first-run-key", async (e) => {
@@ -778,16 +825,32 @@ app.whenReady().then(async () => {
   buildMenu();
   createWindow();
   startTrackingChecks();
+  setInterval(() => {
+    if (quitting || busy || !server?.dailyBackupDue() || (!win?.isMinimized() && powerMonitor.getSystemIdleTime()<60)) return;
+    // Leave open forms intact. The server restarts on the same port as for a settings change.
+    dailyRun=whileStopped(async () => {
+      try {
+        if (await require("./server.js").runDailyBackup(dataDir,crypt())) log("Daily backup completed and verified.");
+      } catch (e) { log("Daily backup failed: "+e.message); }
+    },null,{reload:false}).finally(()=>{dailyRun=null;});
+  },60000);
+  powerMonitor.on("resume", () => hybridTimer.request(true));
+  let online = net.isOnline();
+  setInterval(() => {
+    const was = online;
+    online = net.isOnline();
+    if (online && !was) hybridTimer.request(true);
+  }, 15000);
   if (server.putBack) dialog.showMessageBox(win, { type: "warning", message: "The last restore didn't finish.", detail: "The program was closed or stopped part-way through it. Your data is back as it was before the restore. To try again, choose File → Restore a backup…" });
   if (server.copyFrom) dialog.showMessageBox(win, { type: "warning", message: "The settings file was missing or damaged, so its second copy was used.", detail: "Your data and passwords are as they were. The second copy was written " + new Date(server.copyFrom).toLocaleString() + ". If an older version of the program was used after that, check these in Global settings, because they may be out of date: the Shippo key, the mailbox, supplier connections. The recovery key for backups may be an earlier one too: show it again and write it down." });
 });
 
 app.on("window-all-closed", () => app.quit());
 // The database is closed properly before the program ends.
-let quitting = false;
+let quitting = false, dailyRun = null;
 app.on("before-quit", (e) => {
-  if (quitting || !server) return;
+  if (quitting || (!server && !dailyRun)) return;
   e.preventDefault();
   quitting = true;
-  stop().catch(() => {}).finally(() => app.quit());
+  Promise.resolve(dailyRun).then(stop).catch(() => {}).finally(() => app.quit());
 });

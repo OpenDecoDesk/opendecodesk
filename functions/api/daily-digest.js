@@ -1,3 +1,4 @@
+import { contactWarning } from "../_lib/hybridHealth.js";
 // Daily order roll-up for the owner — one email a day instead of one per order.
 //
 // Runs at ~6 AM local time from the Worker's `scheduled` handler (src/worker.js), which calls
@@ -171,6 +172,7 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}, onChe
   const securityAlert = !!security && security.count >= SECURITY_ALERT_THRESHOLD;
   // Email/webhook failures since the last roll-up: always worth an email.
   const issues = issueRows || [];
+  const hybridWarning = pairedWeb && typeof contactWarning === "function" ? await contactWarning(env.DB) : "";
   // `alerts`: products that slipped below a pricing target since the last roll-up (migrations/0067) — a blank's cost, a fee
   // or a target changed. Each is reported once; a reason to send on its own (when listed).
   const orgNames = Object.fromEntries(orgRows.map(o => [o.orgId, o.name]));
@@ -181,9 +183,9 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}, onChe
   // backlog: orders and notices are marked handled, and the problems emailed are cleared (only those; others stay).
   if (!opts.rollUp) {
     const urgentNotices = allNotices.filter(x => x.urgent || missedRightAway(x));
-    const worth = securityAlert || issues.length || urgentNotices.length;
+    const worth = securityAlert || issues.length || urgentNotices.length || !!hybridWarning;
     if (worth) {
-      const sentProblems = await sendDailyDigestEmail(env, { problemsOnly: true, notices: urgentNotices, orgNames, security: securityAlert ? security : null, issues });
+      const sentProblems = await sendDailyDigestEmail(env, { problemsOnly: true, hybridWarning, notices: urgentNotices, orgNames, security: securityAlert ? security : null, issues });
       if (!sentProblems) return jsonResponse({ status: "error", message: "The email wasn't sent. It will be tried again on the next run." }, 502);
       await onSent();
       if (securityAlert) await clearFailedAdminLogins(env.DB, security);
@@ -246,7 +248,7 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}, onChe
   // otherwise it is listed whenever an email goes out. In transit alone isn't news either: otherwise the email would go
   // out every day while any package was on its way, with nothing new in it. It's still listed whenever something else sends one.
   const expenseNews = opts.expenseAlone && recurringRecorded.length > 0;
-  if (!orders.length && !notices.length && !securityAlert && !deliveredNow.length && !issues.length && !blanksOverdue.length && !priceReminder && !belowTarget.length && !expenseNews) {
+  if (!orders.length && !notices.length && !securityAlert && !deliveredNow.length && !hybridWarning && !issues.length && !blanksOverdue.length && !priceReminder && !belowTarget.length && !expenseNews) {
     // Nothing to report; move the marker past any test/voided orders. What the roll-up doesn't list is handled too, and
     // a scheduled run has looked at yesterday's recurring expenses (none are news; a manual run leaves them for the morning).
     await setDigestState(env.DB, { ...cursor, sentAt: state ? state.sentAt || "" : "", ...recurringThrough(trigger === "scheduled" ? rec.through : recurringDay) });
@@ -264,7 +266,7 @@ async function runDailyDigestInner_(env, trigger, onSent = async () => {}, onChe
     }
     return jsonResponse({ status: "ok", sent: false, heartbeat, ...(trigger === "scheduled" && !opts.sendQuiet ? { reason: "nothing new" } : {}), orders: 0, notices: 0, delivered: deliveredNow.length, inTransit: 0 });
   }
-  const sent = await sendDailyDigestEmail(env, { orders, more, notices, orgNames, security, inTransit, awaitingPickup, issues, awaitingBlanks, priceReminder, belowTarget, maintenanceDue, rushToSet, recurringRecorded, unconfirmed, unpaidPos });
+  const sent = await sendDailyDigestEmail(env, { hybridWarning, orders, more, notices, orgNames, security, inTransit, awaitingPickup, issues, awaitingBlanks, priceReminder, belowTarget, maintenanceDue, rushToSet, recurringRecorded, unconfirmed, unpaidPos });
   if (!sent) return jsonResponse({ status: "error", message: "The email wasn't sent. It will be tried again on the next run." }, 502);
   await onSent();
   if (priceReminder) await setBlankPriceReminderSent(env.DB).catch((e) => console.error("setBlankPriceReminderSent failed:", e));

@@ -16,6 +16,8 @@ import { getUpdateCheckSetting, buildUpdateCheckSetting, updateCheckStatus, upda
 import { selfUpdateStatus, connectSelfUpdate, disconnectSelfUpdate, startSelfUpdate, stepSelfUpdate, cancelSelfUpdate } from "../_lib/selfUpdate.js";
 import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCache.js";
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
+import { guidedWeb, guidedDesktop, cancelGuided } from "../_lib/hybridGuided.js";
+import { webApproval, desktopApproval, approvalTransport } from "../_lib/hybridApproval.js";
 import { exchange, transport, sealGiftRequest } from "../_lib/exchange.js";
 import { desktopOwns } from "../_lib/exchangePolicy.js";
 import { requireAdmin, adminActor, adminUser, adminCan } from "../_lib/adminAuth.js";
@@ -2069,18 +2071,39 @@ async function handleOrdersPost_(context, listBefore = null) {
   if (catalogData.migrationPaused && (!body.action || body.action==="buyGiftCard"))
     return jsonResponse({status:"error",message:"The shop is temporarily paused for maintenance. Please try again later."},503);
 
+  if(body.action==="hybridExchange" && typeof env.pilotLabel==="function") env.pilotLabel(body.op,body.verb,body.fields?.trial);
+  if (env.HYBRID_WORKSPACE && !["hybridExchange","listOrgs","listOrgsAdmin","getGlobalSettings","getDecorationSettings","getCampaignStatus"].includes(body.action))
+    return jsonResponse({status:"error",message:"This is an isolated migration workspace. Finish or cancel migration before editing."},409);
+  if (body.action==="hybridExchange" && body.op==="approvalTransport") {
+    if (host.kind!=="admin" || isDesktopEdition(env)) return forbidden_("Use the web admin address.");
+    try {
+      const result=await approvalTransport(env,body,new URL(request.url).origin,
+        (op,fields,id)=>guidedWeb(env,op,fields,id));
+      if(["stage","cancel"].includes(body.verb)) invalidateCatalogVersionCache();
+      return jsonResponse({status:"ok",...result});
+    } catch(e) {
+      return jsonResponse({status:"error",message:e.exchange?e.message:"Migration interrupted. Check the last receipt and retry."},400);
+    }
+  }
   if (body.action === "hybridExchange" && body.op === "pull") {
     if (host.kind !== "admin") return forbidden_("Use the admin address.");
-    try { return jsonResponse({ status:"ok", ...await transport(env,body.file) }); }
+    try { return jsonResponse({ status:"ok", ...await transport(env,body.file,body.compare===true) }); }
     catch (_) { return forbidden_("Exchange unavailable."); }
   }
   if (body.action === "hybridExchange") {
     const denied = await requireAdmin(env, host, body.key, request, "Only an administrator can exchange records.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     try {
-      const result = await exchange(env, body, adminActor(request));
-      if (["pair","accept","stage","cancelStage"].includes(body.op)) invalidateCatalogVersionCache();
-      if (body.op !== "status" && body.op !== "preview")
+      const guided=String(body.op).startsWith("guide");
+      if(body.op==="approvalStart") return forbidden_("Start approval from the desktop connection screen.");
+      if(env.HYBRID_WORKSPACE && !guided && body.op!=="status")
+        return jsonResponse({status:"error",message:"Use the migration wizard in this workspace."},409);
+      const result = guided ? await guidedDesktop(env,body,adminActor(request)) :
+        String(body.op).startsWith("approval") ? (isDesktopEdition(env) ? await desktopApproval(env,body) :
+          await webApproval(env,body,request,id=>cancelGuided(env,id))) :
+          await exchange(env, body, adminActor(request));
+      if (["pair","accept","stage","cancelStage","approvalEmergency"].includes(body.op)) invalidateCatalogVersionCache();
+      if (!["status","preview","guideStatus","approvalStatus","approvalInfo","guideNext","guideCompare","compare"].includes(body.op))
         audit({ orgId: null, orderId: null, action: "hybrid." + body.op, detail: { packageId: result.summary?.packageId, through: result.summary?.through } });
       return jsonResponse({ status: "ok", ...result });
     } catch (error) {

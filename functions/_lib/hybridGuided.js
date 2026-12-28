@@ -201,7 +201,10 @@ async function step(env,s,pair,actor,call) {
     s.totals=snapshot.totals;
     s.totalDifferences=snapshot.differences;
   } else s.totals=JSON.parse(verified.local);
-  if(!trial) s.phase="checking";
+  if(trial) {
+    const {pages}=await db.prepare("SELECT COUNT(*) pages FROM exchange_links WHERE kind='guided' AND remote GLOB 'review-*'").first();
+    s.reviewPages=pages;
+  } else s.phase="checking";
   s.position={};
 }
 

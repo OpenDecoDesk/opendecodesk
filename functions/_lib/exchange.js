@@ -6,7 +6,7 @@ import { hybridHealth, clearRestoreReview } from "./hybridHealth.js";
 import { WEB_VERSION } from "./version.js";
 import { requireHistory, outgoingHistory, verifyHistory, recordHistory } from "./exchangeHistory.js";
 import { isDesktopEdition } from "./hostConfig.js";
-import {assessment,sourceConflicts,guardStage,reconcile,beforeSales,afterSales,migrationPage,importMigration,importProofs,termsFields,stockFields} from "./exchangeMigration.js";
+import {assessment,sourceConflicts,guardStage,reconcile,beforeSales,afterSales,migrationPage,deferPracticeOrders,importMigration,importProofs,termsFields,stockFields} from "./exchangeMigration.js";
 import { soldGiftCard_, giftCardTakeBackStmts_, getTerms, reserveHybridStock, getFinishedSetAside, redeemGiftCard, isMonthClosed, orderMonth, orderAmounts, accountIdForMethod, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
 
 // Older readers would silently discard the checkpoints. Keep the existing
@@ -402,7 +402,14 @@ export async function receive(env, pair, body, actor, guided=null) {
   if(d.migration) {
     report.phase=d.changes[0].kind;
     report.records=d.changes.length;
-    await importMigration({db,m:d.migration,add,insert,link,mapped,report,warnings,body,period,practice:guided==="practice"});
+    const practice=guided==="practice",skipped=[];
+    if(practice) await deferPracticeOrders(d,mapped,skipped);
+    await importMigration({db,m:d.migration,add,insert,link,mapped,report,warnings,body,period,practice,skipped});
+    if(skipped.length) {
+      // Record these in the same transaction as the receipt and cursor.
+      const {page}=await db.prepare("SELECT COUNT(*)+1 page FROM exchange_links WHERE kind='guided' AND remote GLOB 'review-*'").first();
+      link("guided","review-"+page,JSON.stringify({page,issues:skipped}));
+    }
     if(d.migration.options) link("migration","options",JSON.stringify(d.migration.options));
   }
   const shops = new Map();
@@ -450,6 +457,7 @@ export async function receive(env, pair, body, actor, guided=null) {
       period(o.placedAt);
       for (const date of [o.shippedAt,o.completedAt]) if (date) period(date);
       const customerId=d.migration && o.customerId && (o.net30||o.net30HeldAt) ? await mapped("customer",o.customerId) : null;
+      check(customerId!==undefined,"The Net 30 customer for order "+o.orderId+" is missing. Review the customer and order before continuing.");
       insert("orders", order+","+initial+(d.v4 ? ","+termsFields+",customerId" : "")+",source",{...o,customerId,orgId:local,source:"web"});
       link("order",o.orderId,o.orderId);
       if (o.desktopCollection) link("collection",o.orderId,o.orderId);

@@ -92,6 +92,20 @@ async function run(cancel) {
     return s;
   }
   let state=(await call("guidePractice",{stock:true})).state;
+  // Customers and gift cards have been paged out, but the website is open.
+  for(let i=0;i<20 && !one(d,"SELECT 1 FROM products");i++) state=(await call("guideNext")).state;
+  assert.ok(one(d,"SELECT 1 FROM products"));
+  assert.ok(!one(d,"SELECT 1 FROM orders"));
+  web(sale("NET")+`INSERT INTO customers(name,email,createdAt,updatedAt,allowNet30)
+    VALUES('Buyer','first@example.com','t','t',1);
+    UPDATE orders SET net30=1,customerId=1,paymentMethod='Net 30',poNumber='ABC',
+      poAcceptedAt='2026-03-03',invoicedAt='2026-03-03',termsDays=30 WHERE orderId='NET';
+    INSERT INTO estimates(number,orgId,customerId,status,createdAt,updatedAt,token)
+      VALUES('Q9','shop',1,'accepted','t','t','sample-quote');
+    INSERT INTO estimate_items(estimateId,kind,name,qty,unitPriceCents,lineTotalCents) VALUES(1,'custom','Tee',1,100,100);
+    INSERT INTO gift_cards(code,last4,initialCents,balanceCents,createdAt)
+      VALUES('ABCDEFGHJKLMNPQR','NPQR',1000,1000,'2026-03-03');
+    INSERT INTO gift_card_ledger(cardId,kind,deltaCents,at) VALUES(1,'issue',1000,'2026-03-03')`);
   for(let i=0;i<30 && !one(d,"SELECT 1 FROM orders WHERE orderId='A'");i++)
     state=(await call("guideNext")).state;
   assert.equal(state.phase,"practice");
@@ -112,7 +126,10 @@ async function run(cancel) {
   assert.ok(!one(d,"SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='verified'"));
   let trial=await advance("guideNext",{},"rehearsed");
   assert.ok(trial.warnings.some(w=>w.includes("No source account for cash")));
-  assert.equal(trial.reviewPages,3);
+  assert.equal(trial.reviewPages,7);
+  assert.ok(!one(d,"SELECT 1 FROM order_items WHERE orderId='NET'"));
+  assert.ok(!one(d,"SELECT 1 FROM estimate_items"));
+  assert.ok(!one(d,"SELECT 1 FROM gift_card_ledger"));
   // A totals-only discrepancy also requires explicit acknowledgment.
   desk("SAVEPOINT totals; UPDATE exchange_links SET local=json_set(local,'$.reviewPages',0) WHERE kind='guided' AND remote='state'");
   await assert.rejects(call("guideReview",{page:0}),/current practice/);
@@ -124,13 +141,15 @@ async function run(cancel) {
   await assert.rejects(call("guideReview",{page:2,confirm:true}),/current practice/);
   await assert.rejects(call("guideReview",{page:1}),/current practice/);
   const issues=[];
-  for(let page=1;page<=3;page++) {
+  for(let page=1;page<=trial.reviewPages;page++) {
     const current=(await call("guideStatus")).review;
     assert.equal(current.page,page);
     issues.push(...current.issues);
     trial=(await call("guideReview",{page,confirm:true})).state;
     await assert.rejects(call("guideReview",{page,confirm:true}),/current practice/);
   }
+  assert.deepEqual(issues.filter(i=>i.dependency).map(i=>[i.ref,i.dependency]),
+    [["NET","Net 30 customer"],["Q9","customer"],[1,"gift card"]]);
   assert.deepEqual(issues.find(i=>i.ref==="A").changes.map(c=>c.field),["tracking","delivered"]);
   assert.ok(issues.some(i=>i.ref==="B" && i.missing==="desktop"));
   assert.ok(issues.some(i=>i.area==="receipts" && i.ref===4));
@@ -175,6 +194,12 @@ async function run(cancel) {
   for(const send of [refund,payout]) assert.equal((await send()).status,503);
   assert.equal((await exchange(w,{op:"status"})).deferred.length,2);
   assert.equal(one(w,"SELECT COUNT(*) n FROM stripe_events").n,0);
+  // Missing links are still fatal once paused, with a useful order number.
+  for(let i=0;i<20 && !one(d,"SELECT 1 FROM products");i++) await call("guideNext");
+  desk("SAVEPOINT broken; DELETE FROM exchange_links WHERE kind='customer'");
+  await assert.rejects(call("guideNext"),/Net 30 customer for order NET is missing/);
+  assert.ok(!one(d,"SELECT 1 FROM orders WHERE orderId='NET'"));
+  desk("ROLLBACK TO broken; RELEASE broken");
   // Two equal and opposite changes leave aggregate totals intact. Require
   // the keyed review to catch both before activation can be requested.
   await advance("guideNext",{},"checking");
@@ -186,7 +211,10 @@ async function run(cancel) {
   await assert.rejects(call("guideActivate",{confirm:true}),/current step/);
   desk("ROLLBACK TO altered; RELEASE altered");
   const report=await advance("guideNext",{},"verified");
-  assert.equal(report.totals.orders,3);
+  assert.equal(report.totals.orders,4);
+  assert.ok(one(d,"SELECT 1 FROM orders JOIN customers ON customers.id=orders.customerId WHERE orderId='NET' AND net30=1"));
+  assert.ok(one(d,"SELECT 1 FROM estimates e JOIN estimate_items i ON i.estimateId=e.id WHERE e.number='Q9'"));
+  assert.ok(one(d,"SELECT 1 FROM gift_card_ledger l JOIN gift_cards c ON c.id=l.cardId WHERE l.kind='issue' AND c.balanceCents=1000"));
   desk("SAVEPOINT drift; UPDATE orders SET trackingNumber='other' WHERE orderId='A'");
   const diff=await call("guideCompare",{position:{area:"orders"}});
   assert.equal(diff.issues[0].ref,"A");
@@ -202,7 +230,7 @@ async function run(cancel) {
   assert.ok(!one(w,"SELECT 1 FROM exchange_stage"));
   web(sale("C"));
   assert.equal((await call("guideNext")).state.phase,"activated");
-  assert.equal(one(d,"SELECT COUNT(*) n FROM orders").n,4);
+  assert.equal(one(d,"SELECT COUNT(*) n FROM orders").n,5);
   assert.ok(!one(w,"SELECT 1 FROM exchange_links WHERE kind='guidedApproval'"));
   assert.equal(one(d,"SELECT minutes FROM exchange_pair").minutes,5);
   delete d.HYBRID_WORKSPACE;

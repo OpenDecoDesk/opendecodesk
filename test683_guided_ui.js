@@ -97,7 +97,7 @@ async function run() {
   const desktop=browser("http://localhost/#exchange",async body=>{
     if(body.op==="status") return {...basic,side:"desktop",paired};
     if(body.op==="guideStatus") return {active,approval,state,review:state.reviewPages && !state.reviewed?
-      {page:1,issues:[{area:"orders",ref:"P1",changes:[{field:"tracking",web:"posted",desktop:null}]}]}:undefined};
+      {page:1,issues:[{area:"quotes",ref:"Q9",dependency:"customer"},{area:"orders",ref:"P1",changes:[{field:"tracking",web:"posted",desktop:null}]}]}:undefined};
     if(body.op==="guideConnect") { paired=true;approval={...consent}; return {}; }
     if(body.op==="approvalPoll") { approval.approved=webApproved; return approval; }
     if(body.op==="guidePractice") {
@@ -188,6 +188,7 @@ async function run() {
   assert.match(d.app.textContent,/Stock sharing on/);
   assert.ok(!d.button("Pause web sales and transfer"));
   assert.ok(!d.button("Discard practice records and prepare transfer"));
+  assert.match(d.app.textContent,/linked customer was missing/);
   assert.match(d.app.textContent,/tracking — website posted · practice none/);
   assert.match(d.app.textContent,/pieces — website 4 · practice 5/);
   await d.click("Confirm practice differences");

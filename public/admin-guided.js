@@ -127,7 +127,8 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
         for(const difference of s.totalDifferences||[]) show(difference);
         for(const issue of review?.issues||[]) {
           node("strong",issue.area+" "+issue.ref);
-          if(issue.missing) node("p",issue.missing==="desktop"?"Only on the website":"Only in the practice copy");
+          if(issue.dependency) node("p","Skipped during practice because the linked "+issue.dependency+" was missing from the copy. The paused transfer requires both records.");
+          else if(issue.missing) node("p",issue.missing==="desktop"?"Only on the website":"Only in the practice copy");
           else issue.changes.forEach(show);
         }
         const confirm=field("I reviewed these practice differences and understand the transfer will check again.","checkbox");

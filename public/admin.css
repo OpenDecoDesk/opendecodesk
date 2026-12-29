@@ -234,6 +234,8 @@
   .size-price-grid label{gap:3px;}
   .admin-error{color:#b3261e; font-size:13px; margin-top:8px; font-family:'IBM Plex Mono',monospace;}
   .admin-note{color:var(--ink-soft); font-size:12px; margin-top:2px; line-height:1.5;}
+  /* The website connection's warning (admin.js hybridBanner_) stands on the dark page, right under the menu. */
+  #hybridStatus{color:var(--cream-ink); font-size:14px; margin:0; padding:12px 16px;}
   .img-upload{display:flex; align-items:center; gap:10px; margin-top:6px; flex-wrap:wrap;}
   .img-upload input[type=file]{font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--ink-soft);}
   .img-upload-status{font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--ink-soft);}

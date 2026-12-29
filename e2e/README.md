@@ -128,6 +128,7 @@ failed tests, and the local server's log.
 | `specs/gap-two-people-editing.spec.mjs` | 3 | Two people editing the same order or product: one's own saves in a row never ask; someone else's change is told, with Back to my changes, Load theirs and Save mine anyway, in Edit items (also at 375 px), Shipping information, Edit customer info, Rush, Dates and the product form. |
 | `specs/gap-long-words-fit.spec.mjs` | 4 | One long word in every name: the shop page, cart, confirmation, quote, invoice and design approval never scroll sideways, nothing leaves its card or column, amounts stay on one line and every text has enough contrast, at 375 px and desktop width, with three shop colours; staff's quote page at 375 px. |
 | `specs/gap-orders-readable.spec.mjs` | 2 | Every word on the Orders page (list, all shops, board, an empty search) has at least 4.5:1 against what is behind it, at desktop width and at 375 px. |
+| `specs/gap-connection-readable.spec.mjs` | 3 | Every word on Settings → Website connection has at least 4.5:1 against what is behind it, at desktop width and at 375 px: 31 screens of the desktop program and the website, with made-up answers; and the connection's warning under the menu and its state on the menu. |
 
 None is marked as an expected failure: every test checks behaviour that works.
 

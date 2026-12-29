@@ -2,6 +2,17 @@ OpenDecoDesk keeps orders, production, inventory and the books on your computer.
 
 **Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
 
+## Changes since 2026.12.28.02
+
+- **Website connection can be read:** the words under Settings → Website connection were cream on a white card and could
+  hardly be seen. They are now dark.
+- **Long lists there scroll in their own box,** with a scroll bar that always shows, so **View details** no longer
+  stretches the whole window and **Finish connection** stays below it. When you compare records, the result now stands
+  under the list.
+- "Loading…" and the messages shown when a page can't load are easier to read.
+
+How connecting and syncing work hasn't changed, and this version works with a web shop on 2026.12.28.02 or later.
+
 ## Changes since 2026.12.28.01
 
 - **Website connection** is the new name for Hybrid exchange, under Settings. Moving an existing web shop here now takes

@@ -1,6 +1,6 @@
 // Desktop only. The saved server phase is the authority after every restart
 // or lost reply. The renderer never remembers an approval or a cutover.
-async function renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual}) {
+async function renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual,scrollBox}) {
   const native=window.oddDesktop?.hybridWorkspace;
   if(!native) return false;
   const info=state.paired ? await ask("guideStatus") : {};
@@ -267,8 +267,9 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
     node("p","Backups and records checked. This computer will manage production, inventory and payments.");
     node("p","Online ordering will pause for about "+count(minutes,"minute")+" and reopen after verification.");
     if(r.links?.length) node("strong",count(r.links.length,"quote or proof link")+" will expire. Contact those customers directly.");
-    const details=node("details");
-    node("summary","View details",details);
+    const more=node("details");
+    node("summary","View details",more);
+    const details=scrollBox("Connection details",more);
     for(const item of r.links||[]) node("p",item.customer+" · "+item.kind+" "+item.id,details);
     for(const b of [r.backup,r.webBackup]) if(b) node("p",(b===r.backup?"Desktop":"Website")+" backup · "+new Date(b.at).toLocaleString(),details);
     node("p","Stock sharing "+(s.stock?"on":"off")+" · gift card requests "+(s.gifts?"on":"off"),details);

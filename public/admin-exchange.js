@@ -64,19 +64,26 @@ async function renderExchange_(app,view='home') {
   }
   function compareRecords(op) {
     const report=scrollBox("Comparison");
-    report.setAttribute("aria-live","polite");
+    // Outside the box, so it is in view (and read out) however long the list gets.
+    const outcome=node("p","");
+    outcome.setAttribute("role","status");
     let position=null;
     button("Compare records without making changes",async()=>{
+      outcome.textContent="";
       if(!position) report.replaceChildren();
       const {issues,next}=await ask(op,{position});
+      let first=null;
       for(const item of issues){
         const detail=item.missing ? "Missing on "+item.missing :
           item.changes.map(c=>c.field+" (web "+(c.web??"blank")+", desktop "+(c.desktop??"blank")+")").join(", ");
-        node("p",item.area+" · "+item.ref+" — "+detail,report);
+        const row=node("p",item.area+" · "+item.ref+" — "+detail,report);
+        first=first || row;
       }
-      if(!issues.length) node("p","No differences on this page.",report);
+      if(first) report.scrollTop=first.offsetTop-report.offsetTop;   // the new ones, not the ones already read
       position=next;
-      node("p",next?"Choose Compare again to continue with "+next.area+".":"Comparison complete. A match does not restore missing checkpoints.",report);
+      outcome.textContent=(issues.length?issues.length+(issues.length===1?" difference":" differences"):"No differences")+" on this page. "+
+        (next?"Choose Compare again to continue with "+next.area+".":"Comparison complete. A match does not restore missing checkpoints.");
+      outcome.scrollIntoView?.({block:"nearest"});   // the list that just appeared pushed it down
     });
   }
   function save(name,data) {
@@ -404,7 +411,7 @@ async function renderExchange_(app,view='home') {
         const file=await read(input), data={file,code:code?code.value.trim():""};
         const preview=await ask("preview",data);
         if(preview.duplicate) { node("p","Already imported. Nothing changed.",box); return; }
-        show(box,preview.summary);
+        show(scrollBox("Import preview",box),preview.summary);
         if(preview.summary.planning) return;
         const selections=[];
         for(const src of preview.summary.assignments || []) {
@@ -439,7 +446,7 @@ async function renderExchange_(app,view='home') {
       button("Prepare export",async()=>{
         box.replaceChildren();
         const result=await ask("export",{after:Number(after.value),size:Number(size.value)});
-        show(box,result.summary);
+        show(scrollBox("Export summary",box),result.summary);
         button("Download encrypted file",()=>save("orders-"+result.summary.after+"-"+result.summary.through+".oddexchange",result.file),box);
       });
       page.appendChild(box);

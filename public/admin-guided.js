@@ -229,7 +229,8 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
     await resume();
   } else if(s.conflicts?.length) {
     status.textContent="Your attention is needed";
-    for(const issue of s.conflicts) node("p",issue,panel);
+    const issues=scrollBox("Your attention is needed",panel);
+    for(const issue of s.conflicts) node("p",issue,issues);
     const mapping=[];
     const selected=Object.create(null);
     for(const a of s.assignments||[]) {
@@ -251,7 +252,8 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
     const r=s.report;
     if(!r.ready) {
       status.textContent="Before connecting";
-      for(const item of r.conflicts) node("p",item,panel);
+      const conflicts=scrollBox("Before connecting",panel);
+      for(const item of r.conflicts) node("p",item,conflicts);
       const recheck=async()=>{await ask("guideReport",{recoveryPlan:s.recoveryPlan});await refresh();};
       if(r.conflicts.length && r.conflicts.every(c=>/checkout/i.test(c))) {
         if(s.checkoutId) node("p","Order "+s.checkoutId,panel);

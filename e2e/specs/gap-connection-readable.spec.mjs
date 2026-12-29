@@ -96,83 +96,148 @@ for (const width of [1280, 375]) {
   });
 }
 
-// A long list scrolls in its own box, its bar in view, and what is under it stays on the screen.
-test("long lists scroll in a box of their own, not the whole page", async ({ page }) => {
-  test.slow();   // ten screens, each with a pause between two turns of the wheel
-  const many = Array.from({ length: 60 }, (_, i) => i + 1), long = many.map(i => "Line " + i), now = { is: { state: web } };
-  await answers(page, now);
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await openAdmin(page, "exchange");
-  await page.evaluate(() => {
-    window.oddDesktop = { hybridWorkspace: async () => ({}) };
-    document.getElementById("app").style.paddingBottom = "900px";   // so the page itself could scroll, on every screen
-  });
-  const press = (name) => page.getByRole("button", { name }).click();
-  const show = async (is, view, steps) => {
-    now.is = is;
-    await page.evaluate((v) => { window.scrollTo(0, 0); void window.renderExchange_(document.getElementById("app"), v); }, view);
-    await steps();
-  };
-  const scrolls = async (label) => {
-    const box = page.getByRole("region", { name: label });
-    await expect(box).toBeVisible();
-    const size = await box.evaluate(b => ({ hidden: b.scrollHeight - b.clientHeight, bar: b.offsetWidth - b.clientWidth, sideways: b.scrollWidth - b.clientWidth }));
-    expect(size.hidden, label + ": more than fits").toBeGreaterThan(100);
-    expect(size.bar, label + ": its scroll bar shows").toBe(12);
-    expect(size.sideways, label + ": nothing cut off at the side").toBe(0);
-    await box.hover();
-    const at = await page.evaluate(() => ({ y: window.scrollY, left: document.documentElement.scrollHeight - window.innerHeight - window.scrollY }));
-    expect(at.left, label + ": the page could scroll").toBeGreaterThan(300);
-    await page.mouse.wheel(0, 20000);
-    await expect.poll(() => box.evaluate(b => Math.round(b.scrollHeight - b.clientHeight - b.scrollTop)), label + ": to its end").toBeLessThan(2);
-    await page.waitForTimeout(700);   // a wheel turned again at once still belongs to the first turn
-    await page.mouse.wheel(0, 600);   // past the end: the page stays where it is
-    await page.waitForTimeout(250);
-    expect(await page.evaluate(() => window.scrollY), label + ": the page").toBe(at.y);
-  };
-  const open = (text) => () => page.locator("#app summary", { hasText: text }).click();
+// The card scrolls and the page doesn't, whatever is opened in it: one part, the last one, or all of them.
+for (const [width, height] of [[1280, 900], [375, 700]]) {
+  test(`Website connection at ${width} px: the card scrolls, never the page`, async ({ page }) => {
+    test.slow();   // a dozen screens
+    const many = Array.from({ length: 60 }, (_, i) => i + 1), long = many.map(i => "Line " + i), now = { is: { state: web } };
+    await answers(page, now);
+    await page.setViewportSize({ width, height });
+    await openAdmin(page, "exchange");
+    await page.evaluate(() => { window.oddDesktop = { hybridWorkspace: async () => ({}) }; });
+    const card = page.locator("#app > section.conn-card");
+    const press = (name) => card.getByRole("button", { name }).click();
+    const show = async (is, view, words) => {
+      now.is = is;
+      await page.evaluate((v) => { void window.renderExchange_(document.getElementById("app"), v); }, view);
+      await expect(card).toContainText(words);
+    };
+    const size = () => page.evaluate(() => {
+      const c = document.querySelector("#app > section"), r = c.getBoundingClientRect(), doc = document.scrollingElement;
+      return { page: doc.scrollHeight - window.innerHeight, moved: window.scrollY, inside: r.top >= 0 && r.bottom <= window.innerHeight, bar: c.offsetWidth - c.clientWidth - 2,
+        hidden: c.scrollHeight - c.clientHeight, left: Math.round(c.scrollHeight - c.clientHeight - c.scrollTop), sideways: c.scrollWidth - c.clientWidth,
+        within: [...c.querySelectorAll("*")].filter(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).length };
+    });
+    // `last` is what stands at the very end of the card.
+    const scrolls = async (what, last) => {
+      const at = await size();
+      expect(at, what).toMatchObject({ page: 0, moved: 0, inside: true, bar: 12, sideways: 0, within: 0 });
+      expect(at.hidden, what + ": more than fits").toBeGreaterThan(100);
+      await card.hover();
+      await page.mouse.wheel(0, 40000);
+      await expect.poll(async () => (await size()).left, what + ": to its end").toBeLessThan(2);
+      await expect(last, what).toBeInViewport({ ratio: 0.9 });
+      expect(await size(), what + ": at its end").toMatchObject({ page: 0, moved: 0, inside: true });
+    };
+    const open = (text) => card.locator("summary", { hasText: text }).click();
+    const button = (name) => card.getByRole("button", { name });
 
-  await show(during({ phase: "ready", report: { ...report, links: many.map(i => ({ customer: "Customer " + i, kind: "quote", id: "Q" + i })) } }), "home", open("View details"));
-  await expect(page.getByRole("button", { name: "Finish connection" })).toBeInViewport();
-  await scrolls("Connection details");
-  await show(during({ phase: "practice", conflicts: long }), "home", async () => {});
-  await expect(page.getByRole("button", { name: "Try again" })).toBeInViewport();
-  await scrolls("Your attention is needed");
-  await show(during({ phase: "ready", report: { ready: false, conflicts: long } }), "home", async () => {});
-  await expect(page.getByRole("button", { name: "Try again" })).toBeInViewport();
-  await scrolls("Before connecting");
-  await show({ state: { ...webPaired, deferred: many.map(i => ({ type: "refund", ref: "re_" + i })) } }, "home", open("Stripe events to verify"));
-  await scrolls("Stripe events to verify");
-  await show({ state: { ...paired, receipts: [{ ...paired.receipts[0], summary: JSON.stringify({ ...summary, warnings: long }) }] } }, "history", open("position 12"));
-  await scrolls("Import through position 12");
-  await show({ state: web, info: { proposal: { ...proposal, shops: many.map(i => ({ name: "Club " + i, orgId: "club" + i })) } } }, "home", open("60 online shops"));
-  await scrolls("Online shops");
-  await show({ state: desk, also: { assess: { zone: "UTC", conflicts: long, counts: { orders: 3 }, totals: { salesCents: 1000 } } } }, "manual",
-    async () => { await open("Check before transferring")(); await press("Analyze this installation"); });
-  await scrolls("Analysis");
-  await show({ state: { ...paired, pinned: false }, also: { preview: { summary: { ...summary, warnings: long, packageId: "p1" } } } }, "manual", async () => {
-    await page.getByLabel("Web package").setInputFiles({ name: "orders.oddexchange", mimeType: "application/json", buffer: Buffer.from("{}") });
+    // Three imports: only the last one open, then all of them.
+    const receipt = (n) => ({ ...paired.receipts[0], throughSeq: n, summary: JSON.stringify({ ...summary, warnings: [...long, "End of " + n] }) });
+    const history = { state: { ...paired, receipts: [receipt(31), receipt(32), receipt(33)] } };
+    await show(history, "history", "Latest imports");
+    expect(await size(), "nothing open: no bar, no scrolling").toMatchObject({ page: 0, inside: true, bar: 0, hidden: 0 });
+    await open("position 33");
+    await scrolls("the last import open", card.getByText("End of 33"));
+    await show(history, "history", "Latest imports");
+    for (const n of [31, 32, 33]) await open("position " + n);
+    await scrolls("three imports open", card.getByText("End of 33"));
+    for (const n of [31, 32]) { await card.getByText("End of " + n).scrollIntoViewIfNeeded(); await expect(card.getByText("End of " + n)).toBeInViewport(); }
+    // The keyboard too.
+    await card.focus();
+    await page.keyboard.press("Home");
+    await expect.poll(() => card.evaluate(c => c.scrollTop)).toBe(0);
+    await page.keyboard.press("End");
+    await expect.poll(async () => (await size()).left).toBeLessThan(2);
+
+    await show(during({ phase: "ready", report: { ...report, links: many.map(i => ({ customer: "Customer " + i, kind: "quote", id: "Q" + i })) } }), "home", "Ready to connect");
+    await open("View details");
+    await scrolls("View details", button("Restore previous setup"));
+    await show(during({ phase: "practice", conflicts: long }), "home", "Your attention is needed");
+    await scrolls("a choice to make", button("Cancel"));
+    await show(during({ phase: "ready", report: { ready: false, conflicts: long } }), "home", "Before connecting");
+    await scrolls("before connecting", button("Restore previous setup"));
+    await show({ state: { ...webPaired, deferred: many.map(i => ({ type: "refund", ref: "re_" + i })) } }, "home", "Stripe events to verify");
+    await open("Stripe events to verify");
+    await scrolls("Stripe events", button("Advanced"));
+    await show({ state: web, info: { proposal: { ...proposal, shops: many.map(i => ({ name: "Club " + i, orgId: "club" + i })) } } }, "home", "60 online shops");
+    await open("60 online shops");
+    await scrolls("online shops", button("Cancel"));
+    await show({ state: desk, also: { assess: { zone: "UTC", conflicts: long, counts: { orders: 3 }, totals: { salesCents: 1000 } } } }, "manual", "Check before transferring");
+    await open("Check before transferring");
+    await press("Analyze this installation");
+    await expect(card).toContainText("Line 60");
+    await scrolls("the analysis", button("Prepare pairing file"));
+    await show({ state: { ...paired, pinned: false }, also: { preview: { summary: { ...summary, warnings: long, packageId: "p1" } } } }, "manual", "Import online orders");
+    await card.getByLabel("Web package").setInputFiles({ name: "orders.oddexchange", mimeType: "application/json", buffer: Buffer.from("{}") });
     await press("Preview import");
-  });
-  await scrolls("Import preview");
-  await expect(page.getByRole("region", { name: "Import preview" }).getByRole("button")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Import and record receipt" })).toBeVisible();
-  await show({ state: webPaired, also: { export: { summary: { ...summary, warnings: long }, file: {} } } }, "manual", () => press("Prepare export"));
-  await scrolls("Export summary");
-  await expect(page.getByRole("button", { name: "Download encrypted file" })).toBeVisible();
+    await expect(card).toContainText("Line 60");
+    await scrolls("an import's preview", button("Import and record receipt"));
+    await show({ state: webPaired, also: { export: { summary: { ...summary, warnings: long }, file: {} } } }, "manual", "Export for desktop");
+    await press("Prepare export");
+    await expect(card).toContainText("Line 60");
+    await scrolls("an export", button("Apply receipt and status"));
 
-  // The comparison adds to its list: what came of it stands under the box, and the box moves to the new ones.
-  const compare = (from, next) => ({ compare: { issues: many.map(i => ({ area: "orders", ref: "R" + (from + i), missing: "desktop" })), next } });
-  await show({ state: paired, also: compare(0, { area: "payments" }) }, "advanced", () => press("Compare records"));
-  const outcome = page.getByText("on this page.");
-  await expect(outcome).toHaveText("60 differences on this page. Choose Compare again to continue with payments.");
-  await expect(outcome).toBeInViewport();
-  now.is.also = compare(100, null);
-  await press("Compare records");
-  await expect(outcome).toHaveText("60 differences on this page. Comparison complete. A match does not restore missing checkpoints.");
-  const seen = () => page.getByRole("region", { name: "Comparison" }).evaluate(b => { const t = b.getBoundingClientRect(); return [...b.children].find(p => p.getBoundingClientRect().top >= t.top - 1).textContent; });
-  expect(await seen()).toContain("R101 ");
-  await scrolls("Comparison");
+    // The comparison adds to its list: what came of it stands over the new ones, and both are brought into view.
+    const compare = (from, next) => ({ compare: { issues: many.map(i => ({ area: "orders", ref: "R" + (from + i), missing: "desktop" })), next } });
+    await show({ state: paired, also: compare(0, { area: "payments" }) }, "advanced", "Exchange status");
+    await press("Compare records");
+    const outcome = page.getByText("on this page.");
+    await expect(outcome).toHaveText("60 differences on this page. Choose Compare again to continue with payments.");
+    await expect(outcome).toBeInViewport();
+    await expect(card.getByText("· R1 —")).toBeInViewport();
+    now.is.also = compare(100, null);
+    await press("Compare records");
+    await expect(outcome).toHaveText("60 differences on this page. Comparison complete. A match does not restore missing checkpoints.");
+    await expect(outcome).toBeInViewport();
+    await expect(card.getByText("· R101 —")).toBeInViewport();
+    await scrolls("the comparison", button("Compare records"));
+  });
+}
+
+// Everything that can stand between the menu and the card at once, on a small phone and a low window: the wheel turned
+// over the card reaches its end, and the bars keep their width.
+for (const [width, height, held] of [[1280, 800, true], [375, 700, true], [375, 553, false], [700, 300, false]]) {
+  test(`Website connection under the notice bars, ${width} by ${height}: the wheel reaches everything`, async ({ page }) => {
+    const long = Array.from({ length: 60 }, (_, i) => "Line " + (i + 1));
+    const now = { is: { state: { ...paired, health: { warning: "The website hasn't been in touch for 24 hours." }, receipts: [{ ...paired.receipts[0], summary: JSON.stringify({ ...summary, warnings: long }) }] } } };
+    await answers(page, now, "web");
+    await page.setViewportSize({ width, height });
+    await openAdmin(page, "exchange");
+    await expect(page.locator("#hybridStatus")).toBeVisible();
+    await page.evaluate(() => { (0, eval)('adminWebUpdate = { version: "2099.1.1" }; adminWebUpdateBanner_()'); });
+    const card = page.locator("#app > section.conn-card"), bar = page.locator("#webUpdateNote");
+    await expect(bar).toBeVisible();
+    expect(await bar.evaluate(b => Math.round(Math.min(1180, b.parentElement.clientWidth - parseFloat(getComputedStyle(b.parentElement).paddingLeft) * 2) - b.offsetWidth)), "the bar's width").toBe(0);
+    expect(await page.evaluate(() => getComputedStyle(document.body).minHeight), "the window's height, not a phone's toolbar-less one").toBe(height < 480 ? height + "px" : "0px");
+    await card.getByRole("button", { name: "Sync history" }).click();
+    await expect(card).toBeFocused();
+    await card.locator("summary").click();
+    expect(await card.evaluate(c => c.clientHeight)).toBeGreaterThan(240);
+    if (held) expect(await page.evaluate(() => document.scrollingElement.scrollHeight - window.innerHeight)).toBe(0);
+    const at = await card.evaluate(c => { const r = c.getBoundingClientRect(); return { x: r.left + 40, y: (r.top + Math.min(r.bottom, window.innerHeight)) / 2 }; });
+    await page.mouse.move(at.x, at.y);
+    for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, 40000); await page.waitForTimeout(700); }   // a turn that follows at once belongs to the one before
+    await expect(card.getByText("Line 60")).toBeInViewport({ ratio: 0.9 });
+    expect(await card.evaluate(c => Math.round(c.getBoundingClientRect().bottom - window.innerHeight)), "the card's end").toBeLessThanOrEqual(0);
+  });
+}
+
+// The page is held to the window for this screen only, and never on paper.
+test("other pages still scroll, and the whole card prints", async ({ page }) => {
+  const long = Array.from({ length: 60 }, (_, i) => "Line " + (i + 1));
+  await answers(page, { is: { state: { ...paired, receipts: [{ ...paired.receipts[0], summary: JSON.stringify({ ...summary, warnings: long }) }] } } });
+  await openAdmin(page, "exchange");
+  const card = page.locator("#app > section.conn-card"), hidden = () => card.evaluate(c => c.scrollHeight - c.clientHeight);
+  await card.getByRole("button", { name: "Sync history" }).click();
+  await card.locator("summary").click();
+  expect(await hidden()).toBeGreaterThan(100);
+  await page.emulateMedia({ media: "print" });
+  expect(await hidden()).toBe(0);
+  await page.emulateMedia({ media: "screen" });
+  await page.evaluate(() => { location.hash = "#settings"; });
+  await expect(card).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).display)).toBe("block");
 });
 
 test("the connection's warning under the menu, and its state on the menu, can be read", async ({ page }) => {

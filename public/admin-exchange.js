@@ -1,9 +1,18 @@
 // Loaded on demand, in the same admin workspace in both editions.
 async function renderExchange_(app,view='home') {
   const page = document.createElement("section");
+  // The card scrolls, not the page: it is never taller than the window, and whatever is opened in it, one part or
+  // several, scrolls together under one bar (admin.css .conn-card). Nothing inside it scrolls by itself.
+  page.className="conn-card";
+  page.tabIndex=0;   // the arrow keys scroll it
+  page.setAttribute("aria-labelledby","connTitle");
+  // Going from one of its screens to the next: the keyboard goes on scrolling the card, unless the focus is elsewhere.
+  const goesOn=app.firstElementChild?.classList.contains("conn-card") &&
+    (!document.activeElement || document.activeElement===document.body || app.contains(document.activeElement));
   // The card sets its own text color: the page behind it is dark, and its text is cream.
-  page.style.cssText = "max-width:650px;margin:24px auto;padding:clamp(16px,3vw,28px);background:white;color:var(--ink,#232323);border:1px solid var(--line,#ddd);border-radius:12px;line-height:1.5;overflow-wrap:anywhere";
+  page.style.cssText = "max-width:650px;margin:24px auto;box-sizing:border-box;padding:clamp(16px,3vw,28px);background:white;color:var(--ink,#232323);border:1px solid var(--line,#ddd);border-radius:12px;line-height:1.5;overflow-wrap:anywhere";
   app.replaceChildren(page);
+  if(goesOn) page.focus({preventScroll:true});
   const ask = (op, fields={}) => adminApi_({action:"hybridExchange",op,...fields});
   function node(tag, text, parent=page) {
     const el=document.createElement(tag);
@@ -18,16 +27,8 @@ async function renderExchange_(app,view='home') {
     if(value!=null) el.value=value;
     return el;
   }
-  // A list that can get long scrolls in a box of its own, with its scroll bar in view, so the buttons under it stay put.
-  function scrollBox(label,parent) {
-    const box=node("div",null,parent);
-    box.className="conn-scroll";
-    box.tabIndex=0;   // the arrow keys scroll it
-    box.setAttribute("role","region");
-    box.setAttribute("aria-label",label);
-    return box;
-  }
   const title=node("h1","Website connection");
+  title.id="connTitle";
   const status=node("p","Checking this installation…");
   status.setAttribute("role","status");
   const message=node("p","");
@@ -63,27 +64,26 @@ async function renderExchange_(app,view='home') {
     return b;
   }
   function compareRecords(op) {
-    const report=scrollBox("Comparison");
-    // Outside the box, so it is in view (and read out) however long the list gets.
-    const outcome=node("p","");
+    const report=node("div");
+    // What came of it stands above the differences it is about, and is brought into view with them.
+    const outcome=node("p","",report);
     outcome.setAttribute("role","status");
+    outcome.style.scrollMargin="80px 0";   // clear of the menu, where the page scrolls
     let position=null;
     button("Compare records without making changes",async()=>{
       outcome.textContent="";
-      if(!position) report.replaceChildren();
+      if(position) report.append(outcome);   // under the ones already read
+      else report.replaceChildren(outcome);
       const {issues,next}=await ask(op,{position});
-      let first=null;
       for(const item of issues){
         const detail=item.missing ? "Missing on "+item.missing :
           item.changes.map(c=>c.field+" (web "+(c.web??"blank")+", desktop "+(c.desktop??"blank")+")").join(", ");
-        const row=node("p",item.area+" · "+item.ref+" — "+detail,report);
-        first=first || row;
+        node("p",item.area+" · "+item.ref+" — "+detail,report);
       }
-      if(first) report.scrollTop=first.offsetTop-report.offsetTop;   // the new ones, not the ones already read
       position=next;
       outcome.textContent=(issues.length?issues.length+(issues.length===1?" difference":" differences"):"No differences")+" on this page. "+
         (next?"Choose Compare again to continue with "+next.area+".":"Comparison complete. A match does not restore missing checkpoints.");
-      outcome.scrollIntoView?.({block:"nearest"});   // the list that just appeared pushed it down
+      outcome.scrollIntoView?.({block:issues.length?"start":"nearest"});
     });
   }
   function save(name,data) {
@@ -151,9 +151,9 @@ async function renderExchange_(app,view='home') {
     status.textContent="";
     const hasGuide=desktop && typeof renderHybridGuide_==="function";
     if(hasGuide && view==="home" && !state.revoked &&
-        await renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual,scrollBox})) return;
+        await renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual})) return;
     if(!desktop && view==="home" && typeof renderHybridApproval_==="function" &&
-       await renderHybridApproval_({node,button,ask,page,app,state,scrollBox})) return;
+       await renderHybridApproval_({node,button,ask,page,app,state})) return;
     if(state.guided) {
       status.textContent="Online ordering is paused. Finish connecting on the approved computer.";
       if(h.warning) node("p",h.warning).setAttribute("role","alert");
@@ -195,7 +195,7 @@ async function renderExchange_(app,view='home') {
       title.textContent="Advanced";
       openManual();
       if(desktop && typeof renderHybridApproval_==="function")
-        await renderHybridApproval_({node,button,ask,page,app,state,scrollBox});
+        await renderHybridApproval_({node,button,ask,page,app,state});
       if(typeof renderHybridHealth_==="function") await renderHybridHealth_(state,node,button,ask,app);
       if(desktop && state.remoteUrl) compareRecords("compare");
       if(!desktop) renderRevoke();
@@ -226,9 +226,8 @@ async function renderExchange_(app,view='home') {
     if(state.deferred?.length) {
       const events=node("details");
       node("summary","Stripe events to verify ("+state.deferred.length+")",events);
-      const box=scrollBox("Stripe events to verify",events);
-      node("p","Compare refunds and payouts with the desktop ledger. Resend missing events from Stripe.",box);
-      for(const event of state.deferred) node("p",[event.type,event.ref,event.eventId].filter(Boolean).join(" · "),box);
+      node("p","Compare refunds and payouts with the desktop ledger. Resend missing events from Stripe.",events);
+      for(const event of state.deferred) node("p",[event.type,event.ref,event.eventId].filter(Boolean).join(" · "),events);
     }
     if(desktop) {
       if(state.minutes && !h.restoredAt) renderSync(state);
@@ -262,7 +261,7 @@ async function renderExchange_(app,view='home') {
     for(const receipt of state.receipts) {
       const detail=node("details");
       node("summary",receipt.importedAt+" · "+receipt.actor+" · position "+receipt.throughSeq,detail);
-      show(scrollBox("Import through position "+receipt.throughSeq,detail),JSON.parse(receipt.summary));
+      show(node("div",null,detail),JSON.parse(receipt.summary));
     }
   }
   function renderChange() {
@@ -339,7 +338,7 @@ async function renderExchange_(app,view='home') {
     if(!state.paired) {
       const checks=node("details");
       node("summary","Check before transferring",checks);
-      const analysis=scrollBox("Analysis",checks);
+      const analysis=node("div",null,checks);
       button("Analyze this installation",async()=>{
         const summary=await ask("assess");
         analysis.replaceChildren();
@@ -411,7 +410,7 @@ async function renderExchange_(app,view='home') {
         const file=await read(input), data={file,code:code?code.value.trim():""};
         const preview=await ask("preview",data);
         if(preview.duplicate) { node("p","Already imported. Nothing changed.",box); return; }
-        show(scrollBox("Import preview",box),preview.summary);
+        show(node("div",null,box),preview.summary);
         if(preview.summary.planning) return;
         const selections=[];
         for(const src of preview.summary.assignments || []) {
@@ -446,7 +445,7 @@ async function renderExchange_(app,view='home') {
       button("Prepare export",async()=>{
         box.replaceChildren();
         const result=await ask("export",{after:Number(after.value),size:Number(size.value)});
-        show(scrollBox("Export summary",box),result.summary);
+        show(node("div",null,box),result.summary);
         button("Download encrypted file",()=>save("orders-"+result.summary.after+"-"+result.summary.through+".oddexchange",result.file),box);
       });
       page.appendChild(box);
@@ -461,8 +460,8 @@ async function renderExchange_(app,view='home') {
   }
 }
 
-// Installed once with the on-demand script. Only the live, idle summary reacts.
+// Installed once with the on-demand script. Only the live, idle summary reacts, and never while a part of it is open.
 if(typeof window!=="undefined") window.addEventListener("odd-sync-checked",()=>{
   const summary=document.querySelector('[data-connection-summary="true"]');
-  if(summary && !summary.querySelector("button:disabled")) void renderExchange_(summary.parentElement);
+  if(summary && !summary.querySelector("button:disabled,details[open]")) void renderExchange_(summary.parentElement);
 });

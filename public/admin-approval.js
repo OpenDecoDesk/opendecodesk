@@ -1,6 +1,6 @@
 // Browser-only approval for a one-time migration. The desktop link is public material.
 // Clear it from the address bar as soon as the authenticated administrator opens it.
-async function renderHybridApproval_({node,button,ask,page,app,state,scrollBox}) {
+async function renderHybridApproval_({node,button,ask,page,app,state}) {
   const url=new URL(location.href);
   const replace=url.searchParams.get("oddReplace");
   const token=replace || url.searchParams.get("oddApproval");
@@ -128,7 +128,7 @@ async function renderHybridApproval_({node,button,ask,page,app,state,scrollBox})
     "This computer can read records, pause orders and transfer all shops.",box);
   const list=node("details",null,box);
   node("summary",p.shops.length+" online "+(p.shops.length===1?"shop":"shops"),list);
-  const shops=node("ul",null,scrollBox("Online shops",list));
+  const shops=node("ul",null,list);
   for(const shop of p.shops) node("li",shop.name+" ("+shop.orgId+")",shops);
   if (!p.shops.length) node("p","This website has no shops yet.",box);
   node("p","Approve by "+new Date(p.expires).toLocaleTimeString()+". Setup access ends after connection or 48 hours.",list);

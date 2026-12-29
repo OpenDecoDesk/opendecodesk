@@ -76,8 +76,8 @@ failed tests, and the local server's log.
    authenticator's codes itself (`e2e/lib/totp.mjs`, RFC 6238 with node's crypto). Every user's signed-in
    browser is saved in `e2e/.auth/<role>.json`, and the generated passwords, TOTP key and recovery codes in
    `e2e/.auth/credentials.json`. Both are git-ignored and only belong to the install they were made on.
-   Then one shop is made (`e2e/setup/first-shop.mjs`, the `shop` project): the menu bar's Shop picker is hidden while
-   there is only one, and the specs look for their own shop on it.
+   The `shop` project (`e2e/setup/first-shop.mjs`) creates a sample shop if no shop ID starts with `zzsetup`.
+   Retries and reused installs keep that shop. The Shop picker appears when a spec adds its own shop.
 3. **The specs** (`e2e/specs/`, the `chromium` project) run as the owner by default. `as("staff")` etc. open
    another user's browser, `as(null)` a signed-out one. The data a test needs before it opens a page (a shop,
    products, an order) is made with the owner's signed-in session, through the same `/api/orders` requests the
@@ -107,7 +107,7 @@ failed tests, and the local server's log.
 | File | Tests | Covers |
 |---|---|---|
 | `setup/first-run.setup.mjs` | 8 | Setup passphrase, Finish setting up, the passphrase stops working, owner sign-in, a custom Read only role (made through the owner's session), users of every role with temporary passwords, the first sign-in password change, turning on two-step sign-in. |
-| `setup/first-shop.mjs` | 1 | A shop made before the specs, if the install has none of its own. |
+| `setup/first-shop.mjs` | 1 | Checks that exactly one shop ID starts with `zzsetup`, creating the sample shop if needed. |
 | `specs/auth.spec.mjs` | 17 | + Add role under Roles and permissions; Wrong password and unknown email, sign out (the server forgets the session), two-step sign-in with a wrong and a right code, a recovery code works once, the sign-in rate limit, a session ended elsewhere (the next save asks to sign in and still goes through), reload after the session ended, Sign out everywhere, Change password, what Production, Back office, Manager and Read only see and what the server refuses them, no changing your own role, a role change, disabling and enabling a user, resetting a password. |
 | `specs/shops.spec.mjs` | 9 | The New shop setup wizard (name, decoration, delivery, payment, deadline, look), turning a quick blank into a product with an uploaded graphic, Go live and Publish, the shop at its own address, Shop settings as a draft with Preview, the Live / Coming soon switch, Back office has no shop setup or Publish. |
 | `specs/catalog.spec.mjs` | 10 | Product categories, the product form (validation, a flat-price product, an uploaded picture that loads back, a personalised product), drafts until Publish, personalisation in the cart, a price change stays a draft until Publish, hiding a product, Read only can't change products. |

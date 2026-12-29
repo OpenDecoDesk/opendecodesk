@@ -69,7 +69,7 @@ const answers = async (page, now, side) => {
     if (s.fail) return no(s.fail);
     if (body.op === "guideNext" && s.next) return no(s.next);
     if (["guideNext", "guidePractice", "approvalPoll"].includes(body.op)) return;   // still working: never answered
-    const data = { status: s.state, guideStatus: s.guide || {}, approvalInfo: s.info || {}, approvalReplaceStatus: {} }[body.op];
+    const data = { status: s.state, guideStatus: s.guide || {}, approvalInfo: s.info || {}, approvalReplaceStatus: {}, ...s.also }[body.op];
     return data ? route.fulfill({ json: { status: "ok", ...data } }) : no("Not answered in this test: " + body.op);
   });
 };
@@ -96,18 +96,24 @@ for (const width of [1280, 375]) {
   });
 }
 
-// A long list scrolls in its own box, its bar in view, and the button under it stays on the screen.
-test("long details scroll in a box of their own, not the whole page", async ({ page }) => {
-  const many = Array.from({ length: 60 }, (_, i) => i + 1);
-  const now = { is: during({ phase: "ready", report: { ...report, links: many.map(i => ({ customer: "Customer " + i, kind: "quote", id: "Q" + i })) } }) };
+// A long list scrolls in its own box, its bar in view, and what is under it stays on the screen.
+test("long lists scroll in a box of their own, not the whole page", async ({ page }) => {
+  test.slow();   // ten screens, each with a pause between two turns of the wheel
+  const many = Array.from({ length: 60 }, (_, i) => i + 1), long = many.map(i => "Line " + i), now = { is: { state: web } };
   await answers(page, now);
   await page.setViewportSize({ width: 1280, height: 900 });
   await openAdmin(page, "exchange");
-  await page.evaluate(() => { window.oddDesktop = { hybridWorkspace: async () => ({}) }; });
-  const open = async (summaryText, label, is, view = "home") => {
-    if (is) now.is = is;
-    await page.evaluate((v) => { void window.renderExchange_(document.getElementById("app"), v); }, view);
-    await page.locator("#app summary", { hasText: summaryText }).click();
+  await page.evaluate(() => {
+    window.oddDesktop = { hybridWorkspace: async () => ({}) };
+    document.getElementById("app").style.paddingBottom = "900px";   // so the page itself could scroll, on every screen
+  });
+  const press = (name) => page.getByRole("button", { name }).click();
+  const show = async (is, view, steps) => {
+    now.is = is;
+    await page.evaluate((v) => { window.scrollTo(0, 0); void window.renderExchange_(document.getElementById("app"), v); }, view);
+    await steps();
+  };
+  const scrolls = async (label) => {
     const box = page.getByRole("region", { name: label });
     await expect(box).toBeVisible();
     const size = await box.evaluate(b => ({ hidden: b.scrollHeight - b.clientHeight, bar: b.offsetWidth - b.clientWidth, sideways: b.scrollWidth - b.clientWidth }));
@@ -115,17 +121,58 @@ test("long details scroll in a box of their own, not the whole page", async ({ p
     expect(size.bar, label + ": its scroll bar shows").toBe(12);
     expect(size.sideways, label + ": nothing cut off at the side").toBe(0);
     await box.hover();
+    const at = await page.evaluate(() => ({ y: window.scrollY, left: document.documentElement.scrollHeight - window.innerHeight - window.scrollY }));
+    expect(at.left, label + ": the page could scroll").toBeGreaterThan(300);
     await page.mouse.wheel(0, 20000);
     await expect.poll(() => box.evaluate(b => Math.round(b.scrollHeight - b.clientHeight - b.scrollTop)), label + ": to its end").toBeLessThan(2);
+    await page.waitForTimeout(700);   // a wheel turned again at once still belongs to the first turn
     await page.mouse.wheel(0, 600);   // past the end: the page stays where it is
-    await page.waitForTimeout(200);
-    expect(await page.evaluate(() => window.scrollY), label + ": the page").toBe(0);
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(() => window.scrollY), label + ": the page").toBe(at.y);
   };
-  await open("View details", "Connection details");
+  const open = (text) => () => page.locator("#app summary", { hasText: text }).click();
+
+  await show(during({ phase: "ready", report: { ...report, links: many.map(i => ({ customer: "Customer " + i, kind: "quote", id: "Q" + i })) } }), "home", open("View details"));
   await expect(page.getByRole("button", { name: "Finish connection" })).toBeInViewport();
-  await open("Stripe events to verify", "Stripe events to verify", { state: { ...webPaired, deferred: many.map(i => ({ type: "refund", ref: "re_" + i })) } });
-  await open("position 12", "Import through position 12", { state: { ...paired, receipts: [{ ...paired.receipts[0], summary: JSON.stringify({ ...summary, warnings: many.map(i => "Warning " + i) }) }] } }, "history");
-  await open("60 online shops", "Online shops", { state: web, info: { proposal: { ...proposal, shops: many.map(i => ({ name: "Club " + i, orgId: "club" + i })) } } });
+  await scrolls("Connection details");
+  await show(during({ phase: "practice", conflicts: long }), "home", async () => {});
+  await expect(page.getByRole("button", { name: "Try again" })).toBeInViewport();
+  await scrolls("Your attention is needed");
+  await show(during({ phase: "ready", report: { ready: false, conflicts: long } }), "home", async () => {});
+  await expect(page.getByRole("button", { name: "Try again" })).toBeInViewport();
+  await scrolls("Before connecting");
+  await show({ state: { ...webPaired, deferred: many.map(i => ({ type: "refund", ref: "re_" + i })) } }, "home", open("Stripe events to verify"));
+  await scrolls("Stripe events to verify");
+  await show({ state: { ...paired, receipts: [{ ...paired.receipts[0], summary: JSON.stringify({ ...summary, warnings: long }) }] } }, "history", open("position 12"));
+  await scrolls("Import through position 12");
+  await show({ state: web, info: { proposal: { ...proposal, shops: many.map(i => ({ name: "Club " + i, orgId: "club" + i })) } } }, "home", open("60 online shops"));
+  await scrolls("Online shops");
+  await show({ state: desk, also: { assess: { zone: "UTC", conflicts: long, counts: { orders: 3 }, totals: { salesCents: 1000 } } } }, "manual",
+    async () => { await open("Check before transferring")(); await press("Analyze this installation"); });
+  await scrolls("Analysis");
+  await show({ state: { ...paired, pinned: false }, also: { preview: { summary: { ...summary, warnings: long, packageId: "p1" } } } }, "manual", async () => {
+    await page.getByLabel("Web package").setInputFiles({ name: "orders.oddexchange", mimeType: "application/json", buffer: Buffer.from("{}") });
+    await press("Preview import");
+  });
+  await scrolls("Import preview");
+  await expect(page.getByRole("region", { name: "Import preview" }).getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Import and record receipt" })).toBeVisible();
+  await show({ state: webPaired, also: { export: { summary: { ...summary, warnings: long }, file: {} } } }, "manual", () => press("Prepare export"));
+  await scrolls("Export summary");
+  await expect(page.getByRole("button", { name: "Download encrypted file" })).toBeVisible();
+
+  // The comparison adds to its list: what came of it stands under the box, and the box moves to the new ones.
+  const compare = (from, next) => ({ compare: { issues: many.map(i => ({ area: "orders", ref: "R" + (from + i), missing: "desktop" })), next } });
+  await show({ state: paired, also: compare(0, { area: "payments" }) }, "advanced", () => press("Compare records"));
+  const outcome = page.getByText("on this page.");
+  await expect(outcome).toHaveText("60 differences on this page. Choose Compare again to continue with payments.");
+  await expect(outcome).toBeInViewport();
+  now.is.also = compare(100, null);
+  await press("Compare records");
+  await expect(outcome).toHaveText("60 differences on this page. Comparison complete. A match does not restore missing checkpoints.");
+  const seen = () => page.getByRole("region", { name: "Comparison" }).evaluate(b => { const t = b.getBoundingClientRect(); return [...b.children].find(p => p.getBoundingClientRect().top >= t.top - 1).textContent; });
+  expect(await seen()).toContain("R101 ");
+  await scrolls("Comparison");
 });
 
 test("the connection's warning under the menu, and its state on the menu, can be read", async ({ page }) => {

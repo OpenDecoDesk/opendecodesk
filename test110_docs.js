@@ -235,8 +235,9 @@ ok("the test workflow runs the scan in strict mode", /scan-private\.sh --strict/
     /^    timeout-minutes: 30\b/m.test(e2e) && /^      fail-fast: false$/m.test(e2e) && /^      - run: npm ci\b/m.test(e2e) && /^      - run: npx playwright install --with-deps chromium\b/m.test(e2e) &&
     /^          set -f .*\n          npm run e2e -- \$E2E_ARGS\n        env:\n(?:          .*\n)*?          E2E_WORKERS: "1"/m.test(e2e) && /^          E2E_ALONE: \$\{\{ matrix\.alone \}\}$/m.test(e2e) && /^          CI: "1"/m.test(e2e) &&
     e2e.indexOf("npm ci") < e2e.indexOf("playwright install") && e2e.indexOf("playwright install") < e2e.indexOf("npm run e2e"));
-  ok("…where the run-alone specs wait only for the setup, one at a time", /^const ALONE_ONLY = process\.env\.E2E_ALONE === "1";$/m.test(read("e2e/playwright.config.mjs")) &&
-    /dependencies: ALONE_ONLY \? \["setup"\] : /.test(read("e2e/playwright.config.mjs")) && /workers: ALONE_ONLY \? 1 : /.test(read("e2e/playwright.config.mjs")));
+  ok("…where the run-alone specs wait only for the setup and its first shop, one at a time", /^const ALONE_ONLY = process\.env\.E2E_ALONE === "1";$/m.test(read("e2e/playwright.config.mjs")) &&
+    /dependencies: ALONE_ONLY \? \["shop"\] : /.test(read("e2e/playwright.config.mjs")) &&
+    /name: "shop", testMatch: [^,]+, dependencies: \["setup"\]/.test(read("e2e/playwright.config.mjs")) && /workers: ALONE_ONLY \? 1 : /.test(read("e2e/playwright.config.mjs")));
   ok("…on the same Node as the test job", (unit.match(/node-version: (\S+)/) || [])[1] === "22" && (e2e.match(/node-version: (\S+)/) || [])[1] === "22");
   ok("…and when it fails it keeps the report and the traces as an artifact", /- uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\n        if: failure\(\)\n/.test(e2e) &&
     /e2e\/\.report\n/.test(e2e) && /e2e\/\.results\n/.test(e2e) && /e2e-state\/wrangler-dev\.log\n/.test(e2e) && /include-hidden-files: true/.test(e2e));

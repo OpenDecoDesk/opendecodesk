@@ -50,11 +50,13 @@ export default defineConfig({
     // First run of the new install, through the real pages: the setup passphrase, the owner's account,
     // the users of every role, two-step sign-in. Saves each user's signed-in browser state in e2e/.auth/.
     { name: "setup", testMatch: /setup[\\/].*\.setup\.mjs$/, use: { ...devices["Desktop Chrome"] } },
+    // Then a shop, so that no spec's own shop is the install's only one (see the file).
+    { name: "shop", testMatch: /setup[\\/]first-shop\.mjs$/, dependencies: ["setup"], use: { ...devices["Desktop Chrome"] } },
     {
       name: "chromium",
       testMatch: /specs[\\/].*\.spec\.mjs$/,
       testIgnore: AFTER_SPECS,
-      dependencies: ["setup"],
+      dependencies: ["shop"],
       use: { ...devices["Desktop Chrome"], storageState: path.join(here, ".auth", "owner.json") },
     },
     // The specs in ALONE, each its own project, each waiting for the one before it, and on one worker: with
@@ -63,7 +65,7 @@ export default defineConfig({
       name: "alone-" + name,
       workers: 1,
       testMatch: ALONE_RE(name),
-      dependencies: ALONE_ONLY ? ["setup"] : [i === 0 ? "chromium" : "alone-" + ALONE[i - 1]],
+      dependencies: ALONE_ONLY ? ["shop"] : [i === 0 ? "chromium" : "alone-" + ALONE[i - 1]],
       use: { ...devices["Desktop Chrome"], storageState: path.join(here, ".auth", "owner.json") },
     })),
   ],

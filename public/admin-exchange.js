@@ -1,7 +1,8 @@
 // Loaded on demand, in the same admin workspace in both editions.
 async function renderExchange_(app,view='home') {
   const page = document.createElement("section");
-  page.style.cssText = "max-width:650px;margin:24px auto;padding:clamp(16px,3vw,28px);background:white;border:1px solid var(--line,#ddd);border-radius:12px;line-height:1.5;overflow-wrap:anywhere";
+  // The card sets its own text color: the page behind it is dark, and its text is cream.
+  page.style.cssText = "max-width:650px;margin:24px auto;padding:clamp(16px,3vw,28px);background:white;color:var(--ink,#232323);border:1px solid var(--line,#ddd);border-radius:12px;line-height:1.5;overflow-wrap:anywhere";
   app.replaceChildren(page);
   const ask = (op, fields={}) => adminApi_({action:"hybridExchange",op,...fields});
   function node(tag, text, parent=page) {

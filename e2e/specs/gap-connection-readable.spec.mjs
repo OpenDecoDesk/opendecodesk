@@ -6,6 +6,9 @@
 import { test, expect, openAdmin, ADMIN } from "../fixtures.mjs";
 import { faintText } from "../lib/contrast.mjs";
 
+// Playwright hides every scroll bar in a headless browser; one test here is about them.
+test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+
 const NOW = new Date().toISOString(), LATER = Date.now() + 3600_000, SITE = "https://shop.example.test";
 const web = { side: "web", health: {} }, desk = { side: "desktop", health: {}, minutes: 0 };
 const summary = { through: 12, after: 0, shops: 1, products: 2, orders: 3, payments: 4, files: 5, totals: { salesCents: 1000 }, warnings: ["Check the totals."], more: true };
@@ -92,6 +95,38 @@ for (const width of [1280, 375]) {
     }
   });
 }
+
+// A long list scrolls in its own box, its bar in view, and the button under it stays on the screen.
+test("long details scroll in a box of their own, not the whole page", async ({ page }) => {
+  const many = Array.from({ length: 60 }, (_, i) => i + 1);
+  const now = { is: during({ phase: "ready", report: { ...report, links: many.map(i => ({ customer: "Customer " + i, kind: "quote", id: "Q" + i })) } }) };
+  await answers(page, now);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openAdmin(page, "exchange");
+  await page.evaluate(() => { window.oddDesktop = { hybridWorkspace: async () => ({}) }; });
+  const open = async (summaryText, label, is, view = "home") => {
+    if (is) now.is = is;
+    await page.evaluate((v) => { void window.renderExchange_(document.getElementById("app"), v); }, view);
+    await page.locator("#app summary", { hasText: summaryText }).click();
+    const box = page.getByRole("region", { name: label });
+    await expect(box).toBeVisible();
+    const size = await box.evaluate(b => ({ hidden: b.scrollHeight - b.clientHeight, bar: b.offsetWidth - b.clientWidth, sideways: b.scrollWidth - b.clientWidth }));
+    expect(size.hidden, label + ": more than fits").toBeGreaterThan(100);
+    expect(size.bar, label + ": its scroll bar shows").toBe(12);
+    expect(size.sideways, label + ": nothing cut off at the side").toBe(0);
+    await box.hover();
+    await page.mouse.wheel(0, 20000);
+    await expect.poll(() => box.evaluate(b => Math.round(b.scrollHeight - b.clientHeight - b.scrollTop)), label + ": to its end").toBeLessThan(2);
+    await page.mouse.wheel(0, 600);   // past the end: the page stays where it is
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => window.scrollY), label + ": the page").toBe(0);
+  };
+  await open("View details", "Connection details");
+  await expect(page.getByRole("button", { name: "Finish connection" })).toBeInViewport();
+  await open("Stripe events to verify", "Stripe events to verify", { state: { ...webPaired, deferred: many.map(i => ({ type: "refund", ref: "re_" + i })) } });
+  await open("position 12", "Import through position 12", { state: { ...paired, receipts: [{ ...paired.receipts[0], summary: JSON.stringify({ ...summary, warnings: many.map(i => "Warning " + i) }) }] } }, "history");
+  await open("60 online shops", "Online shops", { state: web, info: { proposal: { ...proposal, shops: many.map(i => ({ name: "Club " + i, orgId: "club" + i })) } } });
+});
 
 test("the connection's warning under the menu, and its state on the menu, can be read", async ({ page }) => {
   await answers(page, { is: { state: { ...webPaired, health: { warning: "The desktop hasn't been in touch for 24 hours." } } } }, "web");

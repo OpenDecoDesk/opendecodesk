@@ -18,6 +18,15 @@ async function renderExchange_(app,view='home') {
     if(value!=null) el.value=value;
     return el;
   }
+  // A list that can get long scrolls in a box of its own, with its scroll bar in view, so the buttons under it stay put.
+  function scrollBox(label,parent) {
+    const box=node("div",null,parent);
+    box.className="conn-scroll";
+    box.tabIndex=0;   // the arrow keys scroll it
+    box.setAttribute("role","region");
+    box.setAttribute("aria-label",label);
+    return box;
+  }
   const title=node("h1","Website connection");
   const status=node("p","Checking this installation…");
   status.setAttribute("role","status");
@@ -54,7 +63,7 @@ async function renderExchange_(app,view='home') {
     return b;
   }
   function compareRecords(op) {
-    const report=node("div");
+    const report=scrollBox("Comparison");
     report.setAttribute("aria-live","polite");
     let position=null;
     button("Compare records without making changes",async()=>{
@@ -135,9 +144,9 @@ async function renderExchange_(app,view='home') {
     status.textContent="";
     const hasGuide=desktop && typeof renderHybridGuide_==="function";
     if(hasGuide && view==="home" && !state.revoked &&
-        await renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual})) return;
+        await renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual,scrollBox})) return;
     if(!desktop && view==="home" && typeof renderHybridApproval_==="function" &&
-       await renderHybridApproval_({node,button,ask,page,app,state})) return;
+       await renderHybridApproval_({node,button,ask,page,app,state,scrollBox})) return;
     if(state.guided) {
       status.textContent="Online ordering is paused. Finish connecting on the approved computer.";
       if(h.warning) node("p",h.warning).setAttribute("role","alert");
@@ -179,7 +188,7 @@ async function renderExchange_(app,view='home') {
       title.textContent="Advanced";
       openManual();
       if(desktop && typeof renderHybridApproval_==="function")
-        await renderHybridApproval_({node,button,ask,page,app,state});
+        await renderHybridApproval_({node,button,ask,page,app,state,scrollBox});
       if(typeof renderHybridHealth_==="function") await renderHybridHealth_(state,node,button,ask,app);
       if(desktop && state.remoteUrl) compareRecords("compare");
       if(!desktop) renderRevoke();
@@ -208,8 +217,9 @@ async function renderExchange_(app,view='home') {
     if(h.restoredAt) button("Review restored backup",()=>navigate("advanced"));
     if(state.historyWarning) renderRecovery(state);
     if(state.deferred?.length) {
-      const box=node("details");
-      node("summary","Stripe events to verify ("+state.deferred.length+")",box);
+      const events=node("details");
+      node("summary","Stripe events to verify ("+state.deferred.length+")",events);
+      const box=scrollBox("Stripe events to verify",events);
       node("p","Compare refunds and payouts with the desktop ledger. Resend missing events from Stripe.",box);
       for(const event of state.deferred) node("p",[event.type,event.ref,event.eventId].filter(Boolean).join(" · "),box);
     }
@@ -245,7 +255,7 @@ async function renderExchange_(app,view='home') {
     for(const receipt of state.receipts) {
       const detail=node("details");
       node("summary",receipt.importedAt+" · "+receipt.actor+" · position "+receipt.throughSeq,detail);
-      show(detail,JSON.parse(receipt.summary));
+      show(scrollBox("Import through position "+receipt.throughSeq,detail),JSON.parse(receipt.summary));
     }
   }
   function renderChange() {
@@ -322,7 +332,7 @@ async function renderExchange_(app,view='home') {
     if(!state.paired) {
       const checks=node("details");
       node("summary","Check before transferring",checks);
-      const analysis=node("div",null,checks);
+      const analysis=scrollBox("Analysis",checks);
       button("Analyze this installation",async()=>{
         const summary=await ask("assess");
         analysis.replaceChildren();

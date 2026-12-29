@@ -3,7 +3,7 @@
 // own, so its words were cream on white. The connection's warning, under the menu, stands on the dark page instead.
 // The answers about the connection are made here (nothing is paired, and the server isn't asked), so the desktop program's
 // screens and the ones in the middle of a move can be opened too. window.oddDesktop stands in for the desktop program.
-import { test, expect, openAdmin } from "../fixtures.mjs";
+import { test, expect, openAdmin, ADMIN } from "../fixtures.mjs";
 import { faintText } from "../lib/contrast.mjs";
 
 const NOW = new Date().toISOString(), LATER = Date.now() + 3600_000, SITE = "https://shop.example.test";
@@ -100,4 +100,35 @@ test("the connection's warning under the menu, and its state on the menu, can be
   await expect(note).toContainText("hasn't been in touch");
   await expect(page.locator(".website-status")).toHaveText("Sync needs attention");
   expect(await faintText(page, "#hybridStatus, .website-status")).toEqual([]);
+  // On paper too: the page prints white.
+  await page.emulateMedia({ media: "print" });
+  await expect(note).toBeVisible();
+  expect(await faintText(page, "#hybridStatus")).toEqual([]);
+});
+
+// The other words that stand straight on the dark page: what the admin says while it loads, or when it can't.
+test("the admin's Loading and can't-load messages can be read", async ({ page }) => {
+  let letGo; const held = new Promise(r => { letGo = r; });
+  await page.route("**/admin.js*", async (route) => { await held; await route.abort(); });
+  await page.goto(ADMIN + "/#home", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#app > .admin-summary")).toHaveText("Loading…");
+  expect(await faintText(page, "#app")).toEqual([]);
+  letGo();
+  await expect(page.locator("#app > .admin-empty")).toContainText("Couldn't load the admin panel.");
+  expect(await faintText(page, "#app")).toEqual([]);
+});
+
+test("Get started's Loading and can't-load messages can be read", async ({ page }) => {
+  let letGo; const held = new Promise(r => { letGo = r; });
+  await page.route("**/api/orders", async (route) => {
+    if ((route.request().postDataJSON() || {}).action !== "getSetupWizard") return route.fallback();
+    await held;
+    return route.fulfill({ json: { status: "error", message: "Could not read the answers." } });
+  });
+  await page.goto(ADMIN + "/#getstarted", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#gsRoot > .admin-summary")).toHaveText("Loading…");
+  expect(await faintText(page, "#gsRoot")).toEqual([]);
+  letGo();
+  await expect(page.locator("#gsRoot > .admin-empty")).toHaveText("Could not read the answers.");
+  expect(await faintText(page, "#gsRoot")).toEqual([]);
 });

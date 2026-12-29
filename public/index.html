@@ -370,6 +370,9 @@
   }
   .admin-summary{font-family:'IBM Plex Mono',monospace; font-size:13px; margin-bottom:14px; color:var(--ink-soft);}
   .admin-summary strong{color:var(--ink);}
+  /* Straight on the dark page, not in a panel: the admin's "Loading…" and what it says when it can't load (storefront.js).
+     A shop's catalog pages (shop-mgmt) are light all over. On screen only: paper is white. */
+  @media screen{ body:not(.shop-mgmt) #app > .admin-empty, body:not(.shop-mgmt) #app > .admin-summary{color:var(--cream-ink);} }
   /* ---- admin: Users → Roles and permissions (renderRolesTab_ in admin.js) ---- */
   [data-perm-off]{display:none !important;}
   @media (max-width:760px){

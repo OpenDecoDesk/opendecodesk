@@ -234,8 +234,10 @@
   .size-price-grid label{gap:3px;}
   .admin-error{color:#b3261e; font-size:13px; margin-top:8px; font-family:'IBM Plex Mono',monospace;}
   .admin-note{color:var(--ink-soft); font-size:12px; margin-top:2px; line-height:1.5;}
-  /* The website connection's warning (admin.js hybridBanner_) stands on the dark page, right under the menu. */
-  #hybridStatus{color:var(--cream-ink); font-size:14px; margin:0; padding:12px 16px;}
+  /* On the dark page, not in a panel: the website connection's warning right under the menu (admin.js hybridBanner_), and
+     Get started before its questions are there. On screen only: paper is white. */
+  #hybridStatus{font-size:14px; margin:0; padding:12px 16px;}
+  @media screen{ #hybridStatus, #gsRoot > .admin-empty, #gsRoot > .admin-summary{color:var(--cream-ink);} }
   .img-upload{display:flex; align-items:center; gap:10px; margin-top:6px; flex-wrap:wrap;}
   .img-upload input[type=file]{font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--ink-soft);}
   .img-upload-status{font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--ink-soft);}

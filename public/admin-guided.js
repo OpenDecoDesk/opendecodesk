@@ -1,6 +1,6 @@
 // Desktop only. The saved server phase is the authority after every restart
 // or lost reply. The renderer never remembers an approval or a cutover.
-async function renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual,scrollBox}) {
+async function renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual}) {
   const native=window.oddDesktop?.hybridWorkspace;
   if(!native) return false;
   const info=state.paired ? await ask("guideStatus") : {};
@@ -229,8 +229,7 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
     await resume();
   } else if(s.conflicts?.length) {
     status.textContent="Your attention is needed";
-    const issues=scrollBox("Your attention is needed",panel);
-    for(const issue of s.conflicts) node("p",issue,issues);
+    for(const issue of s.conflicts) node("p",issue,panel);
     const mapping=[];
     const selected=Object.create(null);
     for(const a of s.assignments||[]) {
@@ -252,8 +251,7 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
     const r=s.report;
     if(!r.ready) {
       status.textContent="Before connecting";
-      const conflicts=scrollBox("Before connecting",panel);
-      for(const item of r.conflicts) node("p",item,conflicts);
+      for(const item of r.conflicts) node("p",item,panel);
       const recheck=async()=>{await ask("guideReport",{recoveryPlan:s.recoveryPlan});await refresh();};
       if(r.conflicts.length && r.conflicts.every(c=>/checkout/i.test(c))) {
         if(s.checkoutId) node("p","Order "+s.checkoutId,panel);
@@ -269,9 +267,8 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
     node("p","Backups and records checked. This computer will manage production, inventory and payments.");
     node("p","Online ordering will pause for about "+count(minutes,"minute")+" and reopen after verification.");
     if(r.links?.length) node("strong",count(r.links.length,"quote or proof link")+" will expire. Contact those customers directly.");
-    const more=node("details");
-    node("summary","View details",more);
-    const details=scrollBox("Connection details",more);
+    const details=node("details");
+    node("summary","View details",details);
     for(const item of r.links||[]) node("p",item.customer+" · "+item.kind+" "+item.id,details);
     for(const b of [r.backup,r.webBackup]) if(b) node("p",(b===r.backup?"Desktop":"Website")+" backup · "+new Date(b.at).toLocaleString(),details);
     node("p","Stock sharing "+(s.stock?"on":"off")+" · gift card requests "+(s.gifts?"on":"off"),details);

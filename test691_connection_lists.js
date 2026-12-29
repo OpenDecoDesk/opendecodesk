@@ -1,5 +1,5 @@
-// The lists on Settings → Website connection that can get long: each is in a box of its own that scrolls, and the
-// buttons and the words that say what came of it are outside the box. (How it looks: e2e/specs/gap-connection-readable.)
+// The lists on Settings → Website connection that can get long. The card they are in is what scrolls, so every list, and
+// every part that opens, is in that one card, in the order it is read. (How it looks: e2e/specs/gap-connection-readable.)
 const assert=require("node:assert/strict");
 const {browser,closeBrowsers}=require("./testlib/connection-browser");
 const origin="https://admin.example.com";
@@ -11,14 +11,17 @@ const page=(state,answers={},url="http://localhost/#exchange",native)=>browser(u
   if(answer===undefined) throw Error("Not answered in this test: "+body.op);
   return typeof answer==="function"?answer(body):answer;
 },native);
-const box=(r,label)=>{
-  const found=[...r.app.querySelectorAll(".conn-scroll")].filter(b=>b.getAttribute("aria-label")===label);
-  assert.equal(found.length,1,"one box for "+label+" on "+r.app.textContent.slice(0,300));
-  assert.equal(found[0].getAttribute("role"),"region");
-  assert.equal(found[0].tabIndex,0,label+" can be scrolled with the keyboard");
-  assert.ok(!found[0].querySelector("button,input,select"),label+" hides no control");
-  return found[0];
+const card=r=>{
+  const c=r.app.firstElementChild;
+  assert.equal(r.app.children.length,1);
+  assert.equal(c.tagName,"SECTION");
+  assert.equal(c.className,"conn-card");
+  assert.equal(c.getAttribute("aria-labelledby"),c.querySelector("h1").id);
+  assert.equal(c.tabIndex,0,"the keyboard can scroll it");
+  assert.equal(c.querySelectorAll("[tabindex='0']").length,0,"nothing in it scrolls by itself");
+  return c;
 };
+const opens=(r,text)=>[...card(r).querySelectorAll("details")].find(d=>d.querySelector("summary").textContent===text);
 const lines=b=>[...b.querySelectorAll("p")].map(p=>p.textContent);
 
 async function comparison() {
@@ -29,49 +32,60 @@ async function comparison() {
   const r=page(desk,{compare:()=>pages.shift(),approvalReplaceStatus:{}});
   await r.render();
   await r.click("Advanced");
-  const list=box(r,"Comparison"), outcome=list.nextElementSibling, name="Compare records without making changes";
-  assert.equal(outcome.getAttribute("role"),"status");
+  const name="Compare records without making changes";
+  const outcome=r.button(name).previousElementSibling.querySelector("[role=status]"), list=outcome.parentElement;
+  assert.ok(card(r).contains(list));
   assert.equal(outcome.textContent,"");
-  let shown=0;
-  outcome.scrollIntoView=how=>{ assert.equal(how.block,"nearest"); shown++; };
-  // jsdom lays nothing out: each line is 40 high, and the box starts 100 down the page.
-  Object.defineProperty(r.window.HTMLElement.prototype,"offsetTop",{configurable:true,get(){ return this===list?100:100+40*[...list.children].indexOf(this); }});
+  const shown=[];
+  outcome.scrollIntoView=how=>shown.push(how.block);
 
   await r.click(name);
-  assert.deepEqual(lines(list),["Orders · A-1 — Missing on desktop","Orders · A-2 — total (web 5, desktop blank), status (web blank, desktop paid)"]);
-  assert.equal(outcome.textContent,"2 differences on this page. Choose Compare again to continue with payments.");
-  assert.equal(list.scrollTop,0);
+  assert.deepEqual(lines(list),["2 differences on this page. Choose Compare again to continue with payments.",
+    "Orders · A-1 — Missing on desktop","Orders · A-2 — total (web 5, desktop blank), status (web blank, desktop paid)"]);
   assert.deepEqual(r.calls.at(-1),{action:"hybridExchange",op:"compare",position:null});
 
   await r.click(name);
   assert.equal(r.calls.at(-1).position.area,"payments");
-  assert.equal(list.children.length,3,"the next page is added to the list");
-  assert.equal(list.scrollTop,80,"and the box moves to its first line");
-  assert.equal(outcome.textContent,"1 difference on this page. Comparison complete. A match does not restore missing checkpoints.");
+  assert.deepEqual(lines(list).slice(2),["1 difference on this page. Comparison complete. A match does not restore missing checkpoints.",
+    "Payments · P-1 — Missing on web"],"the next page goes under the first, what came of it over its lines");
+  assert.equal(list.children.length,4);
 
   await r.click(name);
   assert.equal(r.calls.at(-1).position,null);
-  assert.equal(list.children.length,0,"a new comparison starts with an empty list");
-  assert.equal(outcome.textContent,"No differences on this page. Comparison complete. A match does not restore missing checkpoints.");
-  assert.equal(shown,3,"what came of it is brought into view each time");
+  assert.deepEqual(lines(list),["No differences on this page. Comparison complete. A match does not restore missing checkpoints."],"a new comparison starts over");
+  assert.deepEqual(shown,["start","start","nearest"],"what came of it is brought into view each time");
 }
 
 async function connected() {
   const deferred=[{type:"refund",ref:"re_1",eventId:"evt_1"},{type:"payout",ref:"po_1"}];
   const web=page({...desk,side:"web",deferred},{approvalInfo:{}},origin+"/#exchange");
   await web.render();
-  const events=box(web,"Stripe events to verify");
-  assert.equal(events.parentElement.tagName,"DETAILS");
-  assert.equal(events.parentElement.querySelector("summary").textContent,"Stripe events to verify (2)");
+  const events=opens(web,"Stripe events to verify (2)");
   assert.deepEqual(lines(events).slice(1),["refund · re_1 · evt_1","payout · po_1"]);
 
   const summary={through:12,shops:1,products:2,orders:3,payments:4,files:5,totals:{sales:1000},warnings:many};
   const r=page({...desk,receipts:[{importedAt:"today",actor:"Pat",throughSeq:12,summary:JSON.stringify(summary)}]});
   await r.render();
+  assert.notEqual(r.window.document.activeElement,card(r),"opening the page leaves the focus alone");
   await r.click("Sync history");
-  const receipt=box(r,"Import through position 12");
-  assert.equal(receipt.parentElement.querySelector("summary").textContent,"today · Pat · position 12");
+  assert.equal(r.window.document.activeElement,card(r),"on to its next screen: the keyboard scrolls the card");
+  const receipt=opens(r,"today · Pat · position 12");
   assert.deepEqual(lines(receipt).slice(-40),many);
+}
+
+// A sync that ran by itself shows its news on the first screen, but doesn't close what is being read.
+async function synced() {
+  const r=page({...desk,deferred:[{type:"refund",ref:"re_1"}]});
+  await r.render();
+  const first=card(r), field=r.window.document.body.appendChild(r.window.document.createElement("input"));
+  opens(r,"Stripe events to verify (1)").open=true;
+  r.window.dispatchEvent(new r.window.Event("odd-sync-checked"));
+  assert.equal(card(r),first);
+  opens(r,"Stripe events to verify (1)").open=false;
+  field.focus();
+  r.window.dispatchEvent(new r.window.Event("odd-sync-checked"));
+  assert.notEqual(card(r),first);
+  assert.equal(r.window.document.activeElement,field,"the focus stays where it is being used");
 }
 
 async function problems() {
@@ -81,18 +95,18 @@ async function problems() {
   const before=page(desk,{guideStatus:guide({phase:"ready",report:{ready:false,conflicts:many}}),guideReport:()=>{ asked++;return {}; }},undefined,native);
   await before.render();
   assert.match(before.app.textContent,/Before connecting/);
-  assert.deepEqual(lines(box(before,"Before connecting")),many);
+  assert.deepEqual(lines(card(before)).filter(t=>/^Line/.test(t)),many);
   await before.click("Try again");
   assert.equal(asked,1);
 
   const choose=page(desk,{guideStatus:guide({phase:"practice",conflicts:many,assignments:[{name:"Cash",choices:[{id:1,name:"Till"}]}]})},undefined,native);
   await choose.render();
-  assert.deepEqual(lines(box(choose,"Your attention is needed")),many);
-  assert.ok(choose.app.querySelector("select") && choose.button("Continue"),"the choice and its button stand under the box");
+  assert.deepEqual(lines(card(choose)).filter(t=>/^Line/.test(t)),many);
+  assert.ok(choose.app.querySelector("select") && choose.button("Continue"),"the choice and its button are there too");
 }
 
 (async()=>{
-  try { await comparison(); await connected(); await problems(); }
+  try { await comparison(); await connected(); await synced(); await problems(); }
   finally { closeBrowsers(); }
   console.log("connection lists: ok");
 })().catch(e=>{ console.error(e); process.exitCode=1; });

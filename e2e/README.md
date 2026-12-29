@@ -76,8 +76,8 @@ failed tests, and the local server's log.
    authenticator's codes itself (`e2e/lib/totp.mjs`, RFC 6238 with node's crypto). Every user's signed-in
    browser is saved in `e2e/.auth/<role>.json`, and the generated passwords, TOTP key and recovery codes in
    `e2e/.auth/credentials.json`. Both are git-ignored and only belong to the install they were made on.
-   Last, it makes one shop: the menu bar's Shop picker is hidden while there is only one, and the specs look for
-   their own shop on it.
+   Then one shop is made (`e2e/setup/first-shop.mjs`, the `shop` project): the menu bar's Shop picker is hidden while
+   there is only one, and the specs look for their own shop on it.
 3. **The specs** (`e2e/specs/`, the `chromium` project) run as the owner by default. `as("staff")` etc. open
    another user's browser, `as(null)` a signed-out one. The data a test needs before it opens a page (a shop,
    products, an order) is made with the owner's signed-in session, through the same `/api/orders` requests the
@@ -106,7 +106,8 @@ failed tests, and the local server's log.
 
 | File | Tests | Covers |
 |---|---|---|
-| `setup/first-run.setup.mjs` | 9 | Setup passphrase, Finish setting up, the passphrase stops working, owner sign-in, a custom Read only role (made through the owner's session), users of every role with temporary passwords, the first sign-in password change, turning on two-step sign-in, the install's first shop. |
+| `setup/first-run.setup.mjs` | 8 | Setup passphrase, Finish setting up, the passphrase stops working, owner sign-in, a custom Read only role (made through the owner's session), users of every role with temporary passwords, the first sign-in password change, turning on two-step sign-in. |
+| `setup/first-shop.mjs` | 1 | A shop made before the specs, if the install has none of its own. |
 | `specs/auth.spec.mjs` | 17 | + Add role under Roles and permissions; Wrong password and unknown email, sign out (the server forgets the session), two-step sign-in with a wrong and a right code, a recovery code works once, the sign-in rate limit, a session ended elsewhere (the next save asks to sign in and still goes through), reload after the session ended, Sign out everywhere, Change password, what Production, Back office, Manager and Read only see and what the server refuses them, no changing your own role, a role change, disabling and enabling a user, resetting a password. |
 | `specs/shops.spec.mjs` | 9 | The New shop setup wizard (name, decoration, delivery, payment, deadline, look), turning a quick blank into a product with an uploaded graphic, Go live and Publish, the shop at its own address, Shop settings as a draft with Preview, the Live / Coming soon switch, Back office has no shop setup or Publish. |
 | `specs/catalog.spec.mjs` | 10 | Product categories, the product form (validation, a flat-price product, an uploaded picture that loads back, a personalised product), drafts until Publish, personalisation in the cart, a price change stays a draft until Publish, hiding a product, Read only can't change products. |
@@ -128,7 +129,7 @@ failed tests, and the local server's log.
 | `specs/gap-long-words-fit.spec.mjs` | 4 | One long word in every name: the shop page, cart, confirmation, quote, invoice and design approval never scroll sideways, nothing leaves its card or column, amounts stay on one line and every text has enough contrast, at 375 px and desktop width, with three shop colours; staff's quote page at 375 px. |
 | `specs/gap-orders-readable.spec.mjs` | 2 | Every word on the Orders page (list, all shops, board, an empty search) has at least 4.5:1 against what is behind it, at desktop width and at 375 px. |
 
-153 tests in all. None is marked as an expected failure: every test checks behaviour that works.
+None is marked as an expected failure: every test checks behaviour that works.
 
 Tests in a file run in order; files run side by side (3 workers) on the same install. Every test makes its own
 data with unique names, so a file passes on its own as well as with the others, and tests never assert

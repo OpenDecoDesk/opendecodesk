@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import { test, expect, ADMIN, stateFile, readCredentials, writeCredentials, updateCredentials, signInThroughPage, toast, waitIdle, apiContext, callApi } from "../fixtures.mjs";
 import { CREDENTIALS, INSTALL_FILE, DEV_VARS } from "../lib/install.mjs";
 import { freshTotp } from "../lib/totp.mjs";
+import { makeShop } from "../lib/data.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -210,4 +211,13 @@ test("one user turns on two-step sign-in with an authenticator code", async ({ b
   await waitIdle(p2);
   await fresh.storageState({ path: stateFile("twostep") });
   await fresh.close();
+});
+
+// The menu bar's Shop picker is only there with two shops or more (admin.js navShopHtml_), and most specs look for
+// their own shop on it. Without this shop, whichever spec made the install's first one failed its first try, and
+// which spec that is changes with how the specs are split between jobs. Its id sorts last (shops are listed by id), so it
+// is never the shop a page starts on when a spec's own is there.
+test("the install has a shop already, so a spec's own shop is never the only one", async ({ api }) => {
+  const shop = await makeShop(api, { prefix: "zzsetup", name: "Sample Setup Shop" });
+  expect((await api("listOrgs")).orgs.map(o => o.orgId)).toContain(shop.orgId);
 });

@@ -2,6 +2,15 @@ OpenDecoDesk keeps orders, production, inventory and the books on your computer.
 
 **Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
 
+## Changes since 2026.12.29.01
+
+- **Website connection scrolls as one:** the whole card scrolls under one scroll bar and the window stays still, however
+  many parts are open. Before, each long list had a small box of its own, and the page had to be scrolled too.
+- When you compare records, the result stands over the differences it found, and both come into view.
+- A sync that runs by itself no longer closes a part you are reading.
+
+How connecting and syncing work hasn't changed, and this version works with a web shop on 2026.12.28.02 or later.
+
 ## Changes since 2026.12.28.02
 
 - **Website connection can be read:** the words under Settings → Website connection were cream on a white card and could

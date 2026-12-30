@@ -971,8 +971,8 @@ function invDraw_(){
     }
     // Zelle / check name an amount, so they wait for the delivery choice too (it changes the total).
     // Who to pay comes from Global settings → Business profile (the same details the order confirmation shows).
-    if (!wait && v.payments.includes("Zelle")) how.push(`<div class="inv-how"><b class="t">Zelle</b>${business.zelle ? `Send ${due} to <b>${escapeHtml(business.zelle)}</b>` : `Amount due: <b>${due}</b> — we'll send you the Zelle details`} — put <b>${escapeHtml(v.orderId)}</b> in the memo.</div>`);
-    if (!wait && v.payments.includes("Check")) how.push(`<div class="inv-how"><b class="t">Check</b>Make it payable to <b>${escapeHtml(business.legalName || bizName_())}</b>, write <b>${escapeHtml(v.orderId)}</b> in the memo${business.mailingAddress ? ` and mail it to <b>${escapeHtml(business.mailingAddress)}</b>` : " — we'll tell you where to send it"}.</div>`);
+    if (!wait && v.payments.includes("Zelle") && String(business.zelle || "").trim()) how.push(`<div class="inv-how"><b class="t">Zelle</b>${business.zelle ? `Send ${due} to <b>${escapeHtml(business.zelle)}</b>` : `Amount due: <b>${due}</b> — we'll send you the Zelle details`} — put <b>${escapeHtml(v.orderId)}</b> in the memo.</div>`);
+    if (!wait && v.payments.includes("Check") && String(business.mailingAddress || "").trim()) how.push(`<div class="inv-how"><b class="t">Check</b>Make it payable to <b>${escapeHtml(business.legalName || bizName_())}</b>, write <b>${escapeHtml(v.orderId)}</b> in the memo${business.mailingAddress ? ` and mail it to <b>${escapeHtml(business.mailingAddress)}</b>` : " — we'll tell you where to send it"}.</div>`);
     // A discount code and/or a gift card, before paying the balance (what the server allows now is v.addOns).
     const ao = v.addOns || {};
     const addOnHtml = !wait && (ao.code || ao.giftCard) ? `<div class="inv-addons">
@@ -2536,12 +2536,12 @@ function renderProductRow(p, org){
     : `$${((priceFor(p, defaultSize) || Math.min(...Object.values(p.sizePricing))) + requiredAddOn).toFixed(2)}`;
 
   const sizeOptions = isSized
-    ? `<select id="size-${p.id}" aria-label="Size for ${escapeHtml(p.name)}" data-pid="${p.id}">${sizeChoices.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")}</select>`
+    ? `<select id="size-${p.id}" aria-label="Size for ${escapeHtml(p.name)}" data-pid="${p.id}">${sizeChoices.length > 1 ? '<option value="" disabled selected>Choose size</option>' : ""}${sizeChoices.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")}</select>`
     : p.digital ? `<span class="stock-badge">Instant download</span>`
     : `<span class="mono" style="font-size:13px; color:var(--ink-soft);">One size fits all</span>`;
 
   // Stock badge for the current size: finished "N in stock", else "N ready to decorate" (readyBadgeHtml_).
-  const initialSize = isSized ? defaultSize : "";
+  const initialSize = isSized && sizeChoices.length === 1 ? defaultSize : "";
   const stockEl = (p.stock || p.blankStock)
     ? `<span id="stock-${p.id}" class="stock-badge-wrap">${readyBadgeHtml_(p, "", initialSize)}</span>`
     : "";
@@ -2626,7 +2626,7 @@ function renderConfigurableProduct(p, org){
     ? `<div class="cfg-swatches" id="gcolorwrap-${p.id}" role="group" aria-label="Garment color">${colors.map((c, i) => `<button type="button" class="cfg-swatch${i === 0 ? " sel" : ""}" aria-pressed="${i === 0}" data-pid="${p.id}" data-color="${escapeHtml(c)}" data-action="color">${escapeHtml(c)}</button>`).join("")}</div><input type="hidden" id="gcolor-${p.id}" value="${escapeHtml(colors[0] || "")}">`
     : `<input type="hidden" id="gcolor-${p.id}" value="">`;
   const sizeOptions = isSized
-    ? `<select id="size-${p.id}" aria-label="Size for ${escapeHtml(p.name)}" data-pid="${p.id}">${sizeChoices.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")}</select>`
+    ? `<select id="size-${p.id}" aria-label="Size for ${escapeHtml(p.name)}" data-pid="${p.id}">${sizeChoices.length > 1 ? '<option value="" disabled selected>Choose size</option>' : ""}${sizeChoices.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")}</select>`
     : `<span class="mono" style="font-size:13px;color:var(--ink-soft);">One size fits all</span>`;
   const locBlocks = (p.locations || []).map(loc => `
     <div class="cfg-loc" data-key="${escapeHtml(loc.key)}">
@@ -2743,7 +2743,9 @@ function cfgUpdate_(pid){
   const isSized = productIsSized_(p);
   const sizeEl = document.getElementById("size-" + pid);
   const { color, picks } = cfgPicks_(pid);
-  const base = cfgBasePrice_(p, color, isSized && sizeEl ? sizeEl.value : "");
+  const waitingSize = isSized && sizeEl && !sizeEl.value;
+  const prices = waitingSize ? productSizes_(p.sizePricing).map(size => cfgBasePrice_(p, color, size)) : [];
+  const base = prices.length ? Math.min(...prices) : cfgBasePrice_(p, color, isSized && sizeEl ? sizeEl.value : "");
   const group = colorGroupOf_(p, color);
   const addOns = picks.reduce((s, x) => s + (x.graphic.addOnCents || 0), 0) / 100;
   const persEl = document.getElementById("pers-" + pid);
@@ -2752,7 +2754,7 @@ function cfgUpdate_(pid){
   const ownOn = plainCustomOn_(p);
   const ownFee = ownOn ? customDesignAddOnCents_(p) / 100 : 0;
   const total = base + addOns + ownFee + persFee;
-  const priceEl = document.getElementById("price-" + pid); if (priceEl) priceEl.textContent = "$" + total.toFixed(2);
+  const priceEl = document.getElementById("price-" + pid); if (priceEl) priceEl.textContent = (waitingSize && Math.max(...prices) > base ? "from $" : "$") + total.toFixed(2);
   const stockWrap = document.getElementById("stock-" + pid);
   if (stockWrap) stockWrap.innerHTML = readyBadgeHtml_(p, color, isSized && sizeEl ? sizeEl.value : "", stockVariantKey_(color, ownOn ? [...picks, { custom: true }] : picks));
   const bd = document.getElementById("cbd-" + pid);
@@ -4278,13 +4280,15 @@ function addToCart(productId){
   const catalog = activeCatalog;
   const product = catalog.products.find(p=>p.id===productId);
   const qtyEl = document.getElementById("qty-"+productId);
-  const qty = Math.max(1, parseInt(qtyEl.value,10) || 1);
+  const qty = Number(qtyEl.value);
+  if(!Number.isInteger(qty) || qty < 1){ cardMsg_(productId, "Enter a whole quantity from 1 to 50."); qtyEl.focus(); return; }
   cardMsg_(productId, "");
   // The server takes up to 20 lines of 1 to 50 each (and refuses, rather than trims, anything else).
   if(qty > 50){ cardMsg_(productId, "You can add up to 50 of an item at a time. For a larger order, please contact the shop."); return; }
   if(cart.length >= 20){ cardMsg_(productId, "Your cart is full (20 lines). To order more, please place this order first or contact the shop."); return; }
   const sizeEl = document.getElementById("size-"+productId);
   const size = sizeEl ? sizeEl.value : "OSFA";
+  if(sizeEl && !size){ cardMsg_(productId, "Choose a size before adding this item."); sizeEl.focus(); return; }
 
   // Configurable product: build the per-location config; the server reprices + rebuilds the snapshot.
   if(product.configurable){
@@ -4821,6 +4825,11 @@ async function placeOrder(orgId){
     return;
   }
   const enabledPayments = (currentOrg && currentOrg.enabledPayments) || [];
+  // An unapplied card must never disappear into a full-price checkout.
+  if(giftBoxOn_(currentOrg) && (giftBusy_ || giftChecked_ || giftInput_.trim())){
+    checkoutError_(giftBusy_ ? "Checking your gift card — one moment." : "Check and apply your gift card, or clear the box to order without it.", "giftCardInput");
+    return;
+  }
   // Gift cards that cover everything: nothing to pay, so no payment method to choose.
   const giftAllNow = giftCovers_(currentOrg, currentDelivery_(currentOrg), rushOn ? rushQuote_(currentOrg, cart.reduce((s, c) => s + c.lineTotal, 0)) : null);
   if(enabledPayments.length > 0 && !paymentMethod && !giftAllNow){

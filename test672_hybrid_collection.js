@@ -13,6 +13,7 @@ const { countD1, startWorker } = require("./testlib/query-count");
   delete env.STRIPE_SECRET_KEY;
   delete env.STRIPE_WEBHOOK_SECRET;
   d1._raw.exec("DELETE FROM ready_to_ship");
+  d1._raw.exec(`INSERT OR REPLACE INTO global_settings(key,value) VALUES('business','{"venmo":"Demo","zelle":"pay@example.com","mailingAddress":"Demo Street"}')`);
   const DB = await createD1();
   DB.execFile(fs.readFileSync("schema.sql","utf8"));
   DB._raw.exec("UPDATE accounts SET active=0 WHERE type='stripe'");

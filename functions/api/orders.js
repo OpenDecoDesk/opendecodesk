@@ -12204,7 +12204,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           name: name || String(it.productId), type: type || "",
           size: String(it.size || "").slice(0, 40),
           qty, unitPrice, personalized: !!it.personalized,
-          persName: String(it.persName || "").slice(0, 200), personalizationFee, lineTotal,
+          persName: it.personalized ? String(it.persName || "").slice(0, 200) : "", personalizationFee, lineTotal,
           // Configurable line snapshot (built + validated server-side); stored in order_items.configJson.
           ...(priced.config ? { config: priced.config } : {}),
           // The customer's files, recorded on the line (order_item_files, uploadedBy 'customer').

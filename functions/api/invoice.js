@@ -92,7 +92,7 @@ async function addOns_(env, order, org, globalSettings) {
   const codes = Array.isArray(order.discountCodes) ? order.discountCodes : (order.discountCode ? [String(order.discountCode)] : []);
   const manual = Number(order.discountAmount) > 0 && !codes.length;
   let code = false;
-  if (features.discounts !== false && !manual && codes.length < (multiple ? INVOICE_MAX_CODES_ : 1)) {
+  if (features.discounts !== false && !manual && (order.items || []).some(i => !i.cancelDate && i.productId !== "__giftcard__") && codes.length < (multiple ? INVOICE_MAX_CODES_ : 1)) {
     const since = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
     code = !!(await Promise.resolve().then(() => env.DB.prepare(INVOICE_CODE_BOX_SQL_).bind(order.orgId, since).first()).catch(() => null));
   }

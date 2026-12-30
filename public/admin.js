@@ -10119,6 +10119,7 @@ async function dcShowCode_(c, onChanged){
   const title = isNew ? "New discount code" : "Discount code " + escapeHtml(code.code);
   const usesHtml = isNew ? "" : `
     <h4 class="dc-h">Orders (${uses.length})</h4>
+    ${uses.some(u => u.staleHold) ? '<p class="cust-note">Review unpaid orders holding this code for over a week. If abandoned, void the order to give the use back.</p>' : ""}
     ${uses.length ? `<div class="admin-table-wrap"><table class="stack-mobile cust-table dc-uses">
       <thead><tr><th>Order</th><th>Customer</th><th>Email</th><th class="cust-num">Discount</th><th>Used</th><th></th></tr></thead>
       <tbody>${uses.map((u, i) => `<tr class="${u.releasedAt ? "cust-row-archived" : ""}">
@@ -10127,7 +10128,7 @@ async function dcShowCode_(c, onChanged){
         <td>${escapeHtml(u.email || "")}</td>
         <td class="cust-num">${adminMoneyOr_(u.amount)}</td>
         <td>${escapeHtml(u.usedAt ? adminDate_(u.usedAt) : "")}</td>
-        <td>${u.releasedAt ? `<span class="cust-tag" title="The order was voided or deleted on ${escapeHtml(adminDate_(u.releasedAt))}, so this use no longer counts">Given back</span>` : ""}</td>
+        <td>${u.releasedAt ? `<span class="cust-tag" title="The order was voided or deleted on ${escapeHtml(adminDate_(u.releasedAt))}, so this use no longer counts">Given back</span>` : u.staleHold ? `<span class="cust-tag">Unpaid — review</span>` : ""}</td>
       </tr>`).join("")}</tbody></table></div>` : `<div class="cust-note">Not used yet.</div>`}`;
   const { ov, close } = inventoryModal_(title, `
     <form id="dcForm" class="cust-form dc-form" data-need-form="${DC_FN_}:edit" novalidate>
@@ -11258,7 +11259,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
 
         <div style="display:flex;gap:20px;margin:4px 0 14px;">
           <label data-need="orders.payments:edit" style="font-size:14px;display:flex;align-items:center;gap:8px;cursor:pointer;">
-            <input type="checkbox" id="lsPaid" style="width:auto;margin:0;"> Paid
+            <input type="checkbox" id="lsPaid" style="width:auto;margin:0;"> Paid — tick only after receiving payment
           </label>
           <label data-need="orders.stepsLate:edit" style="font-size:14px;display:flex;align-items:center;gap:8px;cursor:pointer;">
             <input type="checkbox" id="lsDelivered" style="width:auto;margin:0;"> Delivered
@@ -11761,7 +11762,16 @@ function showLocalSaleModal(products, blanks, opts = {}){
     // Gift cards: a payment, not a discount, so they work next to codes in any rule. Apply checks the number with the
     // server and shows the balance; the card pays first, up to what the sale comes to, and the payment method above
     // covers the rest (the server takes the card when the sale is recorded, and says if one was refused).
+    // Choosing a method alone never authorizes recording a payment.
+    function paymentAction(){
+      const received = overlay.querySelector("#lsPaid").checked;
+      overlay.querySelector(".admin-pass-submit").textContent = received ? "Record paid sale"
+        : giftCards.length ? "Record sale · gift cards only" : "Record sale without payment";
+    }
+    overlay.querySelector("#lsPaid").addEventListener("change", paymentAction);
+    paymentAction();
     function updateGiftNote(){
+      paymentAction();
       const list = overlay.querySelector("#lsGiftList");
       if (!list) return;
       const cmb = comboNow(goodsSum);

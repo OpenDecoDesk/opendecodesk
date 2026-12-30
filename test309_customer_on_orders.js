@@ -524,7 +524,12 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   const prod = d.getElementById("lsProduct");
   prod.value = "cap"; prod.dispatchEvent(new w.Event("change", { bubbles: true }));
   d.getElementById("lsPayment").value = "Cash";
-  saleForm().querySelector(".admin-pass-submit").click();
+  const record = saleForm().querySelector(".admin-pass-submit");
+  ok("choosing cash alone does not record a payment", record.textContent === "Record sale without payment");
+  d.getElementById("lsPaid").click();
+  ok("explicit confirmation records a payment", record.textContent === "Record paid sale");
+  d.getElementById("lsPaid").click();
+  record.click();
   await wait(() => of("createLocalSale").length === 1 && of("getCustomer").length >= 1 && tableIds().length === 3);
   const sale = of("createLocalSale")[0] || {};
   const made = d1.q("SELECT orderId, orgId, customerId, customerName, contact FROM orders WHERE customerId = ? AND orderId NOT IN ('L1','L2')", patId);

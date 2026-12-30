@@ -9,7 +9,9 @@ let httpSrc = fs.readFileSync(__dirname + "/functions/_lib/http.js", "utf8")
   .replace(/export function/g, "function");
 // getCatalogData(env) mock — org identity/product/pricing data in the
 // orgs/subdomainMap shape functions/_lib/catalogCache.js provides.
+let mockVenmo;
 global.getCatalogData = async () => ({
+  business: { venmo: mockVenmo, mailingAddress: "Example Street" },
   subdomainMap: {
     "league101": "league-101",
     "league202": "league-202",
@@ -74,6 +76,7 @@ function makeStorageMock(){
 }
 
 function mockCatalogFetch(win, venmo = "ExampleStitchCo"){
+  mockVenmo = venmo;
   return async (url) => {
     const res = await REAL_CATALOG_RESPONSE({ request: { url: win.location.origin + url }, env: { STRIPE_SECRET_KEY: "sk_test_fake" } });
     const body = JSON.parse(await res.text());
@@ -141,8 +144,5 @@ function mockCatalogFetch(win, venmo = "ExampleStitchCo"){
   const w2 = dom2.window;
   await new Promise(r=>setTimeout(r,100));
   const select2 = w2.document.getElementById("custPaymentMethod");
-  // Venmo visibility is controlled by the global/org payment settings, not by
-  // VENMO_USERNAME. VENMO_USERNAME="" only affects the confirmation screen (falls
-  // back to "Venmo isn't set up yet — you'll be contacted" instead of a deep link).
-  console.log("Venmo option shown regardless of VENMO_USERNAME (controlled by payment settings):", Array.from(select2.options).some(o => o.value === "Venmo"));
+  console.log("Venmo hidden without payment details:", !Array.from(select2.options).some(o => o.value === "Venmo"));
 })();

@@ -47,6 +47,10 @@ const text = (el) => String(el ? el.textContent : "").replace(/\s+/g, " ").trim(
   type("AAAA-BBBB-CCCC-1234");
   d.querySelector('[data-action="gift-check"]').click();
   await wait(() => d.querySelector('[data-action="gift-apply"]'));
+  d.getElementById("custName").value = "Demo";
+  d.getElementById("custContact").value = "buyer@example.com";
+  await w.placeOrder("club");
+  ok("a checked card blocks checkout until applied or cleared", /apply your gift card/i.test(text(d.getElementById("checkoutMsg"))) && d.activeElement === input());
   ok("Check asks the server about the number, then offers Apply", checks.length === 1 && checks[0].action === "checkGiftCard" && checks[0].code === "AAAABBBBCCCC1234" &&
     /has \$10\.00 on it/.test(text(d.getElementById("giftMsg"))));
   d.querySelector('[data-action="gift-apply"]').click();

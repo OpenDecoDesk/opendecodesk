@@ -47,8 +47,16 @@ const tick = () => new Promise(r => setTimeout(r, 30));
   const teeCard = d.getElementById("price-tee").closest(".product");
   ok("sizes priced differently show 'from' the lowest", d.getElementById("price-tee").textContent === "from $20.00");
   const ev = (el, t) => el.dispatchEvent(new w.Event(t, { bubbles: true }));
+  w.addToCart("tee");
+  ok("multiple sizes require a choice", !d.getElementById("size-tee").value && !w.eval("cart").length);
   d.getElementById("size-tee").value = "XL"; ev(d.getElementById("size-tee"), "change");
   ok("…and the exact price once a size is picked", d.getElementById("price-tee").textContent === "$22.00");
+  for (const value of ["0", "-3", "1.5", ""]) {
+    d.getElementById("qty-tee").value = value;
+    w.addToCart("tee");
+    ok("invalid quantity rejected: " + value, !w.eval("cart").length && d.activeElement.id === "qty-tee");
+  }
+  d.getElementById("qty-tee").value = "1";
   const order = [...teeCard.querySelectorAll("#size-tee, #pers-tee, #qty-tee, .add-btn")].map(e => e.id || "add");
   ok("a plain card runs size → personalization → quantity → Add to cart, like a configurable one", order.join(",") === "size-tee,pers-tee,qty-tee,add");
   ok("the buttons say 'Add to cart'", [...d.querySelectorAll(".add-btn")].every(b => b.textContent === "Add to cart"));

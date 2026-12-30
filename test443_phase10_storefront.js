@@ -63,7 +63,7 @@ const txt = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : null;
   await L.setLocaleSettings(d1, { timeZone: "America/Chicago" });
   const t = "2026-11-02T15:00:00.000Z";
   d1._raw.exec(`INSERT INTO orgs (orgId, subdomain, name, eyebrow, "desc", accent, createdAt, updatedAt, ready, shippingEnabled) VALUES ('club','club','Example Club','Spring gear','Gear.','#123456','${t}','${t}',1,1);
-    INSERT OR REPLACE INTO global_settings (key, value) VALUES ('business', '{"name":"Example Embroidery"}');`);
+    INSERT OR REPLACE INTO global_settings (key, value) VALUES ('business', '{"name":"Example Embroidery","mailingAddress":"Demo Street"}');`);
   await L.createProduct(d1, "club", { productId: "tee", type: "shirt", name: "Club Tee", pricingMode: "sized", sizePricing: { S: 20, M: 20, L: 20 }, visible: true, noDesignNeeded: true, noBlankNeeded: true, minQty: 12 });
   await L.createProduct(d1, "club", { productId: "cap", type: "cap", name: "Club Cap", pricingMode: "flat", flatPrice: 15, visible: true, noDesignNeeded: true, noBlankNeeded: true });
   await L.createProduct(d1, "club", { productId: "bag", type: "bag", name: "Club Bag", pricingMode: "flat", flatPrice: 10, visible: true, noDesignNeeded: true, noBlankNeeded: true, minQty: 6 });

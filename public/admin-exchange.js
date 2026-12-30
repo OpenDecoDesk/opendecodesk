@@ -257,24 +257,7 @@ async function renderExchange_(app,view='home') {
       if(!desktop) renderRevoke();
       return;
     }
-    if(desktop && h.hold) {
-      const hold=h.hold;
-      const age=Math.max(0,Math.floor((Date.now()-Date.parse(hold.since))/60000));
-      node("strong","Blocked at "+hold.ref+" · "+hold.month+" · waiting "+age+" min");
-      node("p",hold.pending+" changes on this page"+(hold.more?", with more waiting":"")+". Last accepted position "+state.cursor+".");
-      if(!hold.approvedBy) {
-        const owner=field("Bookkeeper","text",hold.owner);
-        button("Assign review",async()=>{
-          await ask("reviewPeriod",{id:hold.id,owner:owner.value});
-          await navigate("home");
-        });
-        node("p","Check the adjustment, reconcile it against the statement and reopen the month before retrying. Verify the next receipt before closing it again.");
-        button("Reviewed and reconciled — allow retry",async()=>{
-          await ask("reviewPeriod",{id:hold.id,owner:owner.value,confirm:true});
-          await navigate("home");
-        });
-      } else node("p","Reviewed by "+hold.approvedBy+". Retry the exchange.");
-    }
+    if(desktop && state.health?.hold) renderHold(state);
     if(state.migrating) {
       status.textContent="Finish importing orders before resuming normal work.";
       openManual();
@@ -398,9 +381,8 @@ async function renderExchange_(app,view='home') {
       if(page.isConnected) await renderExchange_(app);
     });
   }
-  function renderManual(state,desktop) {
-    if(desktop && h.hold) {
-      const hold=h.hold;
+  function renderHold(state) {
+      const hold=state.health.hold;
       const age=Math.max(0,Math.floor((Date.now()-Date.parse(hold.since))/60000));
       node("strong","Blocked at "+hold.ref+" · "+hold.month+" · waiting "+age+" min");
       node("p",hold.pending+" changes on this page"+(hold.more?", with more waiting":"")+". Last accepted position "+state.cursor+".");
@@ -408,15 +390,17 @@ async function renderExchange_(app,view='home') {
         const owner=field("Bookkeeper","text",hold.owner);
         button("Assign review",async()=>{
           await ask("reviewPeriod",{id:hold.id,owner:owner.value});
-          await navigate("home");
+          await renderExchange_(app);
         });
         node("p","Check the adjustment, reconcile it against the statement and reopen the month before retrying. Verify the next receipt before closing it again.");
         button("Reviewed and reconciled — allow retry",async()=>{
           await ask("reviewPeriod",{id:hold.id,owner:owner.value,confirm:true});
-          await navigate("home");
+          await renderExchange_(app);
         });
       } else node("p","Reviewed by "+hold.approvedBy+". Retry the exchange.");
-    }
+  }
+  function renderManual(state,desktop) {
+    if(desktop && state.health?.hold) renderHold(state);
     if(state.migrating) {
       status.textContent="Migration in progress through position "+state.cursor+". Keep both installations idle until the final totals match.";
     }

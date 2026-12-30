@@ -2780,8 +2780,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // and can be deposited in parts.
     if (body.action === "listCashoutPayments") {
       const lineAcct = Number(body.accountId) || 0;
-      const rows = await getDepositPayments(env.DB);
-      return jsonResponse({ status: "ok", payments: rows.map(p => ({ id: p.id, orderId: p.orderId, orgId: p.orgId, customerName: p.customerName, method: p.method,
+      const {payments: rows, more} = await getDepositPayments(env.DB, null, {method: body.method, before: body.before});
+      return jsonResponse({ status: "ok", more, payments: rows.map(p => ({ id: p.id, orderId: p.orderId, orgId: p.orgId, customerName: p.customerName, method: p.method,
         accountId: p.accountId, accountName: p.accountName, direct: p.accountId === lineAcct,
         whole: p.accountId === lineAcct || p.method === "card",   // can't be deposited in parts: a check, or a Stripe charge (paid out whole)
         receivedAt: p.receivedAt,

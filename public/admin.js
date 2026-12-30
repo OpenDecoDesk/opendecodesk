@@ -25957,11 +25957,12 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
       <label>Show <select id="vmFilter" style="${inp}"><option value="">All</option><option value="venmo"${startFilter === "venmo" ? " selected" : ""}>Venmo</option><option value="cash">Cash</option><option value="check">Checks</option><option value="zelle">Zelle</option><option value="card"${startFilter === "card" ? " selected" : ""}>Stripe (cards)</option></select></label>
       <button class="admin-btn admin-btn-secondary admin-btn-sm" type="button" id="vmOldest">Tick oldest first until it covers the deposit</button></div>
     <div id="vmList" style="max-height:250px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;font-size:13px;">Loading…</div>
+    <div id="vmPage" role="status"></div>
     <div id="vmSum" style="font-size:13px;font-weight:600;margin:8px 0 4px;"></div>
     <div id="vmFeeRow" style="display:none;margin-bottom:6px;"><label style="font-size:12px;font-weight:600;"><span id="vmFeeLabel">Record the difference as</span><br>
       <select id="vmCat" style="${inp}">${cats.map(c => `<option value="${c.id}"${feeGuess && c.id === feeGuess.id ? " selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></label></div>`;
   const listEl = el.querySelector("#vmList"), sumEl = el.querySelector("#vmSum"), feeRow = el.querySelector("#vmFeeRow"), filterEl = el.querySelector("#vmFilter");
-  let pays = [];
+  let pays = [], more = {};
   const box = (p) => listEl.querySelector(`input[data-pid="${p.id}"]`), cov = (p) => listEl.querySelector(`input[data-cov="${p.id}"]`);
   // What part of a covered amount reaches the bank: a fee already recorded on a moved payment comes out proportionally; a payment already here counts whole.
   const netOf = (p, c) => p.direct ? c : (p.fee > 0 ? Math.round(c * (p.amount - p.fee) / p.amount) : c);
@@ -26019,7 +26020,37 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
     applyFilter(); recalc();
   };
   onChange(false);
-  mnApi_({ action: "listCashoutPayments", accountId }).then(d => { pays = d.payments || []; paint(); }).catch(e => { listEl.textContent = e.message; });
+  const pageEl = el.querySelector("#vmPage");
+  const load = async (method = "") => {
+    pageEl.textContent = "Loading payments…";
+    try {
+      const d = await mnApi_({ action: "listCashoutPayments", accountId, method, before: more[method] });
+      const checked = new Map(pays.filter(p => box(p).checked).map(p => [p.id,cov(p).value]));
+      delete more[method];
+      Object.assign(more,d.more || {});
+      const seen = new Set(pays.map(p => p.id));
+      pays.push(...(d.payments || []).filter(p => !seen.has(p.id)));
+      pays.sort((a,b) => a.receivedAt === b.receivedAt ? b.id-a.id : a.receivedAt < b.receivedAt ? 1 : -1);
+      paint();
+      for (const p of pays) if (checked.has(p.id)) {
+        box(p).checked = true; cov(p).disabled = p.whole; cov(p).value = checked.get(p.id);
+      }
+      recalc();
+      pageEl.textContent = Object.keys(more).length ? "Older payments available. " : "";
+      for (const m of Object.keys(more)) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "admin-btn admin-btn-secondary admin-btn-sm";
+        b.textContent = "Load older " + METHOD[m]; b.onclick = () => load(m); pageEl.appendChild(b);
+      }
+      el.querySelector("#vmOldest").textContent = Object.keys(more).length
+        ? "Tick oldest loaded payments first" : "Tick oldest first until it covers the deposit";
+    } catch (e) {
+      pageEl.textContent = e.message + " ";
+      const retry = document.createElement("button");
+      retry.type = "button"; retry.textContent = "Retry"; retry.onclick = () => load(method); pageEl.appendChild(retry);
+    }
+  };
+  load();
   filterEl.onchange = applyFilter;
   el.querySelector("#vmOldest").onclick = () => {
     const f = filterEl.value;

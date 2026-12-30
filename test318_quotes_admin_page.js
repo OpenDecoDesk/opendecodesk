@@ -859,7 +859,7 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   sm().querySelector("#qtSendForm").dispatchEvent(new w.Event("submit", { cancelable: true }));
   await wait(() => !sm().querySelector("#qtSendLinkWrap").hidden);
   ok("Send quote sends the email address and the note, trimmed", same(of("sendEstimate")[0], { action: "sendEstimate", id: QSAM, email: "sam@example.com", message: "Here is your <quote>.", key: "cookie" }));
-  ok("an email that couldn't go: the window stays, says the quote is marked sent, and shows its link to send another way", !!sm() && sm().querySelector("#qtSendLinkNote").textContent === "The quote is marked sent, but the email couldn't be sent. Copy this link and send it to the customer yourself." &&
+  ok("an email that couldn't go: the window stays, says the quote is marked sent, and shows its link to send another way", !!sm() && sm().querySelector("#qtSendLinkNote").textContent === "Email not sent. Copy this link and send it to the customer yourself." &&
     /^https:\/\/acme\.[^/]+\/\?estimate=[0-9a-f]{32}$/.test(sm().querySelector("#qtSendLink").value) && sm().querySelector("#qtSendLink").value.endsWith(est(QSAM).token) && sm().querySelector("#qtSendLink").readOnly);
   ok("…the link has focus, the button now reads Done, and Cancel is gone", d.activeElement === sm().querySelector("#qtSendLink") && sm().querySelector("#qtSendGo").textContent === "Done" && sm().querySelector("#qtSendCancel").hidden && est(QSAM).status === "sent");
   ok("…the note typed there became the quote's note", est(QSAM).message === "Here is your <quote>.");
@@ -867,8 +867,8 @@ process.on("unhandledRejection", (e) => { console.error(e); ok("nothing in the t
   await redrawn(() => sm().querySelector("#qtSendForm").dispatchEvent(new w.Event("submit", { cancelable: true })));
   ok("Done closes the window and draws the quote again, sending nothing more", !modal() && of("sendEstimate").length === 0 && of("getEstimate").length === 1);
   globalThis.__mailOk318 = true;
-  ok("a sent quote is tagged “Sent”, says when and to whom", q("h2.cust-name .qt-st-sent").textContent === "Sent" && qa("#qtPage .cust-sub")[1].textContent === "Sent " + w.adminDate_(est(QSAM).sentAt) + " to sam@example.com");
-  ok("…says it is fixed as sent, all but its internal note", qa("#qtPage .cust-note").some(n => n.textContent === "This quote has been sent, so it is fixed as the customer has it: its lines, prices, title, note to the customer and expiry. Only the internal note can change. The rest can change again if the customer asks for changes."));
+  ok("failed email stays visible after reload", q("h2.cust-name .qt-st-sent").textContent === "Email not sent" && qa("#qtPage .cust-sub")[1].textContent === "Email not sent " + w.adminDate_(est(QSAM).sentAt));
+  ok("…says it is fixed as sent, all but its internal note", qa("#qtPage .cust-note").some(n => n.textContent === "Creating a share link fixed these details: its lines, prices, title, note to the customer and expiry. Only the internal note can change. The rest can change again if the customer asks for changes."));
   ok("…its lines can't be changed: no add buttons, the quantity as text, no Change or Remove", !q(".qt-add") && !q("#qtLines input") && !q("[data-qt-edit]") && !q("[data-qt-remove]") && qa("#qtLines thead th").length === 6 && cells(lines()[0])[1] === "1");
   ok("…no word about catalog prices any more", !q("#qtTotals .cust-note"));
   ok("…only the internal note stays open (title, note to the customer and expiry can't change), with Save; the button reads “Send again…”",

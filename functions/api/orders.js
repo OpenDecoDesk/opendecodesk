@@ -114,7 +114,7 @@ import {
   listCustomers, getCustomer, saveCustomer, setCustomerArchived, mergeCustomers, setOrderCustomer,
   normalizeQtyBreaks_, orderBreakQty_,
   normalizeMinQty_, cartMinQtyProblem_,
-  createEstimate, getEstimate, listEstimates, saveEstimateItems, setEstimateFields, markEstimateSent, setEstimateConverted, cancelEstimate,
+  createEstimate, getEstimate, listEstimates, saveEstimateItems, setEstimateFields, markEstimateSent, recordQuoteEmail, setEstimateConverted, cancelEstimate,
   listDiscountCodes, getDiscountCode, saveDiscountCode, createDiscountCodesForEmails, setDiscountCodeActive, deleteDiscountCode,
   checkDiscountCode, claimDiscountCode, releaseDiscountCodeUse,
   priceItem, CUSTOM_DESIGN_KINDS, CUSTOM_PLAIN_LOCATION, customFromConfig,
@@ -5477,7 +5477,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     return { items };
   };
   // The link's token answers for the customer (accept, ask for changes), so only a role that can edit quotes gets it.
-  const estimateAnswer_ = ({ estimate: { token, ...est }, ...got }) => jsonResponse({ status: "ok", estimate: can_("quotes.estimates", "edit") ? { ...est, token } : est, items: got.items, customer: got.customer, totals: got.totals });
+  const estimateAnswer_ = async ({ estimate: { token, ...est }, ...got }) => jsonResponse({ status: "ok", emailReady: typeof emailCanSend === "function" ? await emailCanSend(env).catch(() => false) : undefined, estimate: can_("quotes.estimates", "edit") ? { ...est, token } : est, items: got.items, customer: got.customer, totals: got.totals });
 
   // ---- listEstimates — the Quotes list (and a customer's quotes on their page) ----
   if (body.action === "listEstimates") {
@@ -5660,12 +5660,22 @@ async function handleOrdersPost_(context, listBefore = null) {
       const r = await markEstimateSent(env.DB, id, { sentTo: email, token, taxMode, taxRateBps, newLink });
       if (r && r.error) return jsonResponse({ status: "error", message: r.error }, 409);
       const sent = await getEstimate(env.DB, id);
+      // A second editor may have reissued or cancelled the quote since this
+      // attempt. Never combine one attempt's link with another's recipient.
+      if (!sent?.estimate || sent.estimate.status !== "sent" || sent.estimate.sendCount !== r.sendCount ||
+          sent.estimate.token !== r.token || sent.estimate.sentTo !== email) {
+        return jsonResponse({ status: "error", message: "The quote changed during sending. Reload it before trying again." }, 409);
+      }
       const base = org.subdomain ? `https://${org.subdomain}.${rootDomain(env)}` : new URL(request.url).origin;
-      const link = `${base}/?estimate=${token}`;
+      const link = `${base}/?estimate=${r.token}`;
       const message = body.message !== undefined ? String(body.message == null ? "" : body.message).slice(0, 3000) : (sent.estimate.message || "");
       // The greeting names the customer on file (their company when the record has no person's name).
       const customerName = String((sent.customer && (sent.customer.name || sent.customer.company)) || "");
-      const emailSent = !!(await sendEstimateEmail(env, { estimate: sent.estimate, items: sent.items, totals: sent.totals, orgName: org.name || "", link, message, customerName }));
+      let emailSent = false;
+      try { emailSent = !!(await sendEstimateEmail(env, { to: email, estimate: sent.estimate, items: sent.items, totals: sent.totals, orgName: org.name || "", link, message, customerName })); }
+      catch { /* Keep the link available for manual sharing. */ }
+      try { await recordQuoteEmail(env.DB, id, r, emailSent); }
+      catch { /* Older databases show link creation only. */ }
       audit({ orgId: est.orgId, orderId: null, action: "estimate.sent",
         detail: { estimateId: id, number: est.number, to: email, emailSent, total: sent.totals ? sent.totals.total : null, sendCount: Number(sent.estimate.sendCount) || 1, ...(newLink ? { newLink: true } : {}) } });
       return jsonResponse({ status: "ok", sentTo: email, emailSent, link });

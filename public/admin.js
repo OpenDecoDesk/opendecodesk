@@ -919,6 +919,8 @@ async function adminRoute() {
 
   // A step still owed (account set-up, a new password, two-step enrolment) comes first, whatever the address says.
   if (adminPending) { renderPendingStep_(app); return; }
+  const before = document.title, destination = location.hash;
+  try {
 
   if (window.oddDesktop?.hybridActive) {
     window.hybridIsolated_ = await window.oddDesktop.hybridActive();
@@ -1243,6 +1245,18 @@ async function adminRoute() {
 
   adminSetHash("picker");
   renderAdminPicker(app);
+  } finally {
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => {
+      if (location.hash !== destination || adminRoute.lastPage === destination) return;
+      adminRoute.lastPage = destination;
+      const heading = app.querySelector("h1,h2,[role=heading]");
+      if (heading && document.title === before) document.title = adminTitle_(heading.textContent.trim());
+      if (document.querySelector('[aria-modal="true"]') || document.activeElement?.matches?.("input,textarea,select,[contenteditable]")) return;
+      const target = heading || app;
+      target.tabIndex = -1;
+      target.focus();
+    });
+  }
 }
 
 // The sign-in prompt: email and password. (It began as a replacement for window.prompt() for the
@@ -1266,7 +1280,7 @@ function promptAdminPassphrase(opts){
         ${opts.error ? `<div class="admin-pass-error" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:10px;">${escapeHtml(opts.error)}</div>` : ""}
         ${opts.startFresh ? `<div class="admin-pass-start-fresh" role="alert" style="color:#b03a2e;font-size:13px;margin-bottom:10px;">The backup that was restored has no Admin who can sign in on this computer. Use “Start fresh…” below: it can back up everything first, and then starts the program as new.</div>` : ""}
         <label for="adminEmailInput">Email</label>
-        <input type="email" id="adminEmailInput" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" value="${escapeHtml(rememberedAdminEmail_())}" style="margin-bottom:10px;" />
+        <input type="email" id="adminEmailInput" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" value="${escapeHtml(opts.email ?? rememberedAdminEmail_())}" style="margin-bottom:10px;" />
         <label for="adminPassInput">Password</label>
         <input type="password" id="adminPassInput" name="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" />
         ${opts.note ? `<p style="font-size:12px;margin:8px 0 0;color:#666;">${escapeHtml(opts.note)}</p>` : `<p style="font-size:12px;margin:8px 0 0;color:#666;">New install? Leave the email empty and type the setup password: the one you chose on Cloudflare's page, or the passphrase the installer printed.</p>`}
@@ -1929,7 +1943,8 @@ async function adminLoginOnce_(){
   // A restored backup never gets that passphrase (desktop/server.js firstRunKey): with no Admin in it who can sign
   // in here, the prompt points to Start fresh instead.
   const desktopKey = adminDesktop_() ? await adminDesktopFirstRunKey_() : null;
-  const signInHelp = adminDesktop_() && !desktopKey ? await adminDesktopSignInHelp_() : undefined;
+  let signInHelp = adminDesktop_() && !desktopKey ? await adminDesktopSignInHelp_() : undefined;
+  for (;;) {
   const key = desktopKey || (await promptAdminPassphrase(signInHelp)) || "";
   if(!key) return "";
   const email = desktopKey ? "" : _adminSignInEmail;
@@ -1973,8 +1988,13 @@ async function adminLoginOnce_(){
     return "";
   }
 
-  showToast(data && data.message === "Unauthorized" ? "That email and password don't match." : ((data && data.message) || "Couldn't sign in."), true);
+  if (!desktopKey && data && data.message === "Unauthorized") {
+    signInHelp = { ...signInHelp, email, error: "That email and password don't match. Try again." };
+    continue;
+  }
+  showToast((data && data.message) || "Couldn't sign in.", true);
   return "";
+  }
 }
 
 // The orders of an answer asked for with `lean: true` (orders.js leanOrders_), whole again, field for field and in the
@@ -4046,6 +4066,12 @@ function renderAdminNav(){
     nav = document.createElement("nav");
     nav.id = "adminNav";
     nav.setAttribute("aria-label", "Admin");
+    const skip = document.createElement("a");
+    skip.href = "#app";
+    skip.className = "admin-skip";
+    skip.textContent = "Skip to content";
+    skip.onclick = e => { e.preventDefault(); app.tabIndex = -1; app.focus(); };
+    app.parentNode.insertBefore(skip, app);
     app.parentNode.insertBefore(nav, app);
     if(!window._navDropdownCloserInstalled){
       window._navDropdownCloserInstalled = true;
@@ -11145,7 +11171,7 @@ function showLocalSaleModal(products, blanks, opts = {}){
     overlay.className = "admin-pass-overlay";
     overlay.innerHTML = `
       <form class="admin-pass-box" id="localSaleForm" style="max-width:480px;max-height:90vh;overflow-y:auto;">
-        <div style="font-weight:600;font-size:15px;margin-bottom:14px;">Record local sale</div>
+        <div style="font-weight:600;font-size:15px;margin-bottom:14px;" data-dialog-title>Record local sale</div>
 
         <div id="lsReorderNote" role="status" style="display:none;font-size:13px;line-height:1.4;padding:8px 10px;margin:0 0 12px;border:1px solid #fde68a;border-radius:5px;background:#fffbeb;color:#78350f;"></div>
         <div id="lsLines">${lineHtml(0)}</div>
@@ -15489,16 +15515,17 @@ function setupStatusHtml_(items){
   const sorted = items.map((it, n) => [it, n]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
   const need = items.filter(i => !i.ready && i.level !== "optional").length;
   const mark = (i) => i.ready ? ["✓", "Ready", "#1e7a3c"] : i.level === "required" ? ["✗", "Not set up — required", "#b03a2e"]
-    : i.level === "recommended" ? ["!", "Not set up", "#b9770e"] : ["–", "Not set up (optional)", "#6b6b6b"];
+    : i.level === "recommended" ? ["!", "Not set up", "#884700"] : ["–", "Not set up (optional)", "#6b6b6b"];
+  const setupPage = { stripe:"payments", paymentDetails:"payments", shippo:"shipping", turnstile:"sitekeys", turnstileUploads:"sitekeys", images:"sitekeys", receipts:"sitekeys", designs:"sitekeys", email:"email", business:"business", salesTax:"salesTax" };
   return `<h2 class="admin-h2 admin-h-flush">Setup status</h2>
         <div class="admin-note" style="margin-bottom:10px;">${need
-          ? `<strong>${need} thing${need === 1 ? "" : "s"} still need${need === 1 ? "s" : ""} setting up.</strong> ${adminDesktop_() ? "Each is on this page." : "Things set on the server (keys, buckets, the domain) are changed with <code>npm run setup</code> or in the Cloudflare dashboard — see docs/configuration.md; the rest are on this page."}`
+          ? `<strong>${need} thing${need === 1 ? "" : "s"} still need${need === 1 ? "s" : ""} setting up.</strong> ${adminDesktop_() ? "Each is on this page." : "Follow the setup links below. For remaining server settings, see docs/configuration.md or use the Cloudflare dashboard."}`
           : adminDesktop_() ? "Everything is set up." : "Everything this site needs is set up. Optional services that aren't in use are listed as off."} Only whether each thing is set is shown here — never a key or password.</div>
         <div id="gSetupStatus" role="status" data-to-do="${need}" style="border:1px solid var(--line, #ddd);border-radius:6px;margin-bottom:26px;">${sorted.map(i => { const [sym, word, color] = mark(i); return `
           <div class="setup-row" data-key="${escapeHtml(i.key)}" data-ready="${i.ready ? "1" : "0"}" data-level="${escapeHtml(i.level)}" style="display:flex;gap:10px;padding:8px 10px;border-top:1px solid var(--line, #eee);align-items:flex-start;">
             <span aria-hidden="true" style="color:${color};font-weight:700;width:14px;text-align:center;">${sym}</span>
             <div style="flex:1;min-width:0;"><strong>${escapeHtml(i.label)}</strong> <span style="color:${color};font-size:12px;font-weight:600;">${word}</span>
-              <div class="admin-note">${escapeHtml(i.affects || "")}${i.note ? ` <strong>${escapeHtml(i.note)}</strong>` : ""}</div></div>
+              <div class="admin-note">${escapeHtml(i.affects || "")}${!i.ready && !adminDesktop_() && setupPage[i.key] ? ` <a href="#getstarted/d:${setupPage[i.key]}">Set this up</a>` : ""}${i.note && !/npm run setup/.test(i.note) ? ` <strong>${escapeHtml(i.note)}</strong>` : ""}</div></div>
           </div>`; }).join("")}</div>`;
 }
 // Of everything on the Global settings form, only the payment-method boxes wait for Publish: they
@@ -21674,7 +21701,7 @@ function dialogize_(ov, opts){
   box.setAttribute("aria-modal", "true");
   if (opts.label) box.setAttribute("aria-label", opts.label);
   else if (!box.hasAttribute("aria-labelledby")) {
-    const head = box.querySelector("[data-dialog-title], h1, h2, h3, h4, label");
+    const head = box.querySelector("[data-dialog-title]") || box.querySelector("h1, h2, h3, h4");
     if (head) { if (!head.id) head.id = "dlgTitle" + (++dialogSeq_); box.setAttribute("aria-labelledby", head.id); }
   }
   if (!box.hasAttribute("tabindex")) box.setAttribute("tabindex", "-1");
@@ -35936,7 +35963,7 @@ function showEditOrderModal(order, products, ctx){
     overlay.className = "admin-pass-overlay";
     overlay.innerHTML = `
       <div class="admin-pass-box" style="max-width:720px;width:95vw;max-height:85vh;overflow-y:auto;">
-        <div style="font-weight:700;font-size:16px;margin-bottom:4px;">Edit items — ${escapeHtml(order.orderId)}</div>
+        <div style="font-weight:700;font-size:16px;margin-bottom:4px;" data-dialog-title>Edit items — ${escapeHtml(order.orderId)}</div>
         <div style="font-size:13px;color:var(--ink-soft,#666);margin-bottom:12px;">${escapeHtml(order.customerName)}${showMoney_ ? ` · Original total: ${adminMoney_(Number(order.total))}` : ""}</div>
         <table class="stack-mobile eo-lines" style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px;">
           <thead>

@@ -60,6 +60,13 @@ const {onRequestGet,onRequestPost}=require("./functions/api/invoice.js");
     await desk.DB.prepare("INSERT INTO closed_periods(month,closedAt) VALUES('2026-01','t')").run();
     await assert.rejects(call(desk,"import",reviewed),/period/);
     await desk.DB.prepare("DELETE FROM closed_periods").run();
+    // With the separate period-review feature, reopening alone cannot release a hold.
+    const hold=(await call(desk,"status")).health?.hold;
+    if(hold){
+      assert.equal(hold.month,"2026-01");
+      await assert.rejects(call(desk,"import",reviewed),/Website connection/);
+      await call(desk,"reviewPeriod",{id:hold.id,owner:"Bookkeeper",confirm:true});
+    }
     const accepted=await call(desk,"import",reviewed);
     assert.ok((await call(desk,"import",reviewed)).duplicate);
     assert.equal((await desk.DB.prepare("SELECT totalCents FROM orders WHERE orderId='A'").first()).totalCents,1300);

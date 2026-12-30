@@ -249,7 +249,12 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
     const ship = (features) => new Function("g", "getCatalogData", "const { rateLimited, getBoxPresets, selectBox, getProductsByOrg, getShipFromAddress, lineQty, QTY_MESSAGE } = g; const rateLimitResponse = () => null;\n" +
       hostSrc + "\n" + httpSrc + "\n" + strip(read("functions/_lib/quoteToken.js")) + "\n" + strip(read("functions/api/shipping.js")) + "\nreturn onRequestPost;")(g, async () => ({ subdomainMap: SUBS, features }));
     const realFetch = global.fetch; let called = 0;
-    global.fetch = async () => { called++; return { json: async () => ({ rates: [{ amount: "9.00", provider: "USPS", servicelevel: { name: "Ground" } }] }) }; };
+    // A pending receipt from the checkout fixture may finish during this probe.
+    // Only calls to the actual carrier count as quotes.
+    global.fetch = async url => {
+      if (new URL(url).hostname === "api.cloudflare.com") return Response.json({success:true});
+      if (String(url) !== "https://api.goshippo.com/shipments/") throw Error("Unexpected provider");
+      called++; return { json: async () => ({ rates: [{ amount: "9.00", provider: "USPS", servicelevel: { name: "Ground" } }] }) }; };
     const req = () => ({ env: { SHIPPO_API_KEY: "k", DB: {}, QUOTE_SIGNING_SECRET: "s".repeat(40) }, request: { url: "https://acme.example.com/api/shipping", json: async () => ({ zip: "43004", items: [{ productId: "tee", qty: 1 }] }), headers: { get: () => null } } });
     let res = await ship({ shipping: false })(req());
     ok("off: /api/shipping refuses to quote, without calling the carrier", res.status === 403 && /isn't available/.test(JSON.parse(await res.text()).message) && called === 0);

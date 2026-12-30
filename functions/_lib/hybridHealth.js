@@ -21,6 +21,7 @@ export async function hybridHealth(db, pair, now = Date.now()) {
       warning: stale ? "No recorded desktop contact for at least 24 hours. Open the paired desktop, check Website connection before fulfilling orders." : "" };
   }
   const row = await db.prepare(`SELECT
+    (SELECT local FROM exchange_links WHERE kind='periodReview' AND remote='current' AND revision=(SELECT cursor FROM exchange_pair WHERE id=1)) periodReview,
     (SELECT local FROM exchange_links WHERE kind='hybridHealth' AND remote='restore') restoredAt,
     (SELECT local FROM exchange_links WHERE kind='hybridHealth' AND remote='automatic') automatic,
     (SELECT COUNT(*) FROM exchange_requests WHERE reviewedAt IS NULL) unresolved`).first();
@@ -28,10 +29,11 @@ export async function hybridHealth(db, pair, now = Date.now()) {
   const newer = !pair.lastSync || last.at >= pair.lastSync;
   const retrying=!!(newer && last.transient && last.failures<4);
   const error = newer && !retrying && last.error || "";
+  const hold=row?.periodReview && JSON.parse(row.periodReview);
   const warning = row?.restoredAt ? "A backup was restored. Automatic sync is paused. Compare both installations and receipts before resuming." :
-    pair.historyWarning || error;
+    pair.historyWarning || (hold && !hold.approvedBy ? "Sync stopped at "+hold.ref+" in closed period "+hold.month+". Review Website connection." : error);
   const due = newer && last.next || (pair.lastSync ? Date.parse(pair.lastSync) + pair.minutes * 60000 : now);
-  return { warning, retrying, restoredAt:row?.restoredAt || null, unresolved:row?.unresolved || 0,
+  return { warning, retrying, hold, restoredAt:row?.restoredAt || null, unresolved:row?.unresolved || 0,
     nextCheck: pair.minutes && !pair.historyWarning && !row?.restoredAt ? iso(due) : null,
     lastAttempt:last.at || null, active: pair.lease > now };
 }
@@ -53,7 +55,7 @@ export async function automaticSync(env, exchange, force = false, clock = Date.n
     (SELECT local FROM exchange_links WHERE kind='hybridHealth' AND remote='automatic') automatic
     FROM exchange_pair WHERE id=1 AND side='desktop' AND minutes>0 AND remoteUrl<>'' AND peer IS NOT NULL AND revoked=0
     AND NOT EXISTS (SELECT 1 FROM exchange_links WHERE (kind='syncWarning' AND remote='history') OR
-      (kind='hybridHealth' AND remote='restore'))`).first();
+      (kind='hybridHealth' AND remote='restore') OR (kind='periodReview' AND remote='current' AND json_extract(local,'$.approvedBy') IS NULL))`).first();
   if (!p || p.lease>clock()) return;
   const previous=decodeHealth(p.automatic);
   const due=(!p.lastSync || previous.at>=p.lastSync) && previous.next || Date.parse(p.lastSync) + p.minutes * 60000;

@@ -108,8 +108,38 @@ async function renderExchange_(app,view='home') {
       node("td",money?(value/100).toLocaleString("en-US",{style:"currency",currency:"USD"}):value,row).style.textAlign="right";
     }
   }
+  function download(name,data) {
+    const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+    const a=document.createElement("a");
+    a.href=url;
+    a.download=name;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+  function archiveReport(archive,box=page) {
+    if(!archive) return;
+    const details=node("details",null,box);
+    node("summary","What stays behind",details);
+    const checklist=[
+      "Keep the website archive and files for historical reference. Check a receipt before proceeding.",
+      "Verify imported orders, payments, stock and refunds against the signed totals.",
+      "Recreate unfinished production work on desktop. Check each order's existing milestones first.",
+      "Reconcile each account against its statement. Include archived expenses and transfers when calculating opening balances. Do not enter imported payments twice."
+    ];
+    node("p","These records stay in the archive. Manage new work and entries on desktop.",details);
+    metrics(details,archive.counts);
+    for(const a of archive.accounts) node("p",a.name+" · opening $"+(a.openingBalanceCents/100).toFixed(2)+" on "+a.openingDate+
+      " · "+(a.lastReconciled?"last reconciliation "+a.lastReconciled:"no reconciliation recorded"),details);
+    for(const text of checklist) {
+      const label=node("label",null,node("p",null,details));
+      node("input",null,label).type="checkbox";
+      node("span"," "+text,label);
+    }
+    button("Download archive inventory",()=>download("archive-inventory.json",{...archive,checklist}),details);
+  }
   function show(box,s) {
     box.replaceChildren();
+    archiveReport(s.archive,box);
     if(s.planning) {
       node("h2","Migration readiness report",box);
       metrics(box,s.reconciliation);
@@ -151,7 +181,7 @@ async function renderExchange_(app,view='home') {
     status.textContent="";
     const hasGuide=desktop && typeof renderHybridGuide_==="function";
     if(hasGuide && view==="home" && !state.revoked &&
-        await renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual})) return;
+        await renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,archiveReport,compareRecords,openManual})) return;
     if(!desktop && view==="home" && typeof renderHybridApproval_==="function" &&
        await renderHybridApproval_({node,button,ask,page,app,state})) return;
     if(state.guided) {
@@ -171,6 +201,31 @@ async function renderExchange_(app,view='home') {
       status.textContent=state.staged?"Online ordering is paused for file transfer.":
         state.paired?"Continue setup using files.":desktop?"Use the desktop app to connect automatically.":"Start from Website connection in the desktop app.";
       openManual();
+      return;
+    }
+    if(desktop && view==="contacts") {
+      title.textContent="Customer follow-up";
+      const {tasks}=await ask("followUps");
+      status.textContent="Contact customers directly. Previous approval links have expired.";
+      button("Download contact list",()=>download("customer-follow-up.json",tasks));
+      for(const task of tasks) {
+        const box=node("details");
+        node("summary",task.customer+" · "+task.kind+" "+task.ref+" · "+task.disposition+
+          (task.owner?" · "+task.owner+" · "+task.due:""),box);
+        const input=(name,value,type)=>{
+          const el=node("input",null,node("label",name+" ",node("p",null,box)));
+          el.type=type; el.value=value;
+          return el;
+        };
+        const owner=input("Owner",task.owner,"text"),due=input("Due date",task.due,"date");
+        const disposition=node("select",null,node("label","Disposition ",node("p",null,box)));
+        for(const value of ["open","contacted","no contact needed"]) node("option",value,disposition).value=value;
+        disposition.value=task.disposition;
+        button("Save follow-up",async()=>{
+          await ask("updateFollowUp",{id:task.id,revision:task.revision,owner:owner.value,due:due.value,disposition:disposition.value});
+          await navigate("contacts");
+        },box);
+      }
       return;
     }
     if(view==="history") {
@@ -194,12 +249,31 @@ async function renderExchange_(app,view='home') {
     if(view==="advanced") {
       title.textContent="Advanced";
       openManual();
+      if(desktop) button("Customer follow-up",()=>navigate("contacts"));
       if(desktop && typeof renderHybridApproval_==="function")
         await renderHybridApproval_({node,button,ask,page,app,state});
       if(typeof renderHybridHealth_==="function") await renderHybridHealth_(state,node,button,ask,app);
       if(desktop && state.remoteUrl) compareRecords("compare");
       if(!desktop) renderRevoke();
       return;
+    }
+    if(desktop && h.hold) {
+      const hold=h.hold;
+      const age=Math.max(0,Math.floor((Date.now()-Date.parse(hold.since))/60000));
+      node("strong","Blocked at "+hold.ref+" · "+hold.month+" · waiting "+age+" min");
+      node("p",hold.pending+" changes on this page"+(hold.more?", with more waiting":"")+". Last accepted position "+state.cursor+".");
+      if(!hold.approvedBy) {
+        const owner=field("Bookkeeper","text",hold.owner);
+        button("Assign review",async()=>{
+          await ask("reviewPeriod",{id:hold.id,owner:owner.value});
+          await navigate("home");
+        });
+        node("p","Check the adjustment, reconcile it against the statement and reopen the month before retrying. Verify the next receipt before closing it again.");
+        button("Reviewed and reconciled — allow retry",async()=>{
+          await ask("reviewPeriod",{id:hold.id,owner:owner.value,confirm:true});
+          await navigate("home");
+        });
+      } else node("p","Reviewed by "+hold.approvedBy+". Retry the exchange.");
     }
     if(state.migrating) {
       status.textContent="Finish importing orders before resuming normal work.";
@@ -232,6 +306,7 @@ async function renderExchange_(app,view='home') {
     if(desktop) {
       if(state.minutes && !h.restoredAt) renderSync(state);
       if(!state.remoteUrl) openManual();
+      if(state.pendingContacts) button("Customer follow-up ("+state.pendingContacts+")",()=>navigate("contacts"));
       if(state.requests?.length) button("Review requests ("+state.requests.length+")",()=>navigate("requests"));
       button("Connection settings",()=>navigate("settings"));
       button("Sync history",()=>navigate("history"));
@@ -324,6 +399,24 @@ async function renderExchange_(app,view='home') {
     });
   }
   function renderManual(state,desktop) {
+    if(desktop && h.hold) {
+      const hold=h.hold;
+      const age=Math.max(0,Math.floor((Date.now()-Date.parse(hold.since))/60000));
+      node("strong","Blocked at "+hold.ref+" · "+hold.month+" · waiting "+age+" min");
+      node("p",hold.pending+" changes on this page"+(hold.more?", with more waiting":"")+". Last accepted position "+state.cursor+".");
+      if(!hold.approvedBy) {
+        const owner=field("Bookkeeper","text",hold.owner);
+        button("Assign review",async()=>{
+          await ask("reviewPeriod",{id:hold.id,owner:owner.value});
+          await navigate("home");
+        });
+        node("p","Check the adjustment, reconcile it against the statement and reopen the month before retrying. Verify the next receipt before closing it again.");
+        button("Reviewed and reconciled — allow retry",async()=>{
+          await ask("reviewPeriod",{id:hold.id,owner:owner.value,confirm:true});
+          await navigate("home");
+        });
+      } else node("p","Reviewed by "+hold.approvedBy+". Retry the exchange.");
+    }
     if(state.migrating) {
       status.textContent="Migration in progress through position "+state.cursor+". Keep both installations idle until the final totals match.";
     }

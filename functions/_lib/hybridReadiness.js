@@ -4,6 +4,7 @@
 import { assessment } from "./exchangeMigration.js";
 import { isDesktopEdition } from "./hostConfig.js";
 
+import {archiveInventory,affectedLinks} from "./hybridReview.js";
 const BACKUP_KEY = "hybridWebBackup";
 export const BACKUP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const fail = message => { throw Object.assign(new Error(message), { exchange: true }); };
@@ -55,13 +56,6 @@ const processorUsage = `SELECT EXISTS(SELECT 1 FROM order_payments JOIN orders U
       EXISTS(SELECT 1 FROM account_transfers WHERE externalRef<>'') payouts`;
 // Existing quote/proof URLs stay on the website. Only display names and
 // record references are needed to follow up, never the tokens themselves.
-const affectedLinks = `SELECT 'quote' kind, e.number id, COALESCE(NULLIF(c.name,''),NULLIF(c.company,''),NULLIF(e.sentTo,''),c.email) customer
-      FROM estimates e JOIN customers c ON c.id=e.customerId
-      WHERE e.status IN ('draft','sent','changes','accepted') AND COALESCE(e.token,'')<>''
-      UNION ALL SELECT 'proof', v.orderId, COALESCE(NULLIF(v.customerName,''),NULLIF(o.customerName,''),v.customerEmail)
-      FROM design_verifications v JOIN orders o ON o.orderId=v.orderId
-      WHERE v.status='pending' AND o.isTest=0 ORDER BY 1,2,3`;
-
 export async function webReadiness(env) {
   if (isDesktopEdition(env)) fail("Run the web checks on the website.");
   const db = env.DB;
@@ -76,7 +70,7 @@ export async function webReadiness(env) {
   if (record) {
     try { backup = evidence(JSON.parse(record.value)); } catch { /* new evidence needed */ }
   }
-  return { ...report, links: affected.results || [], accounts: accounts.results || [], processor, backup, at: new Date().toISOString() };
+  return { ...report, archive:await archiveInventory(db), links: affected.results || [], accounts: accounts.results || [], processor, backup, at: new Date().toISOString() };
 }
 
 // The friendly check happens before generating the stage. Repeat the exact
@@ -141,7 +135,7 @@ export async function desktopReadiness(env, input = {}) {
     conflicts.push("Web payment accounts changed. Repeat the practice import and review account matches.");
   const estimatedPauseMs = measured ? Math.ceil(elapsedMs) : null;
   if (estimatedPauseMs > 2 * 60 * 60 * 1000) warnings.push("The practice run took more than two hours. Allow extra time before pausing sales.");
-  return { ready: !conflicts.length, conflicts: [...new Set(conflicts)], warnings, backup, webBackup,
+  return { ready: !conflicts.length, conflicts: [...new Set(conflicts)], warnings, backup, webBackup, archive:web?.archive,
     elapsedMs, estimatedPauseMs, bytes, packages, accounts, links: web?.links || [],
     expected: { accounts: web?.accounts, processor: web?.processor, links: web?.links, backup: webBackup } };
 }

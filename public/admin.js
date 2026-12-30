@@ -91,6 +91,7 @@ const ADMIN_ACTIONS_ = {
   setLineItemRefund(){ setLineItemRefund(this.dataset.org,this.dataset.row,{ over: this.dataset.amount, card: this.dataset.card },this.dataset.pay); },
   ordersShowMore_(){ ordersShowMore_(); },
   onOrdersDateChange(){ onOrdersDateChange(); },
+  ordersOlderOpen_(){ window._ordersFilter.olderOpen=this.checked; rerenderOrdersView(); },
   ordersIncludeCompleted_(){ ordersSetInclude('completed', this.checked); },
   ordersIncludeCancelled_(){ ordersSetInclude('cancelled', this.checked); },
   ordersSearchInput_(){ ordersSearchTyped_(this.value); },
@@ -2013,7 +2014,7 @@ function summaryOrders_(rest){
 // What the list asks for: as many orders in full as it draws, picked as its include boxes do.
 function ordersPageAsk_(){
   const v = window._orderView || {};
-  return { show: Math.max(ORDERS_FULL_MAX_, Number(window._ordersRenderLimit) || 0), includeCompleted: !!v.includeCompleted, includeCancelled: !!v.includeCancelled };
+  return { olderOpen: !!window._ordersFilter?.olderOpen, show: Math.max(ORDERS_FULL_MAX_, Number(window._ordersRenderLimit) || 0), includeCompleted: !!v.includeCompleted, includeCancelled: !!v.includeCancelled };
 }
 // Newest first; orders placed at the same moment (an import with only dates) by number, as the server lists them.
 function newestFirst_(a, b){ return new Date(b.placedAt) - new Date(a.placedAt) || (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : 0); }
@@ -7777,7 +7778,7 @@ function listSearchEmptyHtml_(id){ return `<div class="cust-note list-search-emp
 // every org into one table with per-row actions; picking a single shop shows that shop's full view
 // (bulk bar, blank-order breakdown, labels, export) via renderAdminOrders. Both share the filter bar.
 // The default range: the business's last 30 days and today.
-function ordersDefaultDates_(){ return { from: localToday_(-30), to: localToday_() }; }
+function ordersDefaultDates_(){ return { from: localToday_(-30), to: localToday_(), olderOpen: true }; }
 window._ordersFilter = window._ordersFilter || ordersDefaultDates_();
 // The default range keeps following the calendar: a page left open overnight shows the new day's orders on the next
 // load or Refresh. `to` moves while it's still the day it was set to automatically, and `from` too while the whole
@@ -7857,7 +7858,8 @@ function ordersDateFilter_(orders){
   // The From day's first moment to the To day's last, on the business's calendar.
   const from = f.from ? new Date(localDayStartIso_(f.from)) : null;
   const to = f.to ? new Date(localDayEndIso_(f.to)) : null;
-  return orders.filter(o => { const d = new Date(o.placedAt); return (!from || d >= from) && (!to || d <= to); });
+  return orders.filter(o => { const d = new Date(o.placedAt); const open = f.olderOpen && !o.completedAt && !o.voidedAt && !o.isTest && (o.items || []).some(it => !it.cancelDate);
+    return (!from || d >= from || open) && (!to || d <= to); });
 }
 
 // The shared filter bar: shop select + date range + the two include boxes + Refresh, and (single
@@ -7873,6 +7875,7 @@ function ordersFilterBar_(selectedOrgId){
       <label style="${lbl}">To<br><input type="date" id="ordFilterTo" value="${escapeHtml(f.to || "")}" data-admin-change="onOrdersDateChange" style="${inp}"></label>
       <div class="orders-search">${listSearchHtml_("ordQ", "Customer, order #, email or item", window._orderView.q || "", 'data-admin-input="ordersSearchInput_"')}${listSearchCountHtml_("ordQ")}</div>
       <div style="display:flex;gap:4px 18px;flex-wrap:wrap;padding-bottom:6px;">
+        <label class="checkbox-row" style="margin:0;"><input type="checkbox" id="ordOlderOpen" ${f.olderOpen ? "checked" : ""} data-admin-change="ordersOlderOpen_"> Include older open orders</label>
         <label class="checkbox-row" style="margin:0;"><input type="checkbox" id="ordIncludeCompleted" ${window._orderView.includeCompleted ? "checked" : ""} data-admin-change="ordersIncludeCompleted_"> Include completed</label>
         <label class="checkbox-row" style="margin:0;"><input type="checkbox" id="ordIncludeCancelled" ${window._orderView.includeCancelled ? "checked" : ""} data-admin-change="ordersIncludeCancelled_"> Include cancelled</label>
       </div>
@@ -7885,6 +7888,7 @@ function ordersFilterBar_(selectedOrgId){
 function onOrdersDateChange(){
   const from = document.getElementById("ordFilterFrom"), to = document.getElementById("ordFilterTo");
   window._ordersFilter = { from: from ? from.value : "", to: to ? to.value : "" };
+  const older=document.getElementById("ordOlderOpen"); if(older) older.checked=false;
   window._ordersRenderLimit = ORDERS_RENDER_STEP_;
   rerenderOrdersView();
 }
@@ -8459,7 +8463,7 @@ function drawAllShopsOrders_(){
   const merged = ordersAllShops_(v);
   const inView = ordersDateFilter_(merged), shown = orderViewFilter_(inView);
   ordersSearchCount_(inView);
-  if(!merged.length){ panel.innerHTML = `<div class="admin-empty">No orders yet.</div>`; return; }
+  if(!merged.length){ panel.innerHTML = `<div class="admin-empty">No orders match the current dates. Widen the dates or include older open orders.</div>`; return; }
   if(!shown.length && window._orderView.q && orderIncludeFilter_(inView).length){ panel.innerHTML = `<div class="admin-empty list-search-empty">Nothing matches. Clear the search, or widen the date range.</div>`; return; }
   if(!shown.length){ panel.innerHTML = `<div class="admin-empty">No orders match the current filter. Widen the date range or tick "Include completed/cancelled".</div>`; return; }
   // Render cap: the table isn't virtualized, so only the newest few hundred are drawn (ordersRenderSlice_); the
@@ -8505,7 +8509,7 @@ function renderAdminOrders(app, org, opts){
     fetchOrders(org.orgId),
     !adminFeatureOn_("designVerification") ? Promise.resolve({status:"error"}) : fetch("/api/orders", {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({action:"listDesignVerifications", org:org.orgId, key:adminKey,
+      body: JSON.stringify({action:"listDesignVerifications", org:org.orgId, key:adminKey, olderOpen:!!window._ordersFilter?.olderOpen,
         dateFrom: (window._ordersFilter || {}).from || "", dateTo: (window._ordersFilter || {}).to || ""})
     }).then(r => r.ok ? r.json() : {status:"error"}).catch(() => ({status:"error"})),
     fetch("/api/orders", {
@@ -8537,7 +8541,7 @@ function renderAdminOrders(app, org, opts){
       return;
     }
     if(orders.length === 0 && !((window._ordersRest || {})[org.orgId] || []).length){
-      panel.innerHTML = `<div class="admin-empty">No orders placed yet for ${escapeHtml(org.name)}.</div>`;
+      panel.innerHTML = `<div class="admin-empty">No orders match the current dates for ${escapeHtml(org.name)}. Widen the dates or include older open orders.</div>`;
       return;
     }
     // Completed orders are hidden unless "Include completed" is ticked; counts, totals, the

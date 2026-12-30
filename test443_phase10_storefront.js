@@ -155,6 +155,16 @@ const txt = (el) => el ? el.textContent.replace(/\s+/g, " ").trim() : null;
     ok("a refusal without a sentence still says \"That code isn't right.\"", $("shopLockedError").textContent === "That code isn't right.");
     p.over = null;
 
+    const tokens = [];
+    p.w.getTurnstileToken = async (box, key) => { tokens.push([box.id,key]); return "verified"; };
+    p.over = async (u, b) => b?.action === "unlockShop" ? !b.turnstileToken
+      ? jsonReply(429, {status:"challenge", turnstileSiteKey:"site"})
+      : jsonReply(200, {status:"ok", ok:false, message:"Checked."}) : null;
+    p.submit("Demo");
+    await wait(() => $("shopLockedError").textContent === "Checked.");
+    ok("busy shop prompts once and retries with the token", tokens.length === 1 && tokens[0].join() === "shopLockedChallenge,site" &&
+      p.unlockPosts().pop().body.turnstileToken === "verified" && !$("shopLockedOpen").disabled);
+    p.over = null;
     p.keepCookie = false;
     p.submit("Lions 2026"); await wait(() => /cookies/.test($("shopLockedError").textContent));
     ok("the right code but the browser keeps no cookie: \"Your browser didn't keep the code. Allow cookies for this site, then try again.\"",

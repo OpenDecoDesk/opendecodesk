@@ -209,6 +209,20 @@ import { boardViewAction_, boardViewsFor_ } from "../_lib/boardViewActions.js";
 import { DECORATION_TYPES, DECORATION_KEYS, DEFAULT_DECORATION_PRICING, normalizeDecorationTypes, normalizeDecorationPricing, priceDecoration } from "../_lib/db.js";
 import { expireCheckoutSession, createCheckoutSession, CHECKOUT_LINK_SECONDS, listCacheVersions_, readCachedList_, refreshCachedLists_, peekCachedList_, blankListDelta_ } from "../_lib/db.js";
 
+// The public receipt is sent to an unverified address. Share one allowance across
+// shops, including gift card purchases. Keep the full buyer name in the books.
+async function publicOrderReceipt_(env, order) {
+  const email = String(order.contact || "").trim().toLowerCase();
+  if (!email) return false;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(email));
+  const recipient = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  const slot = await rateLimited(env, "public_receipt", recipient, 5, 15 * 60);
+  if (slot.blocked) return false;
+  const first = String(order.customerName || "").trim().split(/\s+/, 1)[0];
+  const customerName = /^\p{L}[\p{L}\p{M}’'-]{0,29}$/u.test(first) ? first : "there";
+  return sendOrderReceivedEmail(env, { ...order, customerName });
+}
+
 const ORDER_ID_RE = /^[A-Za-z0-9\-]{1,64}$/;
 // ---- Phase 9 (migrations/0122) helpers: plain "YYYY-MM-DD" days (UTC arithmetic on the string, never the clock) ----
 const p9Day_ = (d) => isRealDay(d);
@@ -12133,11 +12147,11 @@ async function handleOrdersPost_(context, listBefore = null) {
   // checkDiscountCode. Right → { ok: true } and the odd_shop_<orgId> cookie (30 days; http.js); wrong → { ok: false } with
   // one sentence, 200. A shop with no code answers ok (nothing to open). Neither answer says anything else about the shop.
   // A try is counted before its code is checked, so tries sent at the same moment are all counted, and given back when the
-  // code is right: only wrong codes use up a limit. Two limits per shop, 429 past either until its window ends:
+  // code is right: only wrong codes use up a limit. Two limits per shop:
   //   - one address: 10 in 15 minutes;
   //   - everyone together: 100 in 5 minutes. A try refused by the first limit never reaches this one, so one address can
   //     use at most 10 of the 100. It is roomy for a whole school typing a code at once, and the short window means that
-  //     when it does fill up, new visitors wait 5 minutes at most. Visitors who already opened the shop aren't held up.
+  //     when full, new visitors can pass Turnstile (if configured) or wait up to five minutes.
   const STOREFRONT_UNLOCK_SHOP_ = "unlockShop", UNLOCK_TRIES_PER_VISITOR_ = 10, UNLOCK_TRIES_ALL_ = 100;
   if (body.action === STOREFRONT_UNLOCK_SHOP_) {
     if (host.kind !== "locked") {
@@ -12162,7 +12176,22 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (mine.blocked) { await rateLimitRelease(env, mine); return rateLimitResponse(mine.retryAfter); }
     const all = await rateLimitReserve(env, "shop_unlock_all", "shop:" + shopId, UNLOCK_TRIES_ALL_, 5 * 60);
     const giveBack = async () => { await rateLimitRelease(env, mine); await rateLimitRelease(env, all); };
-    if (all.blocked) { await giveBack(); return rateLimitResponse(all.retryAfter); }
+    if (all.blocked) {
+      if (!env.TURNSTILE_SECRET_KEY || !env.TURNSTILE_SITE_KEY) {
+        await giveBack();
+        return rateLimitResponse(all.retryAfter);
+      }
+      if (!body.turnstileToken) {
+        await giveBack();
+        return jsonResponse({ status: "challenge", turnstileSiteKey: env.TURNSTILE_SITE_KEY,
+          message: "Complete the bot check to open this shop." }, 429);
+      }
+      const check = await verifyTurnstile(env, body.turnstileToken, request);
+      if (!check.ok) {
+        await giveBack();
+        return jsonResponse({ status: "error", message: check.message || "Please repeat the bot check." }, 403);
+      }
+    }
     const norm = normalizeShopAccessCode(code);
     const right = norm.length >= 1 && norm.length <= 200 && await checkShopAccessCode(env, shopId, norm, row.accessCodeHash);
     const token = right ? await signShopAccessToken(env, shopId, row.accessCodeSetAt || "") : null;
@@ -12572,7 +12601,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const buyReceived = (async () => {
       let saved = null;
       try { saved = await getOrderById(env.DB, buyOrderId); } catch (_) {}
-      if (saved && await sendOrderReceivedEmail(env, saved)) await setOrderEmailTimestamp(env.DB, buyOrderId, "receivedEmailAt", new Date().toISOString());
+      if (saved && await publicOrderReceipt_(env, saved)) await setOrderEmailTimestamp(env.DB, buyOrderId, "receivedEmailAt", new Date().toISOString());
     })().catch((e) => console.error("Order-received email failed for", buyOrderId, e));
     if (typeof context.waitUntil === "function") context.waitUntil(buyReceived); else await buyReceived;
     return buyAnswer();
@@ -13104,7 +13133,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // The saved order is what the email shows: each line's own tax (so prices read before tax), the
     // totals and balance as booked. Only if it can't be read back does the email fall back to what was sent.
     const saved = await savedOrder();
-    const receivedSent = await sendOrderReceivedEmail(env, saved ? { ...saved, manualShipping: manualShipping || saved.shippingPending }
+    const receivedSent = await publicOrderReceipt_(env, saved ? { ...saved, manualShipping: manualShipping || saved.shippingPending }
       : { ...order, items: pricedItems, manualShipping });
     if (receivedSent) {
       await setOrderEmailTimestamp(env.DB, orderId, "receivedEmailAt", new Date().toISOString());

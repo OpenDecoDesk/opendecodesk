@@ -110,9 +110,9 @@ async function increment(db, w){
 
 // Counts this request and reports whether it's over `limit` for the window.
 // Returns {blocked, retryAfter}. `bucket` groups call sites under one budget.
-export async function rateLimited(env, bucket, request, limit){
+export async function rateLimited(env, bucket, request, limit, windowSeconds){
   if(!hasDb(env)) return OPEN; // local dev / tests without a D1 binding
-  const w = windowInfo(bucket, request);
+  const w = windowInfo(bucket, request, windowSeconds);
   if(_blocked.has(w.key)) return blockedResult(w);
   try{
     const count = await increment(env.DB, w);

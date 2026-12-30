@@ -24,7 +24,7 @@ const L = new Function(
   strip(read("functions/_lib/db.js")) + "\n" + strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/_lib/quoteToken.js")) + "\n" +
   strip(read("functions/_lib/rateLimit.js")) + "\n" +
   "const requireAdmin = async () => null; const adminActor = () => 'test'; const adminUser = () => null; const adminCan = () => true;\n" +
-  "const verifyTurnstile = async () => ({ ok: true }); const invalidateCatalogVersionCache = () => {};\n" +
+  "const verifyTurnstile = async (env, token) => ({ ok: token === 'verified' }); const invalidateCatalogVersionCache = () => {};\n" +
   "const getCatalogData = async () => ({ subdomainMap: { club: 'club', band: 'band' }, orgs: {} });\n" +
   "const ensureOrgDomain = async () => ({}), getOrgDomainStatus = async () => ({});\n" +
   "const ordersApi = (function(){\n" + strip(read("functions/_lib/capacity.js")) + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost; })();\n" +
@@ -97,6 +97,18 @@ const L = new Function(
   r = await unlock("Lions 2026", "198.51.100.42");
   ok("the shop's 100 are used: a new visitor waits, 5 minutes at most", r.status === 429 && !r.cookie && r.retryAfter > 0 && r.retryAfter <= 300);
   ok("…which isn't counted against that visitor", counted("rl:shop_unlock_club:198.51.100.42:%") === 0);
+  env.TURNSTILE_SITE_KEY = "site";
+  env.TURNSTILE_SECRET_KEY = "secret";
+  const challenged = (code, turnstileToken, ip = "198.51.100.42") =>
+    post(shopOrigin("club") + "/api/orders", {action:"unlockShop", orgId:"club", code, turnstileToken}, {ip});
+  r = await challenged("Lions 2026");
+  ok("busy shop asks for a challenge without setting a cookie", r.status === 429 && r.body.status === "challenge" && r.body.turnstileSiteKey === "site" && !r.cookie);
+  ok("failed challenge does not admit visitors", (await challenged("Lions 2026", "invalid")).status === 403);
+  ok("verified visitors still need the access code", !(await challenged("wrong", "verified")).body.ok);
+  ok("verified visitor with the right code gets the shop cookie", !!(await challenged("Lions 2026", "verified")).cookie);
+  ok("the visitor's own cap still holds", (await challenged("Lions 2026", "verified", C)).status === 429);
+  delete env.TURNSTILE_SITE_KEY;
+  delete env.TURNSTILE_SECRET_KEY;
   ok("another shop isn't held up", (await unlock("Go Band 2026", "198.51.100.42", "band")).body.ok === true);
   NOW += 5 * 60 * 1000;
   ok("5 minutes on the visitor gets in", (await unlock("Lions 2026", "198.51.100.42")).body.ok === true);

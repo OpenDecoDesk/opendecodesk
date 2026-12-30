@@ -1,3 +1,4 @@
+import {checkCapacity,capacityGuard} from "./hybridCapacity.js";
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { stageReadinessGuard } from "./hybridReadiness.js";
@@ -62,7 +63,7 @@ const liveGrant=`EXISTS(SELECT 1 FROM exchange_links WHERE kind='guidedApproval'
 function grantGuard(db,id) {
   return db.prepare(`UPDATE exchange_stage SET exported=NULL WHERE id=1 AND NOT ${liveGrant}`).bind(id,Date.now());
 }
-export async function setupPair(db, desktop, body, guided=null) {
+export async function setupPair(db, desktop, body, guided=null, env=null) {
   check(body.confirm === true, "Back up both installations and confirm the ownership change.");
   const planning=!desktop && body.op==="plan";
   const stage=!desktop && (body.op==="stage" || planning);
@@ -73,6 +74,7 @@ export async function setupPair(db, desktop, body, guided=null) {
     check(/^[0-9a-f-]{36}$/.test(workspace) &&
       body.code === await fingerprint(request.publicKey), "Check the desktop pairing file and compare its code on the desktop.");
     await load(request.publicKey, wrap, "encrypt");
+    await checkCapacity(db,env);
     if(stage) {
       check(request.migration===4,"Update desktop and prepare a new migration file.");
       check(planning || body.followUp===true,"Confirm manual follow-up for open quotes and proofs.");
@@ -121,6 +123,7 @@ export async function setupPair(db, desktop, body, guided=null) {
     .bind(JSON.stringify({...guided,workspace,side:"web",privateKey:secret,publicKey,peer:request.publicKey,channel:channelKey,
       cursor:0,acknowledged:0,stock:!!body.stock,gifts:!!body.gifts}),now())] : [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,?,?,?,?,?,?)")
     .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, channelKey)];
+  if(!desktop) statements.unshift(...capacityGuard(db,env));
   if(stage) statements.push(guardStage(db));
   if(guided) statements.push(grantGuard(db,guided.guided),stageReadinessGuard(db,body.expected));
   if(!desktop) statements.push(db.prepare("INSERT OR IGNORE INTO exchange_links(kind,remote,local,revision) VALUES('hybridHealth','paired',?,0)").bind(now()));
@@ -149,11 +152,46 @@ export async function setupPair(db, desktop, body, guided=null) {
     "SELECT 'shop',orgId FROM orgs",
     "SELECT 'product',json_array(orgId,productId) FROM products",
     "SELECT 'artwork',CAST(fileId AS TEXT) FROM exchange_extra_files",
-    "SELECT 'order',orderId FROM orders WHERE isTest=0",
+    stage ? seedOrderPacks(db) : "SELECT 'order',orderId FROM orders WHERE isTest=0",
     "SELECT 'payout',externalRef FROM account_transfers WHERE externalRef<>''",
     ...(stage?afterSales:[])
-  ]) statements.push(db.prepare("INSERT INTO exchange_feed(kind,ref) " + select));
-  await db.batch(statements);
+  ]) statements.push(typeof select==="string" ? db.prepare("INSERT INTO exchange_feed(kind,ref) " + select) : select);
+  try { await db.batch(statements); }
+  catch(error) {
+    // Surface the same actionable explanation after a capacity race.
+    if(!desktop && /NOT NULL constraint failed: exchange_links.local/.test(error.message))
+      await checkCapacity(db,env);
+    throw error;
+  }
+}
+
+// Staged sales are frozen. Persist their exact IDs in groups of 64, reserving
+// one sequence per order. The last sequence indexes the pack so an interrupted
+// desktop can resume even mid-pack with a different page size. Live triggers
+// and quick pairing continue to use individual mutable rows.
+export function seedOrderPacks(db) {
+  return db.prepare(`INSERT INTO exchange_feed(seq,kind,ref)
+    SELECT (SELECT COALESCE(MAX(seq),0) FROM exchange_feed)+MAX(n),'orderPack',json_group_array(orderId)
+    FROM (SELECT orderId,ROW_NUMBER() OVER (ORDER BY rowid) n FROM orders WHERE isTest=0)
+    GROUP BY (n-1)/64`);
+}
+export async function feedPage(db,after,limit) {
+  const page=await rows(db,"SELECT * FROM exchange_feed WHERE seq>? ORDER BY seq LIMIT ?",after,limit);
+  if(page[0]?.kind!=="orderPack") return page;
+  const result=[];
+  for(const row of page) {
+    if(row.kind!=="orderPack") {
+      result.push(row);
+      break;
+    }
+    const ids=JSON.parse(row.ref);
+    let seq=row.seq-ids.length;
+    for(const ref of ids) {
+      if(++seq>after) result.push({seq,kind:"order",ref});
+      if(result.length===limit) return result;
+    }
+  }
+  return result;
 }
 
 async function seal(pair, data, attachment) {
@@ -221,7 +259,7 @@ const links = "SELECT value FROM json_each(?)";
 export async function makePackage(env, pair, body) {
   const db = env.DB, after = body.after, size = body.size ?? 25;
   check(Number.isSafeInteger(after) && after >= 0 && Number.isInteger(size) && size >= 1 && size <= 50, "Check the desktop position and choose 1–50 records.");
-  const changes = pair.trial ? pair.changes.slice(0,size+1) : await rows(db, "SELECT * FROM exchange_feed WHERE seq>? ORDER BY seq LIMIT ?", after, size + 1);
+  const changes = pair.trial ? pair.changes.slice(0,size+1) : await feedPage(db,after,size+1);
   if (!changes.length && after) await outgoingHistory(db,pair,after,after);
   check(changes.length, "No newer records at this position.");
   // Group consecutive artwork records within the same size budget. Keep
@@ -325,7 +363,9 @@ export async function makePackage(env, pair, body) {
     delete f.fileKey;
   }
   // If a selected row moved during the reads, do not issue a torn order.
-  const again = pair.trial ? changes : await rows(db, "SELECT seq FROM exchange_feed WHERE seq>? AND seq<=? ORDER BY seq", after, through);
+  const again = pair.trial ? changes : pair.staged && changes[0].kind==="order"
+    ? (await feedPage(db,after,changes.length)).filter((c,i)=>c.seq===changes[i].seq && c.ref===changes[i].ref && c.kind==="order")
+    : await rows(db, "SELECT seq FROM exchange_feed WHERE seq>? AND seq<=? ORDER BY seq", after, through);
   check(again.length === changes.length, "Records changed during export. Try again.");
   data.history=pair.trial ? {start:pair.start,end:crypto.randomUUID(),seen:null,cursor:0,overlap:[]} : await outgoingHistory(db,pair,after,through);
   data.totals = totals(data);
@@ -716,8 +756,11 @@ export async function receive(env, pair, body, actor, guided=null) {
 export async function exchange(env,body,actor) {
   const db = env.DB, desktop = isDesktopEdition(env);
   let pair = await pairOf(db);
-  if(body.op==="assess") return assessment(db);
-  if(!pair && !desktop && body.op==="plan") return setupPair(db,false,body);
+  if(body.op==="assess") {
+    if(!desktop) await checkCapacity(db,env);
+    return assessment(db);
+  }
+  if(!pair && !desktop && body.op==="plan") return setupPair(db,false,body,null,env);
   if(!pair && !desktop && body.op==="inspectFiles") {
     const after=Number(body.after || 0);
     check(Number.isSafeInteger(after)&&after>=0,"Invalid attachment position.");
@@ -731,7 +774,7 @@ export async function exchange(env,body,actor) {
     return {issues,more:files.length>25,after:files[24]?.id};
   }
   if (!pair && (body.op==="pair" || (!desktop && body.op==="stage"))) {
-    await setupPair(db,desktop,body);
+    await setupPair(db,desktop,body,null,env);
     pair = await pairOf(db);
   }
   const side = desktop ? "desktop":"web";
@@ -968,6 +1011,7 @@ async function acceptReturn(db,pair,data,connected=false) {
       db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,'web',?,?,?,?,?)")
         .bind(pair.workspace,pair.privateKey,pair.publicKey,pair.peer,pair.channel),
       db.prepare("UPDATE exchange_pair SET cursor=CASE WHEN EXISTS(SELECT 1 FROM exchange_stage WHERE json_extract(material,'$.channel')=?) THEN 0 ELSE -1 END").bind(pair.channel),
+      db.prepare("DELETE FROM exchange_feed WHERE kind='orderPack'"),
       db.prepare("DELETE FROM exchange_stage"),
       db.prepare("DELETE FROM exchange_links WHERE kind IN ('guidedApproval','guidedNonce','guided')"),
       db.prepare(linkSql).bind("migration","web",JSON.stringify({stock:pair.stock,gifts:pair.gifts}),receipt),

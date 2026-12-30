@@ -26,6 +26,10 @@ Keep the desktop recovery key and the web password used at approval safe. Local 
 
 Use matching releases and administrator accounts. A [hosted pilot](../perf/hybrid-pilot.md) checks whether Cloudflare Free has room for the transfer, retries and normal activity. The app does not change your plan.
 
+**If setup stops for capacity**, keep selling online and keep your history. The website assumes Free by default. It estimates preparation and cutover work from bounded record counts before starting and checks again in the transaction that pauses sales. The safety thresholds are 3 million reads and 60,000 writes. They leave room for other activity but cannot measure remaining account quota, file sizes, CPU time or retries.
+
+For larger histories, defer the move or verify capacity and costs on Workers Paid. Only then set the website environment variable `HYBRID_MIGRATION_PLAN` to `paid`, redeploy and retry. This skips the estimate for all shops on that installation. It does not increase package limits or skip reconciliation. Remove the setting before returning to Free. Finish or cancel an existing migration on the same release before updating.
+
 ## Business requirements
 
 * Use one web installation and one desktop workspace. Pairing includes **all shops and their entire non-test history**. Use USD shops. Stripe is optional. For an established business use **staged migration**. Quick pairing activates immediately and has [additional restrictions](hybrid-pairing-check.sql).

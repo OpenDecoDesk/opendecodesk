@@ -25977,9 +25977,10 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
     // Stripe's fee goes ON the card payments that don't have one yet (no category to pick) — unless every one already has a fee.
     const feeOnPayments = cards.length > 0 && !mixedCard && cards.some(r => r.p.fee === 0);
     const noRoom = diff > 0 && !moved.length;   // only payments already in this account: they must equal the deposit
-    const ok = sel.length > 0 && !bad.length && diff >= 0 && !noRoom && !mixedCard;
+    const ok = sel.length > 0 && sel.length <= 200 && !bad.length && diff >= 0 && !noRoom && !mixedCard;
     const noun = hasVenmo ? "Venmo fees" : cards.length ? "Stripe fees" : "difference";
     sumEl.innerHTML = !sel.length ? `<span style="color:#b03a2e;">Nothing ticked yet.</span>`
+      : sel.length > 200 ? `<span style="color:#b03a2e;">One deposit can cover up to 200 payments. You selected ${sel.length}.</span>`
       : mixedCard ? `<span style="color:#b03a2e;">A Stripe payout is its own deposit — untick the card payments or the others.</span>`
       : bad.length ? `<span style="color:#b03a2e;">Each ticked payment needs an amount from $0.01 up to what it has left.</span>`
       : diff < 0 ? `${sel.length} payment${sel.length === 1 ? "" : "s"} cover ${$(net)} — <span style="color:#b03a2e;">${$(-diff)} short of the deposit; tick more or raise an amount.</span>`

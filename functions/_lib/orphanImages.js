@@ -48,6 +48,7 @@ const HISTORY_TABLES = {
   orphan_scans: null,
   orphan_scan_keys: null,
   board_state: null,      // only the board's random refresh token and counters, never a file reference
+  home_history_marker: null, // only the month cutoff and cache token
   board_changes: null,    // only order numbers
 };
 

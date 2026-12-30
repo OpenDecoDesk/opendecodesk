@@ -782,6 +782,12 @@ ipcMain.handle("odd:hybrid-workspace", async (e, action) => {
     return { error: "Sign in as a desktop admin to manage the migration." };
   const workspace = require("./hybrid-workspace.js");
   if (action === "status") return workspace.status(dataDir);
+  if (action === "space") {
+    try {
+      const disk=fs.statfsSync(dataDir);
+      return {available:disk.bavail*disk.bsize};
+    } catch { return {error:"Could not check free disk space. Check the desktop data drive."}; }
+  }
   if (!["prepare", "reset", "promote", "cancel"].includes(action)) return { error: "Unknown migration action." };
   let result;
   const done = await whileStopped(async () => {

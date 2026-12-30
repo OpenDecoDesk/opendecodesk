@@ -89,7 +89,7 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
         if(!page.isConnected || stopping) return;
         if(current.phase==="discarding") return await change("cancel");
         if(current.phase==="activated") return await change("promote");
-        if(current.backupWarning) return await refresh();
+        if(current.backupWarning || current.backupResumeAt) return await refresh();
         if(current.renewingBackup || current.waitingForCheckout) {
           panel.replaceChildren();
           progress(current.renewingBackup?current.progress:
@@ -213,16 +213,39 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
   } else if(phase==="cancelled") {
     status.textContent="The website cancelled this connection.";
     restore(phase);
+  } else if(s.backupResumeAt>Date.now()) {
+    status.textContent="Backup waiting for the daily reset";
+    node("p","Sales remain open. Leave this screen open to resume at "+new Date(s.backupResumeAt).toLocaleString()+".",panel);
+    setTimeout(()=>{if(page.isConnected && !stopping) refresh().catch(e=>problem(e,phase));},s.backupResumeAt-Date.now()+250);
+    restore("practice");
   } else if(s.backupWarning) {
     const {bytes,parts}=s.backupWarning;
     status.textContent="Large website backup";
     node("p",Math.ceil(bytes/1048576)+" MB of files need about "+parts.toLocaleString()+
       " website requests. Check Cloudflare’s daily allowance first. Reaching it can interrupt orders.",panel);
+    const plan=s.backupWarning;
+    if(plan.disk) {
+      node("p","Allow "+(plan.disk/1073741824).toFixed(1)+" GiB of disk space. Estimated finish "+new Date(plan.finish).toLocaleString()+" at one second per request.",panel);
+      node("p",plan.remaining.toLocaleString()+" setup requests left today. The counter resets at "+new Date(plan.reset).toLocaleTimeString()+".",panel);
+      if(plan.tooLong) {
+        node("p","This may outlast the backup window. Cancel and reconnect after the daily reset. Sales remain open.",panel);
+        restore("practice");
+        return true;
+      }
+    }
     button("Continue backup",async()=>{
+      if(plan.disk) {
+        const disk=await native("space");
+        if(!Number.isFinite(disk?.available) || disk.available<plan.disk)
+          throw Error(disk?.error || "Free space on the desktop data drive and retry. Sales remain open.");
+      }
       panel.replaceChildren();
       progress("Backing up the website…");
       restore("practice");
       await resume("guideNext",{continueBackup:true});
+    },panel);
+    button("Decide later",()=>{
+      status.textContent="Backup on hold. Sales remain open. Return to this screen to continue.";
     },panel);
     restore("practice");
   } else if(s.renewingBackup || s.waitingForCheckout) {

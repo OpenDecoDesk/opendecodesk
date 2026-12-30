@@ -7,7 +7,10 @@ import { backupForGrant, BACKUP_MAX_AGE_MS } from "./hybridReadiness.js";
 
 const buckets=["IMAGES","RECEIPTS","DESIGNS"];
 const piece=48*1024;
-const snapshotLimit=8*1024*1024;
+const largePiece=192*1024;
+export function snapshotLimit(env) {
+  return (env.HYBRID_MIGRATION_PLAN==="paid"?8:2)*1024*1024;
+}
 const reuseMs=4*60*60*1000;
 const nonce=()=>crypto.getRandomValues(new Uint8Array(12));
 function base64(bytes) {
@@ -41,12 +44,14 @@ async function seal(env,id,state,record) {
 const large="Connect Cloudflare in website settings to back up a database this large.";
 const schemaSql=`SELECT name,type,sql FROM sqlite_master WHERE sql IS NOT NULL
   AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY rowid`;
-async function localSnapshot(db,problem=large) {
+async function localSnapshot(env,problem=large) {
+  const db=env.DB,limit=snapshotLimit(env);
+  const remedy=problem+" The single-read backup is limited to "+limit/1048576+" MiB. Verify a private Cloudflare export in website settings and retry. Sales are still open.";
   // One transactional read for installations without Cloudflare credentials.
   // Bound memory before reading any customer data. A page-by-page table dump
   // would silently combine records from different points in time.
   const {results:schema,meta}=await db.prepare(schemaSql).all();
-  check(Number.isFinite(meta?.size_after) && meta.size_after<=snapshotLimit,problem);
+  check(Number.isFinite(meta?.size_after) && meta.size_after<=limit,remedy);
   const tables=schema.filter(r=>r.type==="table").map(r=>r.name);
   check(tables.includes("orders") && tables.every(n=>/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(n)),problem);
   const [schemaAgain,seq,...sets]=await db.batch([db.prepare(schemaSql),db.prepare("SELECT name,seq FROM sqlite_sequence"),
@@ -56,7 +61,7 @@ async function localSnapshot(db,problem=large) {
     })]);
   check(JSON.stringify(schemaAgain.results)===JSON.stringify(schema),"Website updated during backup. Retry.");
   const data={schema,sequence:seq.results,tables:tables.map((name,i)=>({name,rows:sets[i].results}))};
-  check(encode(JSON.stringify(data)).length<=snapshotLimit,problem);
+  check(encode(JSON.stringify(data)).length<=limit,remedy);
   return data;
 }
 
@@ -92,6 +97,7 @@ async function confirmStorage(env,start=0,after=0) {
 }
 
 async function filePage(env,state) {
+  const chunk=state.largeParts ? largePiece : piece;
   let bucket=state.bucket;
   while(bucket<buckets.length) {
     const binding=buckets[bucket], store=env[binding];
@@ -109,11 +115,11 @@ async function filePage(env,state) {
       bucket++;continue;
     }
     const offset=pos.offset||0;
-    const obj=await store.get(source.key,source.size>piece?{range:{offset,length:piece}}:{});
+    const obj=await store.get(source.key,source.size>chunk?{range:{offset,length:chunk}}:{});
     check(obj && obj.etag===source.etag && (!offset || (pos.key===source.key && pos.etag===obj.etag)),
       "A website file changed during backup. Retry.");
     const bytes=await obj.arrayBuffer();
-    check(bytes.byteLength===Math.min(piece,source.size-offset),"A website file was incomplete. Retry.");
+    check(bytes.byteLength===Math.min(chunk,source.size-offset),"A website file was incomplete. Retry.");
     const record={type:"file",binding,key:source.key,size:source.size,offset,customMetadata:obj.customMetadata,
       httpMetadata:obj.httpMetadata,content:base64(bytes)};
     const next=offset+bytes.byteLength<source.size?
@@ -126,25 +132,28 @@ async function filePage(env,state) {
 
 // Survey one listing page at a time. Count small files too, since every
 // object takes at least one request regardless of its size.
-async function surveyFiles(env,prior={bucket:0,bytes:0,parts:0}) {
-  let {bucket,bytes,parts,cursor}=prior;
+export async function surveyFiles(env,prior={bucket:0,bytes:0,parts:0}) {
+  let {bucket,bytes,parts,cursor,compact=parts}=prior;
   while(bucket<buckets.length) {
     const store=env[buckets[bucket]];
     if(store) {
       const page=await store.list({limit:1000,...(cursor?{cursor}:{})});
       for(const file of page.objects) {
         bytes+=file.size;
+        compact+=Math.max(1,Math.ceil(file.size/largePiece));
         parts+=Math.max(1,Math.ceil(file.size/piece));
       }
       if(page.truncated) {
         check(page.cursor && page.cursor!==cursor,"Website storage listing interrupted. Retry.");
-        return {bucket,bytes,parts,cursor:page.cursor};
+        return {bucket,bytes,parts,compact,cursor:page.cursor};
       }
     }
     bucket++;
     cursor=null;
   }
-  return {bytes,parts,done:true};
+  // A five GiB archive would otherwise need over 100,000 requests.
+  // Retain the original small parts for ordinary stores and old cursors.
+  return parts>40000 ? {bytes,parts:compact,largeParts:true,done:true} : {bytes,parts,done:true};
 }
 
 // The website keeps just the database checkpoint. An opaque continuation
@@ -224,7 +233,7 @@ export async function recoveryStep(env,grant,ack,{cursor,allowLarge}={}) {
     const fallback=async problem=>{
       if(!required) {
         try {
-          const snapshot=await localSnapshot(db,problem);
+          const snapshot=await localSnapshot(env,problem);
           s={...s,run:null};
           return {snapshot};
         } catch(e) {
@@ -308,8 +317,8 @@ export async function recoveryStep(env,grant,ack,{cursor,allowLarge}={}) {
     if(!found) return pending;
     const database=found?.backup?{source:"cloudflare",...found.backup}:{source:"desktop"};
     const at=database.at||new Date().toISOString();
-    packet={record:{type:"database",database,at,origin,snapshot:found?.backup?null:found.snapshot||await localSnapshot(db)},
-      next:{database,at,origin,run:null}};
+    packet={record:{type:"database",database,at,origin,snapshot:found?.backup?null:found.snapshot||await localSnapshot(env)},
+      next:{database,at,origin,run:null,largeParts:!!s.survey.largeParts}};
   } else packet=await filePage(env,s);
   const encrypted=await seal(env,id,s,packet.record);
   const hash=await digest(encode(encrypted));

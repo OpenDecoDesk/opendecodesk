@@ -89,7 +89,9 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
         if(!page.isConnected || stopping) return;
         if(current.phase==="discarding") return await change("cancel");
         if(current.phase==="activated") return await change("promote");
-        if(current.backupWarning || current.backupResumeAt) return await refresh();
+        // The saved timestamp is cleared by the first guideNext after reset.
+        // Refreshing on a past timestamp would never send that request.
+        if(current.backupWarning || current.backupResumeAt>Date.now()) return await refresh();
         if(current.renewingBackup || current.waitingForCheckout) {
           panel.replaceChildren();
           progress(current.renewingBackup?current.progress:

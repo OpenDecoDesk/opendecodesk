@@ -20,6 +20,22 @@ async function simulate() {
   const resumed=JSON.parse(JSON.stringify(state));
   assert.ok(reserveBackup(resumed,Date.parse("2027-01-01T00:00:00Z")));
   assert.equal(resumed.backupUsage.used,1);
+
+  // Re-open the same persisted state on either side of the reset. Calling
+  // refresh alone would loop on that timestamp without a server transition.
+  for(const before of [true,false]) {
+    const calls=[],timers=[];
+    const draw=new Function("window","renderExchange_","setTimeout",
+      fs.readFileSync("public/admin-guided.js","utf8")+";return renderHybridGuide_;")(
+      {oddDesktop:{hybridWorkspace:()=>{}}},async()=>calls.push("refresh"),
+      (fn,delay)=>{timers.push(delay); if(delay===150) fn();});
+    const step={phase:"backup",backupResumeAt:Date.now()+(before?60000:-60000)};
+    await draw({state:{paired:true},page:{isConnected:true},status:{},button:()=>{},
+      node:()=>({style:{},setAttribute(){}}),
+      ask:async op=>{calls.push(op);return {active:true,state:op==="guideStatus" ? step : {phase:"ready"}};}});
+    assert.deepEqual(calls,before?["guideStatus"]:["guideStatus","guideNext","refresh"]);
+    if(before) assert.ok(timers[0]>0);
+  }
   assert.ok(forecast({...survey,parts:180000},state.backupUsage,now,new Date(now).toISOString()).tooLong);
 
   const DB=await createD1();

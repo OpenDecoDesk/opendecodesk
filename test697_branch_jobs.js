@@ -14,7 +14,7 @@ const {makeAuth}=require("./testlib/auth-harness");
       SELECT orderId,orgId,'SKU','Tee','shirt',1,100,100 FROM orders;`);
   const admin=await call(owner);
   assert.equal(admin.status,200,JSON.stringify(admin.body));
-  const save=(orgId,user,version="")=>({action:"saveBranchScope",orgId,label:orgId.toUpperCase(),version,
+  const save=(orgId,user,version="")=>({action:"saveBranchScope",orgId,label:orgId.toUpperCase(),version,createdAt:admin.body.branches.find(b=>b.orgId===orgId).createdAt,
     users:user?[admin.body.staff.find(s=>s.name===user).id]:[]});
   assert.deepEqual((await call(north)).body.branches,[]);
   for (const [k,person] of [["north","North"],["south","South"]]) {
@@ -22,6 +22,11 @@ const {makeAuth}=require("./testlib/auth-harness");
     assert.equal(result.status,200,JSON.stringify(result.body));
     assert.equal((await call(owner,save(k,person))).status,409);
   }
+  const stale=save("south","North",(await call(owner)).body.branches.find(b=>b.orgId==="south").version);
+  A.d1._raw.exec("UPDATE orgs SET createdAt='new' WHERE orgId='south'");
+  assert.equal((await call(owner,stale)).status,409);
+  assert.equal((await call(south,{orgId:"south"})).status,403);
+  A.d1._raw.exec("UPDATE orgs SET createdAt='t' WHERE orgId='south'");
   const work=(await call(north)).body;
   assert.deepEqual(work.jobs.map(j=>j.orderId),["A"]);
   assert.deepEqual((await call(south)).body.jobs.map(j=>j.orderId),["B"]);

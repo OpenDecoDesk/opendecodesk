@@ -55,7 +55,7 @@ window.renderBranchJobs = async function renderBranchJobs(app) {
         const form = event.currentTarget, input = new FormData(form);
         form.querySelector("button").disabled = true;
         try {
-          await adminApi_({action:"saveBranchScope",orgId:chosen.orgId,version:chosen.version,
+          await adminApi_({action:"saveBranchScope",orgId:chosen.orgId,version:chosen.version,createdAt:chosen.createdAt,
             label:input.get("branch"),users:input.getAll("members").map(Number)});
           if (current(id)) { showToast("Branch assignment saved."); await load(chosen.orgId); }
         } catch(e) { if (current(id)) fail(e); }

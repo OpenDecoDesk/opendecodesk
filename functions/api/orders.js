@@ -2323,9 +2323,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     const db = env.DB, save = body.action === "saveBranchScope";
     if (save && !owner) return forbidden_("Only an administrator can assign branch access.");
     if (save) {
-      const {orgId, label, users, version} = body;
+      const {orgId, label, users, version, createdAt} = body;
       if (typeof orgId !== "string" || !orgId || typeof label !== "string" || label.length>80 ||
-          typeof version !== "string" || !Array.isArray(users) || users.length>200 ||
+          typeof version !== "string" || typeof createdAt !== "string" || !Array.isArray(users) || users.length>200 ||
           !users.every(id=>Number.isSafeInteger(id) && id>0) || new Set(users).size!==users.length ||
           (users.length && !label.trim()))
         return jsonResponse({status:"error",message:"Choose a shop and enter a location before assigning staff."},400);
@@ -2333,10 +2333,10 @@ async function handleOrdersPost_(context, listBefore = null) {
       const changed = await db.prepare(`INSERT OR REPLACE INTO global_settings(key,value)
         SELECT 'productionBranch:'||g.orgId,json_object('label',?,'users',json(?),'created',g.createdAt,'version',?)
         FROM orgs g LEFT JOIN global_settings s ON s.key='productionBranch:'||g.orgId
-        WHERE g.orgId=? AND COALESCE(json_extract(s.value,'$.version'),'')=?
+        WHERE g.orgId=? AND g.createdAt=? AND COALESCE(json_extract(s.value,'$.version'),'')=?
           AND (SELECT COUNT(*) FROM users WHERE status='active' AND role<>'admin' AND id IN
             (SELECT value FROM json_each(?)))=? RETURNING key`)
-        .bind(label.trim(),JSON.stringify(users),crypto.randomUUID(),orgId,version,JSON.stringify(users),users.length).first();
+        .bind(label.trim(),JSON.stringify(users),crypto.randomUUID(),orgId,createdAt,version,JSON.stringify(users),users.length).first();
       if (!changed) return jsonResponse({status:"error",message:"Shop or staff changed. Refresh before saving."},409);
       audit({orgId,orderId:null,action:"branch.assignment",detail:{label:label.trim(),users}});
       return jsonResponse({status:"ok"});
@@ -2354,7 +2354,6 @@ async function handleOrdersPost_(context, listBefore = null) {
       b.users = saved.created===b.createdAt ? saved.users : [];
       b.label = saved.created===b.createdAt ? saved.label : "";
       delete b.value;
-      delete b.createdAt;
     }
     const orgId = body.orgId ?? branches[0]?.orgId;
     if (orgId!=null && !branches.some(b=>b.orgId===orgId)) return forbidden_("Choose an assigned branch.");

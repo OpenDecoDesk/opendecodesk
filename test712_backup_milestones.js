@@ -82,3 +82,12 @@ const {setupMilestones}=require("./functions/_lib/setupStatus.js");
   assert.match(home.textContent,/latest file copy/);
   console.log("Private backup heartbeat, missing evidence, checkout and Home indicators passed");
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+{
+  const read=require("node:fs").readFileSync;
+  const backup=read(".github/workflows/d1-backup.yml","utf8");
+  const monitor=read(".github/workflows/backup-monitor.yml","utf8");
+  for(const workflow of [backup,monitor]) require("node:assert/strict").match(workflow,/vars\.D1_RESTORE_DRILL/);
+  require("node:assert/strict").match(backup,/run: node scripts\/restore-drill\.mjs/);
+  require("node:assert/strict").match(monitor,/vars\.D1_HEALTH_BUCKET/);
+}

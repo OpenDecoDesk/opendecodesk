@@ -18,6 +18,7 @@ import { getCatalogData, invalidateCatalogVersionCache } from "../_lib/catalogCa
 import { validateOrgFields, validateProductImages, cleanImageUrl, PRODUCT_ID_RE } from "../_lib/catalogValidation.js";
 import { guidedWeb, guidedDesktop, cancelGuided } from "../_lib/hybridGuided.js";
 import { addressHint, resolveWebsite } from "../_lib/websiteAddress.js";
+import { devicePurpose } from "../_lib/hybridApprovalCommon.js";
 import { webApproval, desktopApproval, approvalTransport } from "../_lib/hybridApproval.js";
 import { exchange, transport, sealGiftRequest } from "../_lib/exchange.js";
 import { desktopOwns } from "../_lib/exchangePolicy.js";
@@ -2099,6 +2100,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Only an administrator can exchange records.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     try {
+      const device2fa=!isDesktopEdition(env) && env.HYBRID_DEVICE_2FA==="required";
+      if(device2fa && ["approvalGrant","approvalResume","approvalEmergency","approvalReplaceGrant","pair","plan","stage"].includes(body.op)) {
+        const purpose=await devicePurpose(body);
+        if(adminUser(request)?.role!=="admin" || !await actionConfirmed(env,request,purpose,body.deviceProof))
+          return forbidden_("Verify your password and a fresh two-step code for this computer and action.");
+      }
       if(body.op==="guideResolve") {
         if(!isDesktopEdition(env) || env.HYBRID_WORKSPACE) return forbidden_("Start on desktop.");
         return jsonResponse({status:"ok",...await resolveWebsite(body.url)});
@@ -2111,6 +2118,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         String(body.op).startsWith("approval") ? (isDesktopEdition(env) ? await desktopApproval(env,body) :
           await webApproval(env,body,request,id=>cancelGuided(env,id))) :
           await exchange(env, body, adminActor(request));
+      if(device2fa && body.op==="status") result.device2fa=true;
       if (["pair","accept","stage","cancelStage","approvalEmergency"].includes(body.op)) invalidateCatalogVersionCache();
       if (body.op==="approvalBackup" ? result.run.started :
           body.op==="approvalPoll" ? result.approved :

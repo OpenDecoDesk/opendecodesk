@@ -72,11 +72,11 @@ if (primary) log("OpenDecoDesk " + VERSION + " starting (Electron " + process.ve
 if (!primary) app.quit();
 app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 
-// The secrets in desktop.json are encrypted with the operating system's keychain when it has one.
-const crypt = () => safeStorage.isEncryptionAvailable() ? {
-  protect: (s) => safeStorage.encryptString(s).toString("base64"),
-  unprotect: (s) => safeStorage.decryptString(Buffer.from(s, "base64")),
-} : {};
+let vault;
+const crypt = () => {
+  if (!vault) throw Error("Settings are locked.");
+  return vault;
+};
 
 // A page made into a PDF (the invoice: email.js invoiceDocument) with Chromium's own printing. The
 // page is drawn in a hidden window of its own, on a session of its own kept in memory, with
@@ -315,13 +315,20 @@ async function showRecoveryKey() {
 // Asks for the recovery key of a backup from another computer: { key, secrets }, { without: true } to restore it without
 // (its passwords won't work here), or null when cancelled. A window of its own, with no script but recovery-preload.js.
 let recoveryAsk = null;
-function askRecoveryKey(from) {
+function askRecoveryKey(from, prompt) {
   return new Promise((resolve) => {
     const ask = new BrowserWindow({ parent: win || undefined, modal: !!win, width: 520, height: 400, resizable: false, minimizable: false, maximizable: false, title: "Recovery key", autoHideMenuBar: true,
       webPreferences: { partition: "odd-recovery", preload: path.join(__dirname, "recovery-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false } });
-    const mine = recoveryAsk = { id: ask.webContents.id, from, done: (v) => { if (recoveryAsk === mine) recoveryAsk = null; resolve(v); if (!ask.isDestroyed()) ask.close(); } };
+    const mine = recoveryAsk = { id: ask.webContents.id, from, prompt, done: (v) => { if (recoveryAsk === mine) recoveryAsk = null; resolve(v); if (!ask.isDestroyed()) ask.close(); } };
     ask.on("closed", () => mine.done(null));   // nothing, once it has answered
-    ask.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(RECOVERY_ASK_HTML));
+    const page = prompt ? RECOVERY_ASK_HTML
+      .replace("Recovery key","Settings passphrase")
+      .replace("Type this backup's recovery key","Settings passphrase")
+      .replace(/<p style="margin:8px 0;">.*?<\/p>/, "<p>" + prompt + "</p>")
+      .replace('id="key"', 'id="key" type="password"')
+      .replace('placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"', '')
+      .replace('id="without"', 'id="without" hidden') : RECOVERY_ASK_HTML;
+    ask.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(page));
   });
 }
 const RECOVERY_ASK_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Recovery key</title>
@@ -337,6 +344,7 @@ ipcMain.handle("odd:recovery-answer", async (e, a) => {
   if (!recoveryAsk || !e.sender || e.sender.id !== recoveryAsk.id) return null;
   a = a && typeof a === "object" ? a : {};
   if (a.cancel) { recoveryAsk.done(null); return null; }
+  if (recoveryAsk.prompt) { recoveryAsk.done(typeof a.key === "string" ? a.key : null); return null; }
   if (a.without) { recoveryAsk.done({ without: true }); return null; }
   const r = openWithKey(recoveryAsk.from, a.key);
   if (r.message) return { message: r.message };
@@ -584,6 +592,7 @@ ipcMain.handle("odd:auto-sign-in-status", async (e) => {
 // account was made, when the page has signed out). { ok, message }.
 ipcMain.handle("odd:set-auto-sign-in", async (e, creds) => {
   if (!isOurs(e.senderFrame && e.senderFrame.url) || !server) return { ok: false, message: "Not allowed." };
+  if (crypt().noAutoSignIn) return { ok:false, message:"No login required needs the system keychain. Unlock it and restart the app." };
   const email = String((creds && creds.email) || "").trim().toLowerCase(), password = String((creds && creds.password) || "");
   if (!email || !password) return { ok: false, message: "Enter your password." };
   let who = null;
@@ -809,6 +818,14 @@ app.whenReady().then(async () => {
   if (misplaced) return;
   // Run from the source (npm start) on a Mac, the dock would show Electron's own icon.
   if (process.platform === "darwin" && !app.isPackaged) app.dock.setIcon(path.join(__dirname, "icons", "dock.png"));
+  try {
+    vault = await require("./vault.js").selectVault(dataDir, safeStorage, prompt => askRecoveryKey(null,prompt));
+    if (!vault) { app.quit(); return; }
+  } catch (error) {
+    dialog.showErrorBox("Settings are locked", error.message);
+    app.exit(1);
+    return;
+  }
   try { await start(); }
   catch (e) {
     let started = false;
@@ -854,7 +871,7 @@ app.whenReady().then(async () => {
   if (server.copyFrom) dialog.showMessageBox(win, { type: "warning", message: "The settings file was missing or damaged, so its second copy was used.", detail: "Your data and passwords are as they were. The second copy was written " + new Date(server.copyFrom).toLocaleString() + ". If an older version of the program was used after that, check these in Global settings, because they may be out of date: the Shippo key, the mailbox, supplier connections. The recovery key for backups may be an earlier one too: show it again and write it down." });
 });
 
-app.on("window-all-closed", () => app.quit());
+app.on("window-all-closed", () => { if (win || server) app.quit(); });
 // The database is closed properly before the program ends.
 let quitting = false, dailyRun = null;
 app.on("before-quit", (e) => {

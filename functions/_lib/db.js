@@ -544,6 +544,24 @@ export const SHIPPING_QUOTE_PENDING = "Quote pending";
 // above. "OTHER": the postal code and the state / region are free text — trimmed and length-capped,
 // the region kept as typed — and there is no postal-code check at all; nothing can be filled in
 // from the postal code, so a blank region stays blank (and is taxed as the home region).
+// UK postcode syntax only. No address lookup or delivery guarantee.
+function ukPostcode_(value) {
+  const code = String(value || "").toUpperCase().replace(/\s+/g, "");
+  return /^(?:GIR0AA|[A-PR-UWYZ](?:[0-9]{1,2}|[0-9][A-HJKPSTUW]|[A-HK-Y][0-9](?:[0-9]|[ABEHMNPRVWXY])?)[0-9][ABD-HJLNP-UW-Z]{2})$/.test(code) ? code.slice(0, -3) + " " + code.slice(-3) : "";
+}
+
+// UK flat-fee deliveries have an address but always use the shop's tax settings.
+// Never let a customer-supplied region switch off tax.
+export function ukDeliveryAddress(a) {
+  const result = cleanShippingAddress(a, "GB");
+  if (result.error) return result;
+  const addr = result.address;
+  if (!addr || !addr.line1 || !addr.city || !addr.zip)
+    return { error: "Enter the street address, post town and UK postcode for delivery." };
+  addr.state = "";
+  return result;
+}
+
 export function cleanShippingAddress(a, country) {
   if (!a || typeof a !== "object" || Array.isArray(a)) return { address: null };
   const str = (v, n) => String(v == null ? "" : v).trim().slice(0, n);
@@ -553,6 +571,13 @@ export function cleanShippingAddress(a, country) {
   };
   if (a.country) addr.country = str(a.country, 2).toUpperCase();
   if (!Object.values(addr).some(Boolean)) return { address: null };
+  if (localeCountry_(country) === "GB") {
+    if (addr.zip && !ukPostcode_(a.zip)) return { error: "Enter a UK postcode such as SW1A 1AA." };
+    addr.zip = ukPostcode_(a.zip);
+    addr.city = addr.city.toUpperCase();
+    addr.country = "GB";
+    return { address: addr };
+  }
   if (localeCountry_(country) === "OTHER") {
     addr.state = addr.state.replace(/\s+/g, " ");
     addr.zip = addr.zip.replace(/\s+/g, " ");
@@ -5469,10 +5494,10 @@ const SHIP_FROM_DEFAULTS = { name: "", street1: "", city: "", state: "", zip: ""
 // name to sell a label; the name is the sender printed on it). The missing fields' labels, in the
 // form's order and words (by Region), [] when complete.
 export function shipFromMissing(addr, country) {
-  const a = addr || {}, other = localeCountry_(country) === "OTHER";
+  const a = addr || {}, other = localeCountry_(country) !== "US";
   const need = [["name", "Name"], ["street1", "Street address"], ["city", "City"], ["state", other ? "State / region" : "State"],
     ["zip", other ? "Postal code" : "ZIP"], ["phone", "Phone"], ["email", "Email"]];
-  return need.filter(([k]) => !String(a[k] || "").trim()).map(([, label]) => label);
+  return need.filter(([k]) => !(k === "state" && localeCountry_(country) === "GB") && !String(a[k] || "").trim()).map(([, label]) => label);
 }
 
 // Fallback for an install that set the address as environment variables
@@ -5623,13 +5648,16 @@ const featureOnSql_ = (key) => `(COALESCE((SELECT json_extract(gs.value, '$.${ke
 //              rates by ZIP) or "OTHER" (postal code and state / region are free text, no ZIP check,
 //              no carrier rate quotes). Not full internationalisation — just not US-only.
 // Money reports use the business's calendar for month boundaries.
-export const LOCALE_COUNTRIES = ["US", "OTHER"];
+export const LOCALE_COUNTRIES = ["US", "GB", "OTHER"];
 export const DEFAULT_TIME_ZONE = "UTC";
 export function isValidTimeZone(tz) {
   if (typeof tz !== "string" || !tz.trim() || tz.length > 64) return false;
   try { new Intl.DateTimeFormat(undefined, { timeZone: tz.trim() }); return true; } catch (e) { return false; }
 }
-const localeCountry_ = (c) => (String(c || "").trim().toUpperCase() === "OTHER" ? "OTHER" : "US");
+const localeCountry_ = c => {
+  const code = String(c || "").trim().toUpperCase();
+  return LOCALE_COUNTRIES.includes(code) ? code : "US";
+};
 
 export async function getLocaleSettings(db) {
   const out = { timeZone: "", country: "US" };
@@ -5660,7 +5688,7 @@ export async function buildLocaleSettings(db, p) {
   }
   if (p && p.country !== undefined) {
     const c = String(p.country == null ? "" : p.country).trim().toUpperCase();
-    if (!LOCALE_COUNTRIES.includes(c)) throw bad("Country must be US or OTHER.");
+    if (!LOCALE_COUNTRIES.includes(c)) throw bad("Country must be GB, US or OTHER.");
     next.country = c;
   }
   return { value: next, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('locale', ?)").bind(JSON.stringify(next))] };
@@ -5968,7 +5996,7 @@ export async function setShipFromAddress(db, addr, country) {
 }
 export async function buildShipFromAddress(db, addr, country) {
   const a = addr || {};
-  const other = localeCountry_(country) === "OTHER";
+  const other = localeCountry_(country) !== "US";
   const clean = {
     name: String(a.name || "").trim().slice(0, 100),
     street1: String(a.street1 || "").trim().slice(0, 200),
@@ -5978,6 +6006,10 @@ export async function buildShipFromAddress(db, addr, country) {
     phone: String(a.phone || "").trim().slice(0, 30),
     email: String(a.email || "").trim().slice(0, 200),
   };
+  if (localeCountry_(country) === "GB") {
+    clean.city = clean.city.toUpperCase();
+    if (clean.zip && ukPostcode_(a.zip)) clean.zip = ukPostcode_(a.zip);
+  }
   return { value: clean, stmts: [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('shipFrom', ?)").bind(JSON.stringify(clean))] };
 }
 
@@ -14753,7 +14785,9 @@ export async function importOrdersCsv(db, orgId, units, opts = {}) {
     // The address: a US one is checked as a storefront order's is; one abroad is kept as written.
     const a = read[0].address || {};
     const abroad = a.country && !/^(US|USA|UNITED STATES)$/i.test(String(a.country).trim());
-    const ac = cleanShippingAddress({ ...a, country: abroad ? String(a.country).slice(0, 2) : (a.country ? "US" : "") }, abroad ? "OTHER" : country);
+    const uk = country === "GB" && (!a.country || /^(GB|GBR|UK|UNITED KINGDOM|GREAT BRITAIN)$/i.test(String(a.country).trim()));
+    const ac = cleanShippingAddress({ ...a, country: abroad ? String(a.country).slice(0, 2) : (a.country ? "US" : "") },
+      uk ? "GB" : abroad ? "OTHER" : country === "GB" ? "US" : country);
     let address = ac.address || null;
     if (ac.error) { res.notes.push(`Address not kept: ${ac.error}`); address = null; }
 

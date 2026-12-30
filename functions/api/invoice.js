@@ -48,7 +48,7 @@
  */
 
 import { exchangeSide, getOrderInvoice, invoiceExpired, markInvoiceViewed, markInvoiceDeliveryChosen, getOrderById, getOrgById,
-  getGlobalSettings, getProductsByOrg, productShipWeightOz, cleanShippingAddress, updateOrderShipping, isMonthClosed, insertAuditLog,
+  getGlobalSettings, getProductsByOrg, productShipWeightOz, cleanShippingAddress, ukDeliveryAddress, updateOrderShipping, isMonthClosed, insertAuditLog,
   getLocaleSettings, getFeatures, getSalesTaxSettings, taxReturnState_, stateCode, getBoxPresets, getCategoryPackMap, carrierSettings, carrierShippingProblem, rushPayByMissed, localToday, resolveTimeZone,
   getDiscountRules, applyOrderDiscountCode, removeOrderDiscountCode, redeemGiftCard, getTerms, setOrderTerms, monthOf, termsZone_ } from "../_lib/db.js";
 import { selectBox } from "../_lib/boxSize.js";
@@ -137,12 +137,12 @@ async function termsView_(env, order){
 // shipping when it ships (the same fallback order submission uses). Carrier shipping is quoted by US
 // ZIP, so it's only offered on a US install with the Shipping feature on (Global settings → Region,
 // → Features) and with a working Shippo key — the same rule as placing an order.
-async function deliveryOptions_(env, org) {
+async function deliveryOptions_(env, org, country) {
   const db = env.DB;
   const list = Array.isArray(org.deliveryOptions) && org.deliveryOptions.length ? org.deliveryOptions
     : [{ id: "pickup", type: "pickup", label: "Local pickup", fee: 0 }].concat(org.shippingEnabled ? [{ id: "shipping", type: "shipping", label: "Shipping", fee: null }] : []);
-  const [locale, features, prices] = await Promise.all([getLocaleSettings(db).catch(() => ({ country: "US" })), getFeatures(db).catch(() => ({})), carrierSettings(db).catch(() => null)]);
-  const carrier = (locale.country || "US") === "US" && features.shipping !== false && !carrierShippingProblem(env, prices);
+  const [features, prices] = await Promise.all([getFeatures(db).catch(() => ({})), carrierSettings(db).catch(() => null)]);
+  const carrier = country === "US" && features.shipping !== false && !carrierShippingProblem(env, prices);
   return list.filter(o => carrier || o.type !== "shipping");
 }
 
@@ -168,7 +168,8 @@ async function desktopCollects_(db, orderId) {
 // The page's whole picture of the order. Money is what's on the books (effectiveTotal / balanceDue).
 async function invoiceView_(env, inv, order, org) {
   const items = (order.items || []).filter(it => !it.cancelDate);
-  const options = await deliveryOptions_(env, org);
+  const { country } = await getLocaleSettings(env.DB);
+  const options = await deliveryOptions_(env, org, country);
   const desktopCollection = await desktopCollects_(env.DB, order.orderId);
   const lock = desktopCollection ? "shop" : await deliveryLock_(env.DB, inv, order);
   const choice = inv.deliveryChoice || "";
@@ -176,6 +177,7 @@ async function invoiceView_(env, inv, order, org) {
   // What's on the order now, in the customer's words.
   let current = null;
   if (choice === "shipping-quote") current = { kind: "shipping-quote", label: "Shipping — cost to follow", fee: null };
+  else if (order.shippingMethod && addr && addr.country === "GB") current = { kind: "option", label: order.shippingMethod, fee: Number(order.shippingCost) || 0 };
   else if (Number(order.shippingCost) > 0 && addr && addr.zip) current = { kind: "shipping", label: "Shipping" + (order.shippingMethod ? " (" + order.shippingMethod + ")" : ""), fee: Number(order.shippingCost) };
   else if (order.shippingMethod && !(addr && addr.zip)) current = { kind: "option", label: order.shippingMethod, fee: Number(order.shippingCost) || 0 };
   else if (choice === "pickup") current = { kind: "pickup", label: (options.find(o => o.type === "pickup") || { label: "Local pickup" }).label, fee: 0 };
@@ -222,6 +224,7 @@ async function invoiceView_(env, inv, order, org) {
     taxMode: order.taxMode === "exclusive" ? "exclusive" : "inclusive",
     // The state the order is taxed for (phase 10): a listed other state it ships to, else the home state.
     taxJurisdiction: ((st) => st && st !== stateCode(tax.jurisdiction) ? st : tax.jurisdiction || "")(taxReturnState_(tax, addr && addr.state)),
+    country,
     delivery: {
       // Offered only when there's a real choice to make: more than local pickup alone.
       options: options.length === 1 && options[0].type === "pickup" ? [] : options.map(o => ({ id: o.id, type: o.type, label: o.label, fee: o.fee })),
@@ -410,7 +413,8 @@ export async function onRequestPost(context) {
     return jsonResponse({ status: "error", message: why }, 409);
   }
 
-  const options = await deliveryOptions_(env, org);
+  const { country } = await getLocaleSettings(env.DB);
+  const options = await deliveryOptions_(env, org, country);
   const offersShipping = options.some(o => o.type === "shipping");
   const items = (order.items || []).filter(it => !it.cancelDate);
   const quoteToken = body.quoteToken ? String(body.quoteToken) : "";
@@ -420,7 +424,6 @@ export async function onRequestPost(context) {
   if (quoteToken || wantsQuoteLater) {
     if (!offersShipping) return jsonResponse({ status: "error", message: "This shop doesn't offer shipping — please choose another option." }, 400);
     // Same whitelist + state-vs-ZIP check as a storefront order (the state decides the sales tax).
-    const { country } = await getLocaleSettings(env.DB);
     const ac = cleanShippingAddress(body.shippingAddress, country);
     if (ac.error) return jsonResponse({ status: "error", message: ac.error }, 400);
     address = ac.address;
@@ -455,6 +458,11 @@ export async function onRequestPost(context) {
     const wanted = String(body.deliveryOptionId == null ? "" : body.deliveryOptionId);
     const pick = options.filter(o => o.type !== "shipping").find(o => o.id === wanted);
     if (!pick) return jsonResponse({ status: "error", message: wanted ? "That option is no longer offered — please reload the page and choose again." : "Please choose how you'd like to get your order." }, 400);
+    if (country === "GB" && pick.type === "custom") {
+      const checked = ukDeliveryAddress(body.shippingAddress);
+      if (checked.error) return jsonResponse({ status: "error", message: checked.error }, 400);
+      address = checked.address;
+    }
     if (pick.type === "custom") { cost = Number(pick.fee) || 0; method = pick.label; choice = "option:" + pick.id; label = `${pick.label} — ${cost > 0 ? "$" + cost.toFixed(2) : "Free"}`; }
     else { choice = "pickup"; label = pick.label || "Local pickup"; }
   }

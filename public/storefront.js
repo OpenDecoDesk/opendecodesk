@@ -31,8 +31,8 @@ function bizName_(){ return business.name || BUSINESS_NAME_FALLBACK; }
 // /api/catalog answer). "US": 5-digit ZIP, 2-letter state, the ZIP-vs-state check, carrier rates by
 // ZIP. "OTHER": postal code and state / region are free text, and there are no carrier rates.
 let siteCountry = "US";
-function isUS_(){ return siteCountry !== "OTHER"; }
-function applyCountry_(c){ siteCountry = String(c || "").toUpperCase() === "OTHER" ? "OTHER" : "US"; }
+function isUS_(){ return siteCountry === "US"; }
+function applyCountry_(c){ const code = String(c || "").toUpperCase(); siteCountry = ["GB", "OTHER"].includes(code) ? code : "US"; }
 // Global settings → Features: which optional parts of the site are on. Arrives with /api/catalog;
 // a feature is on unless it was explicitly switched off (so nothing saved = everything on).
 let siteFeatures = {};
@@ -1008,7 +1008,7 @@ function invDraw_(){
         ${freeShipRow}
         ${v.rushRequested ? `<tr><td>Rush fee</td><td class="num">${v.rushFeePending ? "To follow" : invMoney_(v.rushFee)}</td></tr>` : ""}
         ${taxRow}
-        <tr class="inv-total"><td>Total</td><td class="num">${invMoney_(v.total)}</td></tr>
+        <tr class="inv-total"><td>Total${v.country === "GB" ? " (USD)" : ""}</td><td class="num">${invMoney_(v.total)}</td></tr>
         ${giftRows}
         ${otherReceived > 0 ? `<tr><td>Paid so far</td><td class="num">−${invMoney_(otherReceived)}</td></tr>` : ""}
         ${v.paid || v.desktopCollection ? "" : `<tr class="inv-due"><td>Balance due</td><td class="num">${invMoney_(v.balanceDue)}</td></tr>`}
@@ -1186,7 +1186,14 @@ async function invSaveDelivery_(){
     }
     else { _inv.err = _inv.rates.length || _inv.manual ? "Choose one of the shipping options." : "Tap “Show shipping options”, then choose one."; invDraw_(); return; }
     body.shippingAddress = a;
-  } else if (_inv.pick.startsWith("o:") && _inv.pick.length > 2) body.deliveryOptionId = _inv.pick.slice(2);
+  } else if (_inv.pick.startsWith("o:") && _inv.pick.length > 2) {
+    body.deliveryOptionId = _inv.pick.slice(2);
+    const selected = _inv.data.delivery.options.find(o => o.id === body.deliveryOptionId);
+    if (_inv.data.country === "GB" && selected && selected.type === "custom") {
+      body.shippingAddress = await collectShippingAddress("", true);
+      if (!body.shippingAddress) return;
+    }
+  }
   else { _inv.err = "Choose how you'd like to get your order."; invDraw_(); return; }
   _inv.err = ""; _inv.busy = "save"; invDraw_();
   try {
@@ -1364,7 +1371,7 @@ function estDraw_(){
         <tr><td>Subtotal</td><td class="num">${invMoney_(v.subtotal)}</td></tr>
         ${estDiscountRows_(v)}
         ${taxRow}
-        <tr class="inv-total"><td>Total</td><td class="num">${invMoney_(v.total)}</td></tr>
+        <tr class="inv-total"><td>Total${v.country === "GB" ? " (USD)" : ""}</td><td class="num">${invMoney_(v.total)}</td></tr>
       </tbody></table>
       ${taxNote}
       ${!v.expired && v.expiresOn && !actHtml && st !== "accepted" && st !== "converted" && st !== "cancelled" ? `<p class="inv-detail">Valid until ${escapeHtml(estLongDay_(v.expiresOn))}.</p>` : ""}
@@ -4147,7 +4154,7 @@ function zipStates_(zip){
 }
 // quotedZip: when the customer picked a carrier rate, the ZIP it was priced for. The address must use
 // that ZIP (the server refuses any other), so a different one is caught here, with the address kept.
-function collectShippingAddress(quotedZip){
+function collectShippingAddress(quotedZip, uk = siteCountry === "GB"){
   return new Promise(resolve => {
     const overlay = document.createElement("div");
     overlay.className = "ship-addr-overlay";
@@ -4172,8 +4179,9 @@ function collectShippingAddress(quotedZip){
           <input type="text" id="shipLine1" aria-required="true" placeholder="Address line 1" aria-label="Address line 1" autocomplete="address-line1" value="${escapeHtml(last.line1 || "")}">
           <input type="text" id="shipLine2" placeholder="Apt, suite, etc. (optional)" aria-label="Address line 2" autocomplete="address-line2" value="${escapeHtml(last.line2 || "")}">
           <div class="ship-addr-row">
-            <input type="text" id="shipCity" aria-required="true" placeholder="City" aria-label="City" autocomplete="address-level2" class="ship-addr-city" value="${escapeHtml(last.city || "")}">
-            ${isUS_()
+            <input type="text" id="shipCity" aria-required="true" placeholder="${uk ? "Post town" : "City"}" aria-label="${uk ? "Post town" : "City"}" autocomplete="address-level2" class="ship-addr-city" value="${escapeHtml(last.city || "")}">
+            ${uk ? `<input type="hidden" id="shipState" value="">
+              <input type="text" id="shipZip" aria-required="true" placeholder="UK postcode" aria-label="UK postcode" maxlength="12" autocomplete="postal-code" class="ship-addr-zip" style="flex:0 0 130px;width:130px;" value="${escapeHtml(last.zip || "")}">` : isUS_()
               ? `<input type="text" id="shipState" aria-required="true" placeholder="ST" aria-label="State (2 letters)" autocomplete="address-level1" maxlength="2" class="ship-addr-state" value="${escapeHtml(last.state || "")}">
             <input type="text" id="shipZip" aria-required="true" placeholder="ZIP" aria-label="ZIP code" inputmode="numeric" maxlength="5" autocomplete="postal-code" class="ship-addr-zip" value="${escapeHtml(prefillZip)}">`
               : `<input type="text" id="shipState" placeholder="State / region" aria-label="State / region" autocomplete="address-level1" maxlength="50" class="ship-addr-city" value="${escapeHtml(last.state || "")}">
@@ -4228,7 +4236,7 @@ function collectShippingAddress(quotedZip){
       const line1 = overlay.querySelector("#shipLine1").value.trim();
       const line2 = overlay.querySelector("#shipLine2").value.trim();
       const city  = overlay.querySelector("#shipCity").value.trim();
-      const us = isUS_();
+      const us = !uk && isUS_();
       const state = us ? overlay.querySelector("#shipState").value.trim().toUpperCase() : overlay.querySelector("#shipState").value.trim();
       const zip   = overlay.querySelector("#shipZip").value.trim();
       overlay.querySelector("#shipAddrError").textContent = "";
@@ -4246,6 +4254,15 @@ function collectShippingAddress(quotedZip){
       if(quotedZip && zip !== quotedZip){
         const word = us ? "ZIP" : "postal code";
         wrong(`Shipping was priced for ${word} ${quotedZip}. To ship to ${zip}, press Cancel, change the ${word} under Delivery and pick a new rate. Your address will still be here.`, ["shipZip"]);
+        return;
+      }
+      if(uk){
+        const code = zip.toUpperCase().replace(/\s+/g, "");
+        if(!/^(?:GIR0AA|[A-PR-UWYZ](?:[0-9]{1,2}|[0-9][A-HJKPSTUW]|[A-HK-Y][0-9](?:[0-9]|[ABEHMNPRVWXY])?)[0-9][ABD-HJLNP-UW-Z]{2})$/.test(code)){
+          wrong("Enter a UK postcode such as SW1A 1AA.", ["shipZip"]);
+          return;
+        }
+        close({ name, line1, line2: line2 || null, city: city.toUpperCase(), state: "", country: "GB", zip: code.slice(0, -3) + " " + code.slice(-3) });
         return;
       }
       if(!us){ close({ name, line1, line2: line2 || null, city, state, zip }); return; }
@@ -4609,11 +4626,11 @@ function renderTicket(org, orgId){
   const discountedTotal = discountEligible ? grandTotal * (1 - CASH_DISCOUNT_PERCENT / 100) : null;
 
   const totalHtml = discountedTotal !== null
-    ? `<div class="t-label">Total<br><small style="font-size:10px; letter-spacing:.04em;">${CASH_DISCOUNT_PERCENT}% discount applied</small></div>
+    ? `<div class="t-label">Total${siteCountry === "GB" ? " (USD)" : ""}<br><small style="font-size:10px; letter-spacing:.04em;">${CASH_DISCOUNT_PERCENT}% discount applied</small></div>
        <div class="t-amount">
          <span style="font-size:14px; text-decoration:line-through; color:#a9a89e; margin-right:6px;">$${grandTotal.toFixed(2)}</span>$${discountedTotal.toFixed(2)}
        </div>`
-    : `<div class="t-label">Total</div><div class="t-amount">$${grandTotal.toFixed(2)}</div>`;
+    : `<div class="t-label">Total${siteCountry === "GB" ? " (USD)" : ""}</div><div class="t-amount">$${grandTotal.toFixed(2)}</div>`;
   // Tax-included pricing must be disclosed to the buyer; tax added on top gets its own row in the
   // breakdown below, and a line saying so.
   // The rate and state for where it goes (phase 10: another state the business collects in has its own rate).
@@ -4859,7 +4876,8 @@ async function placeOrder(orgId){
       : offersShipping_(currentOrg) ? `Enter your ${isUS_() ? "ZIP" : "postal code"} under Delivery and choose a shipping rate.` : "Please choose a delivery option.", "shippingZipInput");
     return;
   }
-  if(delivery.kind === "quote" || delivery.kind === "manual"){
+  if(delivery.kind === "quote" || delivery.kind === "manual" ||
+    (siteCountry === "GB" && delivery.kind === "option" && delivery.option.type === "custom")){
     shippingAddress = await collectShippingAddress(delivery.kind === "quote" ? (shippingQuotedZip || shippingZip) : "");
     if(!shippingAddress) return; // user cancelled the address modal
     // Rates asked for just before the address box opened may have come in meanwhile: another price, or none.

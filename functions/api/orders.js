@@ -64,7 +64,7 @@ import { readInvoiceWithAi } from "../_lib/invoiceAi.js";
 import { jsonResponse, featureOffResponse, signOrderToken, emailCodesReady, emailCodeFor, checkEmailCode, signEmailProof, hasEmailProof, fetchWithTimeout } from "../_lib/http.js";
 import { isRealDay } from "../_lib/days.js";
 import {
-  getAllOrgs, getOrgById, createOrg, updateOrg, cleanDeliveryOptions, setOrgDeliveryOptions, defaultDeliveryOptions, cleanShippingAddress, stagePrereqError, stageTimeError, shopTime_, ORDER_DATE_FIELDS, orderDatesError, setOrderDates, whyNotCompletable_, getSystemIssues, clearSystemIssues,
+  getAllOrgs, getOrgById, createOrg, updateOrg, cleanDeliveryOptions, setOrgDeliveryOptions, defaultDeliveryOptions, cleanShippingAddress, ukDeliveryAddress, stagePrereqError, stageTimeError, shopTime_, ORDER_DATE_FIELDS, orderDatesError, setOrderDates, whyNotCompletable_, getSystemIssues, clearSystemIssues,
   getProductsByOrg, getProductsByIds, priceLookups, productShipWeightOz, createProduct, updateProduct, globalProductPreview, setProductVisible,
   getGlobalSettings, setGlobalSettings, getMachineSettings, setMachineSettings, getPayOnDeliveryRule, setOrderPayOnDelivery,
   payOnDeliveryRule, net30Rule,
@@ -11720,6 +11720,10 @@ async function handleOrdersPost_(context, listBefore = null) {
   // A ship-from address's format, by Region: US ZIP and 2-letter state only in the US (elsewhere both
   // are free text), and an email that looks like one. "" when fine.
   function shipFromFormatError_(a, country) {
+    if (country === "GB" && a.zip) {
+      const check = cleanShippingAddress({ zip: a.zip }, country);
+      if (check.error) return check.error;
+    }
     if (country === "US" && a.zip && !/^\d{5}(-\d{4})?$/.test(String(a.zip).trim())) return "ZIP must be 5 digits (or ZIP+4)";
     if (country === "US" && a.state && !/^[A-Za-z]{2}$/.test(String(a.state).trim())) return "State must be a 2-letter code";
     if (a.email && !/^\S+@\S+\.\S+$/.test(String(a.email).trim())) return "That doesn't look like a valid email";
@@ -11754,13 +11758,14 @@ async function handleOrdersPost_(context, listBefore = null) {
     // Whitelist + state-vs-ZIP check (the state decides sales tax; see cleanShippingAddress).
     // Outside the US (Region → country OTHER) the postal code and region are free text and the
     // address isn't stamped "US".
-    const usFormats = (await getLocaleSettings(env.DB)).country === "US";
+    const { country } = await getLocaleSettings(env.DB);
+    const usFormats = country === "US";
     // The window shows no phone and no country, so those stay as they are on file (a page opened earlier sends "US" anywhere).
     const cur = await env.DB.prepare("SELECT voidedAt, shippingCostCents, shippingAddress, totalWeightOz, shippingMethod, parcelLength, parcelWidth, parcelHeight FROM orders WHERE orderId=?").bind(orderId).first();
     { const no = voidedNo_(cur); if (no) return no; }
     let curAddr = null; try { curAddr = cur && cur.shippingAddress ? JSON.parse(cur.shippingAddress) : null; } catch (e) { curAddr = null; }
     const had = curAddr && typeof curAddr === "object" ? curAddr : {};
-    const ac = cleanShippingAddress({ ...addr, phone: addr.phone === undefined ? had.phone : addr.phone, country: had.country || (usFormats ? "US" : "") }, usFormats ? "US" : "OTHER");
+    const ac = cleanShippingAddress({ ...addr, phone: addr.phone === undefined ? had.phone : addr.phone, country: had.country || (usFormats ? "US" : "") }, country);
     if (ac.error) return jsonResponse({ status: "error", message: ac.error }, 400);
     const sanitizedAddr = ac.address || {};
     if (!sanitizedAddr.line1 || !sanitizedAddr.city || !sanitizedAddr.zip) {
@@ -12809,7 +12814,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // decides sales tax, and the quote below only binds the ZIP (cleanShippingAddress).
   // Region → country: "US" checks the formats; "OTHER" takes postal code and region as free text.
   const { country } = await getLocaleSettings(env.DB);
-  const addrCheck = cleanShippingAddress(shippingAddress, country);
+  const addrCheck = country === "GB" && !body.manualShipping ? { address: null } : cleanShippingAddress(shippingAddress, country);
   if (addrCheck.error) return jsonResponse({ status: "error", message: addrCheck.error }, 400);
   let cleanAddr = addrCheck.address;
   // What this shop offers (migrations/0045): local pickup, carrier shipping, and its own flat-fee
@@ -12883,10 +12888,13 @@ async function handleOrdersPost_(context, listBefore = null) {
           : (offersShipping ? "Please enter your ZIP and choose a shipping rate." : "This shop has no delivery option available right now — please contact the shop.")) }, 400);
     }
     if (pick.type === "custom") { serverShippingCost = Number(pick.fee) || 0; serverShippingMethod = pick.label; }
-    // Pickup and the shop's own options have no ship-to address — the storefront doesn't ask for
-    // one. The ship-to state decides sales tax, so an address sent along with one of them is not
-    // kept: a made-up out-of-state address on a pickup order would otherwise drop the order's tax.
+    // Pickup never trusts a ship-to region. Only UK flat-fee delivery collects an address.
     cleanAddr = null;
+    if (country === "GB" && pick.type === "custom") {
+      const checked = ukDeliveryAddress(shippingAddress);
+      if (checked.error) return jsonResponse({ status: "error", message: checked.error }, 400);
+      cleanAddr = checked.address;
+    }
   }
   if (shippingQuoteToken && !digitalOnly && !atMeeting) {
     const q = await verifyQuote(env, shippingQuoteToken);

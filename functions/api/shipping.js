@@ -73,7 +73,7 @@ export async function onRequestPost(context){
        classifyHost(new URL(request.url).hostname, cd.subdomainMap, env).kind !== "admin"){
       storefrontOff = true;
     }
-    if(((cd && cd.locale) || {}).country === "OTHER"){
+    if(["GB", "OTHER"].includes(((cd && cd.locale) || {}).country)){
       return jsonResponse({status:"error", message:"Carrier shipping rates aren't available for this shop's region — please choose another delivery option."}, 400);
     }
     // Shippo turned the key down in the last few minutes: customers aren't offered Shipping, so an open page isn't either.

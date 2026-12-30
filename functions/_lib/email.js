@@ -907,13 +907,13 @@ const NET30_HELD_NOTE_ = "Net 30 terms are for approved accounts, so we confirm 
 export async function orderPdf(env, order, { kind = "", orgName = "", message = "", payUrl = "" } = {}) {
   const p = await businessProfile_(env);
   let country = "US";
-  try { if (typeof getLocaleSettings === "function") country = ((await getLocaleSettings(env && env.DB)) || {}).country === "OTHER" ? "OTHER" : "US"; } catch (e) { country = "US"; }
+  try { if (typeof getLocaleSettings === "function") country = ((await getLocaleSettings(env && env.DB)) || {}).country || "US"; } catch (e) { country = "US"; }
   const tz = await timeZone_(env);
   const day = (d) => { const t = new Date(d || Date.now()); return isNaN(t) ? "" : t.toLocaleDateString("en-US", { timeZone: tz, month: "long", day: "numeric", year: "numeric" }); };
   const r = receiptLines_(order);
   const due = Math.max(0, Number(order.balanceDue != null ? order.balanceDue : r.totalCents / 100) || 0);
   const isReceipt = kind ? kind === "receipt" : !(due > 0);
-  const title = isReceipt ? "RECEIPT" : "INVOICE";
+  const title = (isReceipt ? "RECEIPT" : "INVOICE") + (country === "GB" ? " (USD)" : "");
   const b = businessLines_(p, env);
   // Net 30 asked for at checkout and held until it is confirmed (migrations/0128): nothing to pay yet, so no balance due
   // and no ways to pay — the order emails say the same (buildOrderReceivedEmail's heldNote).
@@ -951,7 +951,7 @@ export async function orderPdf(env, order, { kind = "", orgName = "", message = 
   const name = String(order.customerName || "").trim();
   const bill = [name && name !== "Local Sale" ? name : "", String(order.contact || "").includes("@") ? order.contact : ""].filter(Boolean);
   const a = order.shippingAddress && order.shippingAddress.line1 ? order.shippingAddress : null;
-  const ship = a ? [a.name, a.line1, a.line2, [a.city, a.state].filter(Boolean).join(", ") + (a.zip ? " " + a.zip : "")].filter(s => String(s || "").trim()) : [];
+  const ship = a ? (a.country === "GB" ? [a.name, a.line1, a.line2, a.city, a.state, a.zip, "United Kingdom"] : [a.name, a.line1, a.line2, [a.city, a.state].filter(Boolean).join(", ") + (a.zip ? " " + a.zip : "")]).filter(s => String(s || "").trim()) : [];
   if (bill.length || ship.length) {
     let by = y;
     if (bill.length) { doc.text(M, by, "BILL TO", { size: 9, bold: true, color: GREY }); by += 13; for (const s of bill) for (const l of pdfWrap(s, 240, 10)) { doc.text(M, by, l, { size: 10 }); by += 13; } }
@@ -1926,7 +1926,7 @@ export async function buildInvoiceEmail(env, { order, orgName, invoiceUrl, messa
 export async function invoiceDocument(env, order, { orgName = "", message = "" } = {}) {
   let p = {}, country = "US";
   try { p = (await getBusinessProfile(env && env.DB)) || {}; } catch (e) { p = {}; }
-  try { country = ((await getLocaleSettings(env && env.DB)) || {}).country === "OTHER" ? "OTHER" : "US"; } catch (e) { country = "US"; }
+  try { country = ((await getLocaleSettings(env && env.DB)) || {}).country || "US"; } catch (e) { country = "US"; }
   const tz = await timeZone_(env);
   const day = (d) => { const t = new Date(d || Date.now()); return isNaN(t) ? "" : t.toLocaleDateString("en-US", { timeZone: tz, month: "long", day: "numeric", year: "numeric" }); };
   const items = (order.items || []).filter(it => !it.cancelDate);
@@ -1938,7 +1938,7 @@ export async function invoiceDocument(env, order, { orgName = "", message = "" }
   const customer = name && name !== "Local Sale" ? name : "";
   const contact = String(order.contact || "").includes("@") ? String(order.contact) : "";
   const a = order.shippingAddress && order.shippingAddress.line1 ? order.shippingAddress : null;
-  const shipTo = a ? [a.name, a.line1, a.line2, [a.city, a.state].filter(Boolean).join(", ") + (a.zip ? " " + a.zip : "")].filter(s => String(s || "").trim()) : [];
+  const shipTo = a ? (a.country === "GB" ? [a.name, a.line1, a.line2, a.city, a.state, a.zip, "United Kingdom"] : [a.name, a.line1, a.line2, [a.city, a.state].filter(Boolean).join(", ") + (a.zip ? " " + a.zip : "")]).filter(s => String(s || "").trim()) : [];
   const business = p.name || "Our shop";
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Invoice ${escHtml(order.orderId)}</title>
 <style>
@@ -1964,7 +1964,7 @@ export async function invoiceDocument(env, order, { orgName = "", message = "" }
       ${p.supportEmail ? `<div>${escHtml(p.supportEmail)}</div>` : ""}
     </div>
     <div>
-      <p class="title">INVOICE</p>
+      <p class="title">INVOICE${country === "GB" ? " (USD)" : ""}</p>
       <table class="meta"><tr><td class="muted">Invoice no.</td><td>${escHtml(order.orderId)}</td></tr>
         <tr><td class="muted">Date</td><td>${escHtml(day())}</td></tr>
         ${order.placedAt ? `<tr><td class="muted">Order date</td><td>${escHtml(day(order.placedAt))}</td></tr>` : ""}

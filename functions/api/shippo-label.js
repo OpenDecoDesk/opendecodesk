@@ -142,7 +142,7 @@ export async function onRequestPost(context){
 
   // Rates and labels are built for US addresses (ZIP, 2-letter state, country "US"). Outside the US
   // (Global settings → Region → country) they're refused rather than sent to the carrier half-right.
-  if(((catalogData.locale || {}).country) === "OTHER"){
+  if(["GB", "OTHER"].includes(((catalogData.locale || {}).country))){
     return jsonResponse({status:"error", message:"Carrier rates and shipping labels are only available when the country in Global settings → Region is US. Enter the shipping method, cost and tracking number by hand."}, 400);
   }
 

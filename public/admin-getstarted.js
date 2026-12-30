@@ -443,12 +443,12 @@
         html: `<div class="gs-row">${input("gsBizName", "Business name", b.name, 'maxlength="120" autocomplete="organization"')}${input("gsBizPhone", "Phone <span class=\"wiz-opt\">(optional)</span>", b.phone, 'maxlength="40" type="tel" autocomplete="tel"')}</div>
           <div class="gs-row">${input("gsBizSupport", "Contact email <span class=\"wiz-opt\">(customers write to this)</span>", b.supportEmail, 'type="email" maxlength="200" autocomplete="email"')}
           ${input("gsBizOwner", "Your inbox <span class=\"wiz-opt\">(new orders and alerts come here)</span>", b.ownerEmail, 'type="email" maxlength="200"')}</div>
-          <div class="gs-row"><label class="wiz-field" for="gsCountry">Country<select class="wiz-input" id="gsCountry"><option value="US"${loc.country !== "OTHER" ? " selected" : ""}>United States</option><option value="OTHER"${loc.country === "OTHER" ? " selected" : ""}>Other (outside the US)</option></select></label>
+          <div class="gs-row"><label class="wiz-field" for="gsCountry">Country<select class="wiz-input" id="gsCountry"><option value="US"${loc.country === "US" ? " selected" : ""}>United States</option><option value="GB"${loc.country === "GB" ? " selected" : ""}>United Kingdom (USD)</option><option value="OTHER"${loc.country === "OTHER" ? " selected" : ""}>Other (outside the US)</option></select></label>
           <label class="wiz-field" for="gsTz">Time zone<input class="wiz-input" id="gsTz" value="${esc(loc.timeZone)}" placeholder="${esc(S.loaded.effectiveTimeZone || "America/Chicago")}" maxlength="64" autocomplete="off" spellcheck="false"></label></div>
           <div><button type="button" class="admin-btn admin-btn-secondary" id="gsTzHere">Use this computer's time zone</button> <span class="wiz-note">A name like America/Chicago.</span></div>`,
         collect() {
           d.business = { name: fieldOf("#gsBizName"), phone: fieldOf("#gsBizPhone"), supportEmail: fieldOf("#gsBizSupport"), ownerEmail: fieldOf("#gsBizOwner") };
-          d.locale = { country: fieldOf("#gsCountry") === "OTHER" ? "OTHER" : "US", timeZone: fieldOf("#gsTz") };
+          d.locale = { country: fieldOf("#gsCountry") || "US", timeZone: fieldOf("#gsTz") };
         },
         check() {
           const re = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
@@ -491,7 +491,7 @@
     salesTax(d, ctx) {
       const L = M().liveFull(S.loaded.live), t = Object.assign({}, L.salesTax, obj(d.salesTax));
       const collect = d.collect !== undefined ? d.collect : (t.ratePercent > 0 || t.states.length > 0);
-      const us = (obj(obj(S.answers.d.business).locale).country || L.locale.country) !== "OTHER";
+      const us = (obj(obj(S.answers.d.business).locale).country || L.locale.country) === "US";
       const row = (s) => `<div class="gs-key-row" data-tax-row><input class="wiz-input wiz-short" data-tax-state maxlength="2" value="${esc(s.state)}" placeholder="State" aria-label="State (2 letters)" style="max-width:90px;text-transform:uppercase;">
         <input class="wiz-input wiz-short" data-tax-rate type="number" min="0" max="15" step="0.001" value="${esc(s.ratePercent)}" aria-label="Rate %" placeholder="Rate %" style="max-width:110px;"> %
         <button type="button" class="admin-btn admin-btn-secondary" data-tax-remove>Remove</button></div>`;
@@ -534,12 +534,13 @@
     },
     shipping(d, ctx) {
       const L = M().liveFull(S.loaded.live), s = Object.assign({}, L.shipFrom, obj(d.shipFrom));
+      const uk = (obj(obj(S.answers.d.business).locale).country || L.locale.country) === "GB";
       const f = (k, label, extra) => input("gsShip-" + k, label, s[k], extra);
       return {
-        html: `${ctx.ready.shippo ? `<div class="wiz-ok">Shippo is set up. Rate quotes and labels work.</div>` : `<div class="wiz-warn">Labels need a Shippo key. Until then, offer pickup.</div>`}
+        html: `${uk ? `<div class="wiz-warn">UK shops can offer pickup and flat-fee delivery. Carrier rates and labels are unavailable.</div>` : ctx.ready.shippo ? `<div class="wiz-ok">Shippo is set up. Rate quotes and labels work.</div>` : `<div class="wiz-warn">Labels need a Shippo key. Until then, offer pickup.</div>`}
           ${f("name", "Name on the label", 'maxlength="100"')}
           ${f("street1", "Street", 'maxlength="120" autocomplete="address-line1"')}
-          <div class="gs-row">${f("city", "City", 'maxlength="80"')}${f("state", "State", 'maxlength="50" style="max-width:120px;"')}${f("zip", "ZIP", 'maxlength="12" style="max-width:140px;"')}</div>
+          <div class="gs-row">${f("city", uk ? "Post town" : "City", 'maxlength="80"')}${f("state", uk ? "County (optional)" : "State", 'maxlength="50" style="max-width:120px;"')}${f("zip", uk ? "UK postcode" : "ZIP", 'maxlength="12" style="max-width:140px;"')}</div>
           <div class="gs-row">${f("phone", "Phone", 'type="tel" maxlength="40"')}${f("email", "Email", 'type="email" maxlength="200"')}</div>
           <p class="wiz-note" style="margin:0;">Box sizes for rate quotes are on <a href="#packages" target="_blank" rel="noopener">Package sizes</a>.</p>`,
         collect() { d.shipFrom = {}; for (const k of ["name", "street1", "city", "state", "zip", "phone", "email"]) d.shipFrom[k] = fieldOf("#gsShip-" + k); },

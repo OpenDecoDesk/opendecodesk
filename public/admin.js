@@ -3408,7 +3408,7 @@ function carrierProblemText_(why){
     : why === "refused" ? "Customers aren't offered Shipping: Shippo refused the saved key. Put in a new one."
     : why === "zip" ? "Customers aren't offered Shipping: the ship-from address has no ZIP to price from." : "";
 }
-function gShippingPanelHtml_({ shipFrom, us, desktop, keySet, cloudKey, carrierProblem, shippingOnlyShops }){
+function gShippingPanelHtml_({ shipFrom, us, uk, desktop, keySet, cloudKey, carrierProblem, shippingOnlyShops }){
   const f = (id, label, key, attrs, style) => `<label${style ? ` style="${style}"` : ""}><span>${label} ${G_REQ_}</span>
               <input type="${key === "email" ? "email" : "text"}" id="${id}" value="${escapeHtml(shipFrom[key] || "")}" ${attrs || ""}>
             </label>`;
@@ -3431,10 +3431,10 @@ function gShippingPanelHtml_({ shipFrom, us, desktop, keySet, cloudKey, carrierP
             ${f("gShipStreet1", "Street address", "street1", 'maxlength="200"')}
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
               ${f("gShipCity", "City", "city", 'maxlength="100"', "flex:2;min-width:160px;")}
-              <label style="${us ? "flex:0 0 80px;" : "flex:1;min-width:120px;"}"><span><span id="gShipStateLabel">${us ? "State" : "State / region"}</span> ${G_REQ_}</span>
+              <label style="${us ? "flex:0 0 80px;" : "flex:1;min-width:120px;"}"><span><span id="gShipStateLabel">${uk ? "County (optional)" : us ? "State" : "State / region"}</span> <span id="gShipStateRequired" ${uk ? "hidden" : ""}>${G_REQ_}</span></span>
                 <input type="text" id="gShipState" maxlength="${us ? 2 : 50}" value="${escapeHtml(shipFrom.state || "")}" style="${us ? "text-transform:uppercase;" : ""}">
               </label>
-              <label style="flex:0 0 130px;"><span><span id="gShipZipLabel">${us ? "ZIP" : "Postal code"}</span> ${G_REQ_}</span>
+              <label style="flex:0 0 130px;"><span><span id="gShipZipLabel">${uk ? "UK postcode" : us ? "ZIP" : "Postal code"}</span> ${G_REQ_}</span>
                 <input type="text" id="gShipZip" maxlength="12" value="${escapeHtml(shipFrom.zip || "")}">
               </label>
             </div>
@@ -3600,9 +3600,9 @@ function globalSettingsProblem_(){
   if (ticked("shipping")) {
     // Switching Shipping on needs it all; while it stays on (a new install starts that way) only what's typed is checked.
     const turningOn = !(c.features && c.features.shipping);
-    const us = (val("gLocaleCountry") || (adminIsUS_() ? "US" : "OTHER")) !== "OTHER";
+    const us = (val("gLocaleCountry") || (adminIsUS_() ? "US" : "OTHER")) === "US";
     const fields = [["gShipName", "Name"], ["gShipStreet1", "Street address"], ["gShipCity", "City"], ["gShipState", us ? "State" : "State / region"], ["gShipZip", us ? "ZIP" : "Postal code"], ["gShipPhone", "Phone"], ["gShipEmail", "Email"]];
-    const missing = !turningOn ? [] : fields.filter(([id]) => !val(id)).map(([id, l]) => [id, "the ship-from " + (l === "ZIP" ? l : l.toLowerCase())]);
+    const missing = !turningOn ? [] : fields.filter(([id]) => !(id === "gShipState" && val("gLocaleCountry") === "GB") && !val(id)).map(([id, l]) => [id, "the ship-from " + (l === "ZIP" ? l : l.toLowerCase())]);
     const bad = [];
     if (us && val("gShipZip") && !/^\d{5}(-\d{4})?$/.test(val("gShipZip"))) bad.push(["gShipZip", "a 5-digit ZIP (or ZIP+4)"]);
     if (us && val("gShipState") && !/^[A-Za-z]{2}$/.test(val("gShipState"))) bad.push(["gShipState", "a 2-letter state"]);
@@ -14962,7 +14962,7 @@ async function renderGlobalSettings(app){
       if(er && er.emailSettings){ emailSettings = er.emailSettings; unread.delete("email"); }
       if(er && er.mailbox) emailSending = { mailbox: er.mailbox, hosted: er.hosted || {}, credentialsReady: !!er.credentialsReady };
     }catch(e){}
-    const us = locale.country !== "OTHER";
+    const us = !["GB", "OTHER"].includes(locale.country);
     const bizField = (id, key, label, note, extra) => `<label>${label}
           <input type="${/Email$/.test(key) ? "email" : "text"}" id="${id}" value="${escapeHtml(biz[key] || "")}" ${extra || ""}>
         </label>${note ? `<div class="admin-note" style="margin-top:-6px;">${note}</div>` : ""}`;
@@ -15054,7 +15054,7 @@ async function renderGlobalSettings(app){
     // Desktop: what the program keeps for the Features panels — whether a Shippo key is saved (never
     // the key itself), the mailbox (never its password) and whether supplier connections are on.
     const desktop = adminDesktop_() && !!window.oddDesktop;
-    const ctx = window._gSettingsCtx = { unread, desktop, featureList, features, lockedFeatures, ownGarmentsWaiver, shipFrom, us, machineSettings, machineLoaded: productionOn,
+    const ctx = window._gSettingsCtx = { unread, desktop, featureList, features, lockedFeatures, ownGarmentsWaiver, shipFrom, us, uk: locale.country === "GB", machineSettings, machineLoaded: productionOn,
       keySet: desktop ? !!(await adminDesktopHasShippoKey_()) : false, cloudKey: window._gShippoKey, ...gCarrier,
       emailSaved: desktop ? (await adminDesktopEmailSettings_()) || null : null, suppliersOn: desktop && adminDesktopSuppliers_(),
       emailSending: desktop ? null : emailSending,
@@ -15104,12 +15104,14 @@ async function renderGlobalSettings(app){
         <label>Country
           <select id="gLocaleCountry" style="max-width:320px;" data-admin-change="regionCountryChanged_">
             <option value="US" ${us ? "selected" : ""}>United States</option>
-            <option value="OTHER" ${us ? "" : "selected"}>Other (outside the US)</option>
+            <option value="GB" ${locale.country === "GB" ? "selected" : ""}>United Kingdom (USD)</option>
+            <option value="OTHER" ${locale.country === "OTHER" ? "selected" : ""}>Other (outside the US)</option>
           </select>
         </label>
         <div class="admin-note" id="gRegionPreview" aria-live="polite" style="margin:-4px 0 14px;">
           <div id="gRegionUS" ${us ? "" : "hidden"}><strong>United States</strong> · ZIP and state checks, carrier quotes and shipping labels where configured.</div>
-          <div id="gRegionOther" ${us ? "hidden" : ""}><strong>Outside the US</strong> · Free-text postal codes and regions. Offer pickup or flat-fee delivery. Carrier quotes, shipping labels and local tax forms are unavailable.</div>
+          <div id="gRegionGB" ${locale.country === "GB" ? "" : "hidden"}><strong>United Kingdom</strong> · Pickup or flat-fee delivery with a UK postcode. No automated carrier quotes, labels, GBP conversion or VAT returns.</div>
+          <div id="gRegionOther" ${locale.country === "OTHER" ? "" : "hidden"}><strong>Outside the US</strong> · Free-text postal codes and regions. Offer pickup or flat-fee delivery. Carrier quotes, shipping labels and local tax forms are unavailable.</div>
           <div>All shops and the connected desktop use USD, English and US report formats. Changing country does not convert prices, refunds or account balances.</div>
         </div>
 
@@ -15321,14 +15323,17 @@ function taxStatesCollect_(){
   }).filter(x => x.state || x.ratePercent !== "");
 }
 function regionCountryChanged_(){
-  const us = (document.getElementById("gLocaleCountry") || {}).value !== "OTHER";
+  const country = (document.getElementById("gLocaleCountry") || {}).value;
+  const us = country === "US", uk = country === "GB";
+  const gb = document.getElementById("gRegionGB"); if (gb) gb.hidden = !uk;
   const set = (id, text) => { const e = document.getElementById(id); if(e) e.textContent = text; };
   const domestic = document.getElementById("gRegionUS"), other = document.getElementById("gRegionOther");
-  if (domestic && other) { domestic.hidden = !us; other.hidden = us; }
+  if (domestic && other) { domestic.hidden = !us; other.hidden = us || uk; }
   const taxStatesBox = document.getElementById("gTaxStatesBox"); if(taxStatesBox) taxStatesBox.style.display = us ? "" : "none";
   set("gTaxJurisdictionLabel", us ? "State you collect sales tax for (2-letter code)" : "State / region you collect sales tax for");
-  set("gShipStateLabel", us ? "State" : "State / region");
-  set("gShipZipLabel", us ? "ZIP" : "Postal code");
+  const required = document.getElementById("gShipStateRequired"); if (required) required.hidden = uk;
+  set("gShipStateLabel", uk ? "County (optional)" : us ? "State" : "State / region");
+  set("gShipZipLabel", uk ? "UK postcode" : us ? "ZIP" : "Postal code");
   for(const id of ["gTaxJurisdiction", "gShipState"]){
     const e = document.getElementById(id); if(!e) continue;
     e.maxLength = us ? 2 : 50;

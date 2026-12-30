@@ -12,7 +12,7 @@ const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
 const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/export (async function|function|const)/g, "$1");
 const dbSrc = strip(read("functions/_lib/db.js"));
 const lib = new Function(dbSrc + "\nreturn { getLocaleSettings, setLocaleSettings, resolveTimeZone, isValidTimeZone, dateInTimeZone, localToday, cleanShippingAddress, isOutOfState, " +
-  "getOrderById, getPublicCatalogData, createProduct, getOrgById, getSalesTaxSettings, getShipFromAddress, zipStates };")();
+  "getOrderById, getPublicCatalogData, createProduct, getOrgById, getAccountantExport, addOrderPayment, getSalesTaxSettings, getShipFromAddress, zipStates };")();
 const SUBS = { acme: "acme", shipper: "shipper" };
 const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" +
   strip(read("functions/_lib/quoteToken.js")) + "\n" +
@@ -21,7 +21,7 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
   "const invalidateCatalogVersionCache = () => { global.__inval105 = (global.__inval105 || 0) + 1; }; const getCatalogData = async () => ({ subdomainMap: " + JSON.stringify(SUBS) + ", orgs: {} });\n" +
   "const ensureOrgDomain = async () => ({}), getOrgDomainStatus = async () => ({});\n" +
   dbSrc + "\n" + strip(read("functions/_lib/email.js")) + "\n" + strip(read("functions/api/orders.js")) + "\nreturn { post: onRequestPost, signQuote, canonicalItems };")();
-const E = new Function(dbSrc + "\n" + strip(read("functions/_lib/email.js")) + "\nreturn { sendDigestHeartbeatEmail, sendDailyDigestEmail, sendPaymentConfirmedEmail };")();
+const E = new Function(dbSrc + "\n" + strip(read("functions/_lib/email.js")) + "\nreturn { invoiceDocument, sendDigestHeartbeatEmail, sendDailyDigestEmail, sendPaymentConfirmedEmail };")();
 
 let pass = 0, fail = 0;
 const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
@@ -159,6 +159,34 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("the catalog tells the storefront the country (US), and a shipping shop offers shipping", c.country === "US" && c.catalog.shippingEnabled === true && c.catalog.deliveryOptions.map(o => o.type).join() === "pickup,shipping");
   ok("the admin host and an unknown host are told the country too — and nothing about the time zone", (await cat("admin")).country === "US" && (await cat("nobody")).country === "US" && !/timeZone/.test(JSON.stringify(await cat("shipper"))));
 
+  console.log("\n=== United Kingdom — delivery, billing and exports in USD ===");
+  r = await admin({ action: "updateLocaleSettings", locale: { country: "gb", timeZone: "Europe/London" } });
+  const gb = { name: "Pat", line1: "10 Example Street", city: " London ", state: "TX", country: "US", zip: " sw1a1aa " };
+  const gbCat = await cat("shipper");
+  ok("UK is opt-in, suppresses carrier rates and retains pickup", r.status === 200 && gbCat.country === "GB" && gbCat.catalog.deliveryOptions.map(o => o.type).join() === "pickup");
+  ok("postcodes accept major formats across the UK", ["M1 1AE", "EH1 2NG", "CF10 1EP", "BT7 1AA", "W1A 1AA", "EC1A 1BB"].every(zip => C({ zip }, "GB").address?.zip === zip));
+  ok("bad UK postcodes are refused", ["12345", "SW1", "SW1A 1XX!", "SW1A 1CI"].every(zip => /UK postcode/.test(C({ zip }, "GB").error)));
+  r = await place("GB-CARRIER", { shippingAddress: gb, shippingQuoteToken: usTok }, "shipper");
+  ok("even an existing US quote is unavailable", r.status === 400 && /Carrier shipping/.test(r.body.message));
+  r = await place("GB-PICKUP", { shippingAddress: usAddr });
+  ok("pickup needs no address", r.status === 200 && !(await lib.getOrderById(d1, "GB-PICKUP")).shippingAddress);
+  r = await place("GB-MISSING", { deliveryOptionId: handId });
+  ok("delivery needs an address", r.status === 400 && /postcode/.test(r.body.message));
+  r = await place("GB-WRONG", { deliveryOptionId: handId, shippingAddress: usAddr });
+  ok("delivery rejects a US ZIP before insertion", r.status === 400 && /postcode/.test(r.body.message) && !await lib.getOrderById(d1, "GB-WRONG"));
+  r = await place("GB-DELIVERY", { deliveryOptionId: handId, shippingAddress: gb, shippingCost: 0 });
+  const delivered = await lib.getOrderById(d1, "GB-DELIVERY");
+  ok("flat fee and domestic tax region cannot be spoofed", r.status === 200 && delivered.shippingCost === 5 && delivered.shippingAddress.country === "GB" && !delivered.shippingAddress.state);
+  ok("normalised UK address", delivered.shippingAddress.city === "LONDON" && delivered.shippingAddress.zip === "SW1A 1AA");
+  const invoiceGB = await E.invoiceDocument(env, delivered);
+  ok("A4 invoice identifies USD and prints the postcode separately", invoiceGB.pageSize === "A4" && /USD/.test(invoiceGB.html) && /LONDON<\/div><div>SW1A 1AA<\/div><div>United Kingdom/.test(invoiceGB.html));
+  await lib.addOrderPayment(d1, delivered.orderId, 20, "USD payment", "", { method: "cash" });
+  await lib.addOrderPayment(d1, delivered.orderId, -2.35, "USD refund", "", { method: "cash", kind: "refund", withinKept: true });
+  const reportGB = await lib.getAccountantExport(d1, new Date(Date.now()-86400000).toISOString(), new Date(Date.now()+86400000).toISOString());
+  const movements = reportGB.ledger.filter(p => p.orderId === delivered.orderId);
+  ok("accountant export retains sale, USD payment and signed partial refund", reportGB.sales.some(s => s.orderId === delivered.orderId) && movements.length === 2 &&
+    movements.some(p => p.kind === "refund" && p.amount === -2.35) && movements.some(p => p.kind === "payment" && p.amount === 20));
+  await admin({ action: "updateLocaleSettings", locale: { country: "US", timeZone: "" } });
   console.log("\n=== Country OTHER: postal code and region are free text ===");
   r = await admin({ action: "updateLocaleSettings", locale: { country: "other" } });
   await settle();
@@ -263,6 +291,18 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   let w = await page(shopAnswer("US"));
   ok("US (and an answer with no country at all): ZIP wording and the 5-digit box", w.eval("isUS_()") === true && /ZIP for carrier rates/.test(w.eval("renderShippingSection(currentOrg)")) && /maxlength="5"/.test(w.eval("renderShippingSection(currentOrg)")) &&
     (await page(Object.assign(shopAnswer("US"), { country: undefined }))).eval("isUS_()") === true);
+  w = await page(shopAnswer("GB"));
+  {
+    const result = w.eval("collectShippingAddress()");
+    const get = id => w.document.getElementById(id);
+    ok("UK delivery prompts for a post town and postcode only", get("shipState").type === "hidden" && get("shipCity").placeholder === "Post town" && get("shipZip").placeholder === "UK postcode");
+    get("shipName").value = "Pat"; get("shipLine1").value = gb.line1; get("shipCity").value = gb.city; get("shipZip").value = "43004";
+    get("shipConfirmBtn").click();
+    ok("postcode error stays on the form", /UK postcode/.test(get("shipAddrError").textContent));
+    get("shipZip").value = "sw1a1aa"; get("shipConfirmBtn").click();
+    const accepted = await result;
+    ok("UK form normalises without requiring a county", accepted.zip === "SW1A 1AA" && accepted.city === "LONDON" && !accepted.state);
+  }
   w = await page(shopAnswer("OTHER"));
   const section = w.eval("renderShippingSection(currentOrg)");
   ok("OTHER: \"Postal code\", no 5-digit limit, no digits-only keyboard", w.eval("isUS_()") === false && /Postal code for carrier rates/.test(section) && !/ZIP/.test(section) && !/maxlength="5"/.test(section) && !/inputmode="numeric"/.test(section));
@@ -334,7 +374,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
     const tick2 = (ms = 40) => new Promise(res => setTimeout(res, ms));
     w2.renderGlobalSettings(app); await tick2();
     const tz = doc.getElementById("gLocaleTimeZone"), country = doc.getElementById("gLocaleCountry");
-    ok("there's a Region section with a time zone box and a country select", Array.from(app.querySelectorAll("h2")).some(h => h.textContent === "Region") && !!tz && !!country && country.tagName === "SELECT" && Array.from(country.options).map(x => x.value).join() === "US,OTHER" && country.value === "US");
+    ok("there's a Region section with a time zone box and a country select", Array.from(app.querySelectorAll("h2")).some(h => h.textContent === "Region") && !!tz && !!country && country.tagName === "SELECT" && Array.from(country.options).map(x => x.value).join() === "US,GB,OTHER" && country.value === "US");
     ok("it says which zone is in use and gives examples", /America\/Chicago is used \(from the TIMEZONE variable\)/.test(app.textContent.replace(/\s+/g, " ")) && /Europe\/London/.test(app.textContent) && tz.value === "" && tz.placeholder === "America/Chicago");
     ok("in the US the tax state and ship-from state are 2-letter boxes", doc.getElementById("gTaxJurisdiction").maxLength === 2 && doc.getElementById("gShipState").maxLength === 2 && doc.getElementById("gShipZipLabel").textContent === "ZIP");
     ok("US preview identifies the currency and domestic services", !doc.getElementById("gRegionUS").hidden && doc.getElementById("gRegionOther").hidden && /USD/.test(doc.getElementById("gRegionPreview").textContent));
@@ -342,6 +382,8 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
     coverage.value = "local";
     coverage.dispatchEvent(new w2.Event("change",{bubbles:true}));
     ok("the coverage check flags unsupported destinations", /Address-specific rates are unsupported/.test(doc.getElementById("gTaxCoverageNote").textContent));
+    country.value = "GB"; w2.regionCountryChanged_();
+    ok("UK preview identifies the postcode requirement and currency limits", !doc.getElementById("gRegionGB").hidden && doc.getElementById("gRegionOther").hidden && /GBP/.test(doc.getElementById("gRegionGB").textContent) && doc.getElementById("gShipZipLabel").textContent === "UK postcode");
     country.value = "OTHER"; country.dispatchEvent(new w2.Event("change")); w2.regionCountryChanged_();
     ok("other preview explains shipping limits", doc.getElementById("gRegionUS").hidden && !doc.getElementById("gRegionOther").hidden && /flat-fee delivery/.test(doc.getElementById("gRegionOther").textContent));
     ok("switching the country loosens those boxes at once", doc.getElementById("gTaxJurisdiction").maxLength === 50 && doc.getElementById("gShipState").maxLength === 50 && doc.getElementById("gShipZipLabel").textContent === "Postal code" && doc.getElementById("gShipStateLabel").textContent === "State / region");

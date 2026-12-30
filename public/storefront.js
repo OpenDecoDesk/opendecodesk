@@ -1189,8 +1189,8 @@ async function invSaveDelivery_(){
   } else if (_inv.pick.startsWith("o:") && _inv.pick.length > 2) {
     body.deliveryOptionId = _inv.pick.slice(2);
     const selected = _inv.data.delivery.options.find(o => o.id === body.deliveryOptionId);
-    if (_inv.data.country === "GB" && selected && selected.type === "custom") {
-      body.shippingAddress = await collectShippingAddress("", true);
+    if (selected?.type === "custom" && (_inv.data.country === "GB" || selected.requireAddress)) {
+      body.shippingAddress = await collectShippingAddress("", _inv.data.country === "GB");
       if (!body.shippingAddress) return;
     }
   }
@@ -4877,7 +4877,7 @@ async function placeOrder(orgId){
     return;
   }
   if(delivery.kind === "quote" || delivery.kind === "manual" ||
-    (siteCountry === "GB" && delivery.kind === "option" && delivery.option.type === "custom")){
+    (delivery.kind === "option" && delivery.option.type === "custom" && (siteCountry === "GB" || delivery.option.requireAddress))){
     shippingAddress = await collectShippingAddress(delivery.kind === "quote" ? (shippingQuotedZip || shippingZip) : "");
     if(!shippingAddress) return; // user cancelled the address modal
     // Rates asked for just before the address box opened may have come in meanwhile: another price, or none.

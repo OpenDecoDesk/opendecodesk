@@ -521,8 +521,9 @@ Rules the data keeps (see [CONTRIBUTING.md](../CONTRIBUTING.md) for how the code
 - **"Shipping — quote to follow"** is the server's decision: only a cart that fits no box may be
   placed without a carrier rate. That order reads "Quote pending" and can't go through card
   checkout until the shop has set its shipping.
-- **A ship-to address** is kept only on an order shipped by carrier. Pickup and a shop's own
-  delivery options have none, so an address sent with them is dropped and can't change the tax.
+- **A ship-to address** is kept for carrier shipping and UK flat-fee delivery. In US shops,
+  select **Require a delivery address** on each custom option that needs one. The storefront and
+  invoices then require a US destination. Pickup and unchecked US options discard any address.
 - **The amount charged by card** is the order's balance as the database has it.
 - **The shop** on a shop's address is the hostname's shop, whatever the request says.
 - **A US ship-to state must agree with the ZIP Code**, because the state decides sales tax.

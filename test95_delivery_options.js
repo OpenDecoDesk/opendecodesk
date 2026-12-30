@@ -109,6 +109,18 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("a page loaded before the list existed (no choice sent) still means Local pickup", r.status === 200 && (await lib.getOrderById(d1, "D4")).shippingMethod === "");
   r = await post("league", order("D5", { deliveryOptionId: "cdeadbeef00" }));
   ok("an option that isn't in the list is refused", r.status === 400 && /no longer offered/.test(r.body.message) && !(await lib.getOrderById(d1, "D5")));
+  await admin(orgBody({ deliveryOptions: [{type:"pickup"}, {type:"custom",label:"Hand delivery",fee:5,id:handId,requireAddress:true}] }));
+  const requiredCat = (await (await catalog.get({ request: { url:"https://league.example.com/api/catalog" },env })).json()).catalog;
+  ok("address policy reaches customers",requiredCat.deliveryOptions[1].requireAddress===true);
+  const usDelivery={deliveryOptionId:handId,requireAddress:false};
+  const usDeliveryAddr={line1:"1 Test St",city:"Springfield",zip:"45503",state:"OH"};
+  for (const [i,shippingAddress] of [null,{...usDeliveryAddr,line1:""},{...usDeliveryAddr,state:"NY"},{...usDeliveryAddr,zip:"00000"},{...usDeliveryAddr,country:"GB"}].entries()) {
+    r=await post("league",order("DA"+i,{...usDelivery,shippingAddress}));
+    ok("incomplete or inconsistent delivery address "+i+" refused",r.status===400 && !(await lib.getOrderById(d1,"DA"+i)));
+  }
+  r=await post("league",order("DAOK",{...usDelivery,shippingAddress:usDeliveryAddr,shippingCost:0}));
+  o=await lib.getOrderById(d1,"DAOK");
+  ok("optional US address keeps fee and destination",r.status===200 && o.shippingCost===5 && o.shippingAddress.zip==="45503");
   // A shop whose list has no Local pickup.
   await admin(orgBody({ deliveryOptions: [{ type: "custom", label: "Delivery at practice", fee: 0, id: meetId }, { type: "custom", label: "Hand delivery", fee: 5, id: handId }] }));
   r = await post("league", order("D6", { deliveryOptionId: "pickup" }));
@@ -171,6 +183,18 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const sentOrder = s.sent.find(b => b.orderId);
   ok("the order sends the chosen option's id (no address asked for)", !!sentOrder && sentOrder.deliveryOptionId === "chand00001" && sentOrder.shippingAddress === null && sentOrder.manualShipping === false && !sentOrder.shippingQuoteToken);
 
+  s=await shop(baseCat([{id:"chand00001",type:"custom",label:"Hand delivery",fee:5,requireAddress:true}],false));
+  add(s);
+  s.d.getElementById("custName").value="Cust";
+  s.d.getElementById("custContact").value="c@x.com";
+  if(s.d.getElementById("custPaymentMethod")) s.d.getElementById("custPaymentMethod").value="Venmo";
+  s.d.querySelector('[data-action="place-order"]').click();
+  await new Promise(res=>setTimeout(res,100));
+  ok("checkout pauses for the required address",!s.sent.some(b=>b.orderId) && !!s.d.getElementById("shipLine1"));
+  for(const [id,value] of Object.entries({shipName:"Cust",shipLine1:"1 Test St",shipCity:"Springfield",shipState:"OH",shipZip:"45503"})) s.d.getElementById(id).value=value;
+  s.d.getElementById("shipConfirmBtn").click();
+  await new Promise(res=>setTimeout(res,300));
+  ok("checkout sends destination",s.sent.find(b=>b.orderId)?.shippingAddress?.zip==="45503");
   s = await shop(baseCat([{ id: "cmeet00001", type: "custom", label: "Delivery at practice", fee: 0 }, { id: "shipping", type: "shipping", label: "Shipping", fee: null }], true));
   add(s);
   ok("a shop that also ships shows its option first and the ZIP box for carrier rates", /Delivery at practice — Free/.test(s.d.querySelector(".shipping-section").textContent) && !!s.d.querySelector("#shippingZipInput") && radios(s).length === 1 && radios(s)[0].checked);
@@ -209,6 +233,10 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   box().querySelector('[data-dlv-del="0"]').click();
   ok("Local pickup can be removed; what was typed in the other rows is kept", rowsText().length === 3 && !rowsText().some(t => /Local pickup/.test(t)) && cust()[0].value === "Delivery at practice" && fees()[1].value === "5.00" && !!box().querySelector('[data-dlv-add="pickup"]'));
   ok("the list is read back for saving in order", JSON.stringify(aw.readOrgDeliveryList_().map(o => [o.type, o.label || "", o.fee == null ? "" : o.fee])) === JSON.stringify([["shipping", "", ""], ["custom", "Delivery at practice", 0], ["custom", "Hand delivery", 5]]));
+  box().querySelectorAll(".dlv-address")[1].checked=true;
+  const saved=aw.readOrgDeliveryList_();
+  aw.setOrgDeliveryList_(saved);
+  ok("per-option address setting survives editing",!saved[1].requireAddress && saved[2].requireAddress && box().querySelectorAll(".dlv-address")[1].checked);
   ok("problems are worded before anything is sent", aw.orgDeliveryProblem_([]) !== "" && /name/.test(aw.orgDeliveryProblem_([{ type: "custom", label: "", fee: 0 }])) && /fee/.test(aw.orgDeliveryProblem_([{ type: "custom", label: "A", fee: -2 }])) && aw.orgDeliveryProblem_(aw.readOrgDeliveryList_()) === "");
   while (box().querySelector("[data-dlv-del]")) box().querySelector("[data-dlv-del]").click();
   ok("every option can be removed, and the form then says one is needed", rowsText().length === 0 && /add at least one before saving/.test(box().textContent) && /at least one/.test(aw.orgDeliveryProblem_(aw.readOrgDeliveryList_())));

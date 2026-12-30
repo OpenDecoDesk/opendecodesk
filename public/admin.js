@@ -13696,7 +13696,7 @@ function wizScreen_(step){
           if (on.includes("shipping")) next.push({ id: "shipping", type: "shipping", label: "Shipping", fee: null });
           if (on.includes("custom")) {
             const label = val("#wizOwnName"); if (!label) return "Give your own delivery option a name.";
-            next.push(Object.assign({ type: "custom", label, fee: Number(val("#wizOwnFee")) || 0 }, own ? { id: own.id } : {}));
+            next.push(Object.assign({ type: "custom", label, fee: Number(val("#wizOwnFee")) || 0 }, own ? { id: own.id, requireAddress:own.requireAddress===true } : {}));
           }
           if (!next.length) return "Pick at least one way to get the order.";
           await wizSaveOrg_({ deliveryOptions: next, shippingEnabled: on.includes("shipping") });
@@ -16941,7 +16941,7 @@ function adminIsUS_(){ return typeof isUS_ !== "function" || isUS_(); }
 // A new shop starts with just Local pickup. Saved with the form's Save button; the server re-checks.
 function setOrgDeliveryList_(options){
   const list = (Array.isArray(options) && options.length ? options : [{ type: "pickup" }])
-    .map(o => ({ id: o.id || "", type: o.type, label: o.type === "custom" ? String(o.label || "") : "", fee: o.type === "custom" ? (Number(o.fee) || 0) : null }));
+    .map(o => ({ id: o.id || "", type: o.type, requireAddress:o.requireAddress===true, label: o.type === "custom" ? String(o.label || "") : "", fee: o.type === "custom" ? (Number(o.fee) || 0) : null }));
   window._orgDelivery = list;
   drawOrgDeliveryList_();
 }
@@ -16952,10 +16952,12 @@ function readOrgDeliveryList_(){
   if (box) box.querySelectorAll("[data-dlv-row]").forEach(row => {
     const o = list[Number(row.dataset.dlvRow)]; if (!o || o.type !== "custom") return;
     o.label = row.querySelector(".dlv-label").value.trim();
+    const address = row.querySelector(".dlv-address");
+    if (address) o.requireAddress = address.checked;
     const f = row.querySelector(".dlv-fee").value.trim();
     o.fee = f === "" ? 0 : Number(f);
   });
-  return list.map(o => o.type === "custom" ? { id: o.id, type: "custom", label: o.label, fee: o.fee } : { type: o.type });
+  return list.map(o => o.type === "custom" ? { id: o.id, type: "custom", label: o.label, fee: o.fee, ...(o.requireAddress ? {requireAddress:true} : {}) } : { type: o.type });
 }
 // The first thing wrong with the list, in words — "" when it can be saved.
 function orgDeliveryProblem_(list){
@@ -16984,7 +16986,7 @@ function drawOrgDeliveryList_(){
     const fee = o.type === "pickup" ? "Free" : o.type === "shipping" ? "Variable"
       : `<span style="white-space:nowrap;">$ <input type="number" class="dlv-fee" min="0" max="1000" step="0.01" value="${o.fee ? Number(o.fee).toFixed(2) : ""}" placeholder="0.00" aria-label="Fee for this delivery option" style="width:84px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;"></span>`;
     return `<tr data-dlv-row="${i}">
-        <td style="${cell}">${what}</td>
+        <td style="${cell}">${what}${o.type==="custom" && adminIsUS_() ? `<label><input type="checkbox" class="dlv-address" ${o.requireAddress ? "checked" : ""}> Require a delivery address</label>` : ""}</td>
         <td style="${cell}">${fee}</td>
         <td style="${cell}text-align:right;white-space:nowrap;">
           <button type="button" class="admin-btn admin-btn-secondary" data-dlv-up="${i}" style="${btn}" ${i === 0 ? "disabled" : ""} aria-label="Move up" title="Move up">↑</button>

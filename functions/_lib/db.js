@@ -552,6 +552,22 @@ function ukPostcode_(value) {
 
 // UK flat-fee deliveries have an address but always use the shop's tax settings.
 // Never let a customer-supplied region switch off tax.
+// Only the saved option may require or accept a destination. UK flat-fee
+// delivery always requires one. A pickup never supplies a tax jurisdiction.
+export function customDeliveryAddress(option, country, input) {
+  if (option.type !== "custom") return { address: null };
+  if (country === "GB") return ukDeliveryAddress(input);
+  if (country !== "US" || !option.requireAddress) return { address: null };
+  const result = cleanShippingAddress(input, country);
+  if (result.error) return result;
+  const addr = result.address;
+  if (!addr?.line1 || !addr.city || !addr.state || !zipStates(addr.zip).length ||
+      (addr.country && addr.country !== "US"))
+    return { error: "Enter a US delivery address with street, city, state and ZIP code." };
+  addr.country = "US";
+  return result;
+}
+
 export function ukDeliveryAddress(a) {
   const result = cleanShippingAddress(a, "GB");
   if (result.error) return result;
@@ -1275,7 +1291,7 @@ export function cleanDeliveryOptions(list) {
     let id = /^c[a-z0-9]{6,16}$/.test(String(raw.id || "")) && !ids.has(raw.id) ? raw.id : "";
     while (!id || ids.has(id)) id = "c" + [...crypto.getRandomValues(new Uint8Array(5))].map(b => b.toString(16).padStart(2, "0")).join("");
     ids.add(id);
-    out.push({ id, type: "custom", label, fee: Math.round(fee * 100) / 100 });
+    out.push({ id, type: "custom", label, fee: Math.round(fee * 100) / 100, ...(raw.requireAddress === true ? { requireAddress:true } : {}) });
   }
   return { options: out };
 }

@@ -64,7 +64,7 @@ import { readInvoiceWithAi } from "../_lib/invoiceAi.js";
 import { jsonResponse, featureOffResponse, signOrderToken, emailCodesReady, emailCodeFor, checkEmailCode, signEmailProof, hasEmailProof, fetchWithTimeout } from "../_lib/http.js";
 import { isRealDay } from "../_lib/days.js";
 import {
-  getAllOrgs, getOrgById, createOrg, updateOrg, cleanDeliveryOptions, setOrgDeliveryOptions, defaultDeliveryOptions, cleanShippingAddress, ukDeliveryAddress, stagePrereqError, stageTimeError, shopTime_, ORDER_DATE_FIELDS, orderDatesError, setOrderDates, whyNotCompletable_, getSystemIssues, clearSystemIssues,
+  getAllOrgs, getOrgById, createOrg, updateOrg, cleanDeliveryOptions, setOrgDeliveryOptions, defaultDeliveryOptions, cleanShippingAddress, customDeliveryAddress, stagePrereqError, stageTimeError, shopTime_, ORDER_DATE_FIELDS, orderDatesError, setOrderDates, whyNotCompletable_, getSystemIssues, clearSystemIssues,
   getProductsByOrg, getProductsByIds, priceLookups, productShipWeightOz, createProduct, updateProduct, globalProductPreview, setProductVisible,
   getGlobalSettings, setGlobalSettings, getMachineSettings, setMachineSettings, getPayOnDeliveryRule, setOrderPayOnDelivery,
   payOnDeliveryRule, net30Rule,
@@ -12888,13 +12888,9 @@ async function handleOrdersPost_(context, listBefore = null) {
           : (offersShipping ? "Please enter your ZIP and choose a shipping rate." : "This shop has no delivery option available right now — please contact the shop.")) }, 400);
     }
     if (pick.type === "custom") { serverShippingCost = Number(pick.fee) || 0; serverShippingMethod = pick.label; }
-    // Pickup never trusts a ship-to region. Only UK flat-fee delivery collects an address.
-    cleanAddr = null;
-    if (country === "GB" && pick.type === "custom") {
-      const checked = ukDeliveryAddress(shippingAddress);
-      if (checked.error) return jsonResponse({ status: "error", message: checked.error }, 400);
-      cleanAddr = checked.address;
-    }
+    const checked = customDeliveryAddress(pick, country, shippingAddress);
+    if (checked.error) return jsonResponse({ status: "error", message: checked.error }, 400);
+    cleanAddr = checked.address;
   }
   if (shippingQuoteToken && !digitalOnly && !atMeeting) {
     const q = await verifyQuote(env, shippingQuoteToken);

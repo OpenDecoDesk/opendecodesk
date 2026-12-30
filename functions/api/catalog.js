@@ -593,7 +593,7 @@ export async function onRequestGet(context){
       // What the customer picks from at checkout (migrations/0045): pickup / shipping / the shop's own.
       // Carrier rates need a US ZIP, so outside the US the shipping entry isn't offered — nor when
       // the Shipping feature is switched off, or there is no working Shippo key. The list can be empty then.
-      deliveryOptions: org.deliveryOptions && org.deliveryOptions.filter(o => carrierShipping || o.type !== "shipping").map(o => ({ id: o.id, type: o.type, label: o.label, fee: o.fee })),
+      deliveryOptions: org.deliveryOptions && org.deliveryOptions.filter(o => carrierShipping || o.type !== "shipping").map(o => ({ id: o.id, type: o.type, label: o.label, fee: o.fee, ...(country === "US" && o.requireAddress ? {requireAddress:true} : {}) })),
       // The storefront's sections, in the managed order (migrations/0056) — only the ones this shop uses.
       categories: (catalogData.categories || []).filter(c => shownProducts.some(p => p.type === c.key)).map(c => ({ key: c.key, label: c.label })),
       products: shownProducts.map(p => ({ ...toClientProduct(p, catalogData.shipSurchargeCents), stock: stockByProduct[p.productId] || null,

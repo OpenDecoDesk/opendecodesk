@@ -93,7 +93,14 @@
         ${total === null ? '<button type="button" class="admin-btn admin-btn-secondary" id="custExact">Count all matches</button>' : ""}` : "";
     }
 
+    // A cursor belongs to exactly one filter and ordering. Do not let a
+    // click on the previous page race the new request (or its debounce).
+    function lockPager() {
+      for (const control of pager.querySelectorAll("button")) control.disabled = true;
+    }
     async function load(exact = false) {
+      lockPager();
+      if (!listView.offset) listView.cursors = [];
       const mine = ++asked;   // a slower, older answer must not replace a newer one
       try {
         const d = await adminApi_({ action: "listCustomers", directory: true, after: listView.offset ? listView.cursors[listView.offset] : null, exact, searchField: match.value, q: listView.q, includeArchived: listView.includeArchived, limit: PAGE_SIZE, offset: listView.offset });
@@ -118,6 +125,8 @@
     root.addEventListener("input", (e) => {
       if (e.target.id !== "custQ") return;
       clearTimeout(timer);
+      asked++;
+      lockPager();
       timer = setTimeout(() => { listView.q = e.target.value.trim(); listView.offset = 0; load(); }, SEARCH_WAIT_MS);
     });
     root.addEventListener("change", (e) => {
@@ -133,7 +142,6 @@
       if (btn && btn.id === "custExact") { load(true); return; }
       if (btn && btn.dataset.custPage) {
         if (btn.dataset.custPage === "next") listView.cursors[listView.offset + PAGE_SIZE] = next;
-        for (const control of pager.querySelectorAll("button")) control.disabled = true;
         listView.offset = Math.max(0, listView.offset + (btn.dataset.custPage === "next" ? PAGE_SIZE : -PAGE_SIZE));
         load();
         return;

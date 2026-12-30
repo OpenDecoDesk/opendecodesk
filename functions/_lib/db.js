@@ -6095,6 +6095,10 @@ export function methodFromPaymentMethod(paymentMethod) {
 // customer's per-order balance, parseOrder_'s balanceDue via balanceReceivedCents_ below). `oid` spells the
 // order's id, `tm` its tax mode (as paidRefreshSql_). The raw payments (paymentsSql_) are still what
 // addOrderPayment's expectReceivedCents compares.
+// Keep orderId as the lookup key. MAX(receivedAt) with a kind predicate can
+// walk the shop-wide date index backwards, even for an order with no payments.
+// MAX ignores the NULLs from voids, refunds and disputes within this order.
+const latestPaymentSql_ = (oid) => `(SELECT MAX(CASE WHEN kind = 'payment' AND voidedAt IS NULL THEN receivedAt END) FROM order_payments WHERE orderId = ${oid})`;
 const paymentsSql_ = (oid) => `COALESCE((SELECT SUM(amountCents) FROM order_payments WHERE orderId = ${oid} AND kind = 'payment' AND voidedAt IS NULL), 0)`;
 export const balanceReceivedSql_ = (oid, tm) => `(${paymentsSql_(oid)} - MAX(0, MIN(
     COALESCE((SELECT -SUM(amountCents) FROM order_payments WHERE orderId = ${oid} AND kind IN ('refund', 'dispute') AND voidedAt IS NULL), 0),
@@ -6131,7 +6135,7 @@ const paidRefreshSql_ = (tm, shipDisc = false) => {
   const received = balanceReceivedSql_("orders.orderId", legacy ? tm : "orders." + tm);
   return `UPDATE orders SET
     paidAt = CASE WHEN ${owed} = 0 THEN paidAt
-                  WHEN ${received} >= ${owed} THEN (CASE WHEN paid = 1 THEN paidAt ELSE COALESCE((SELECT MAX(receivedAt) FROM order_payments WHERE orderId = orders.orderId AND kind = 'payment' AND voidedAt IS NULL), ?) END)
+                  WHEN ${received} >= ${owed} THEN (CASE WHEN paid = 1 THEN paidAt ELSE COALESCE(${latestPaymentSql_("orders.orderId")}, ?) END)
                   ELSE (CASE WHEN paid = 1 THEN NULL ELSE paidAt END) END,
     ${legacy ? "" : `paidForWork = CASE WHEN ${owed} = 0 THEN paid WHEN ${workOwed} = 0 THEN 1
                        WHEN ${received} >= ${workOwed} THEN 1 ELSE 0 END,`}
@@ -6321,7 +6325,7 @@ export async function refreshPaidStatus(db, orderId) {
   const row = await withTaxMode_((tm) => db.prepare(rushSql_(tm, `
     SELECT o.paid, o.paidAt, o.paidForWork, ${tm === LEGACY_TAX_MODE_ ? 0 : 1} AS hasPaidForWork, ${ORDER_AMOUNT_COLS_.replace("o.taxMode", tm + " AS taxMode")},
       ${balanceReceivedSql_("o.orderId", tm)} AS receivedCents, ${paymentsSql_("o.orderId")} AS paymentsCents,
-      (SELECT MAX(receivedAt) FROM order_payments WHERE orderId = o.orderId AND kind = 'payment' AND voidedAt IS NULL) AS lastPaymentAt
+      ${latestPaymentSql_("o.orderId")} AS lastPaymentAt
     FROM orders o WHERE o.orderId = ?`)).bind(orderId).first());
   if (!row) return null;
   const hasWork = row.hasPaidForWork !== 0;   // 0 only on a database from before migrations/0082
@@ -21582,8 +21586,7 @@ export async function setPaymentDate(db, id, receivedAt) {
   const row = await db.prepare("SELECT orderId FROM order_payments WHERE id=?").bind(Number(id)).first();
   if (!row) return null;
   await db.prepare("UPDATE order_payments SET receivedAt = ? WHERE id = ?").bind(receivedAt, Number(id)).run();
-  await db.prepare(`UPDATE orders SET paidAt = (SELECT MAX(receivedAt) FROM order_payments
-      WHERE orderId = orders.orderId AND kind = 'payment' AND voidedAt IS NULL)
+  await db.prepare(`UPDATE orders SET paidAt = ${latestPaymentSql_("orders.orderId")}
     WHERE orderId = ? AND paid = 1`).bind(row.orderId).run();
   return row.orderId;
 }

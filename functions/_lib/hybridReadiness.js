@@ -1,7 +1,7 @@
 // Only an authenticated web administrator can attest a web backup, or accept
 // the one this site made and found in its own storage (siteBackup.js). Never
 // send a bucket name, download link, database export or recovery key to desktop.
-import { assessment } from "./exchangeMigration.js";
+import { assessment,sourceAccounts,accountKey } from "./exchangeMigration.js";
 import { isDesktopEdition } from "./hostConfig.js";
 
 const BACKUP_KEY = "hybridWebBackup";
@@ -48,9 +48,6 @@ export async function saveBackupEvidence(env, body) {
 
 // Use the same account scope as the migration manifest. A new sale under an
 // existing account is fine. A newly used account needs another owner review.
-const sourceAccounts = `SELECT DISTINCT a.name,a.type FROM accounts a JOIN order_payments p ON p.accountId=a.id
-      JOIN orders o USING(orderId) WHERE o.isTest=0 AND p.method<>'card' AND p.giftCardId IS NULL
-      ORDER BY a.name COLLATE BINARY, a.type`;
 const processorUsage = `SELECT EXISTS(SELECT 1 FROM order_payments JOIN orders USING(orderId) WHERE method='card' AND isTest=0) card,
       EXISTS(SELECT 1 FROM account_transfers WHERE externalRef<>'') payouts`;
 // Existing quote/proof URLs stay on the website. Only display names and
@@ -82,7 +79,7 @@ export async function webReadiness(env) {
 // The friendly check happens before generating the stage. Repeat the exact
 // comparison inside its transaction to cover sales between validation and
 // the pause. A mismatch trips the same NOT NULL guard as sourceConflicts.
-const accountValues = r => JSON.stringify(r.accounts.map(a => [a.name, a.type]));
+const accountValues = r => JSON.stringify(r.accounts.map(a => [a.name, a.type, a.method, a.entries, a.amountCents]));
 const linkValues = r => JSON.stringify(r.links.map(l => [l.kind, l.id, l.customer]));
 function requireSnapshot(expected) {
   if (!Array.isArray(expected?.accounts) || !Array.isArray(expected?.links) ||
@@ -104,7 +101,7 @@ export function stageReadinessGuard(db, expected) {
   return db.prepare(`UPDATE exchange_stage SET exported=NULL WHERE id=1 AND (
     NOT EXISTS (SELECT 1 FROM global_settings WHERE key=? AND value=?
       AND json_extract(value,'$.at') BETWEEN strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours') AND strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-    OR (SELECT json_group_array(json_array(name,type)) FROM (${sourceAccounts}))<>?
+    OR (SELECT json_group_array(json_array(name,type,method,entries,amountCents)) FROM (${sourceAccounts}))<>?
     OR (SELECT json_group_array(json_array(kind,id,customer)) FROM (${affectedLinks}))<>?
     OR NOT EXISTS (SELECT 1 FROM (${processorUsage}) WHERE card=? AND payouts=?)
   )`).bind(BACKUP_KEY, JSON.stringify(expected.backup), accountValues(expected), linkValues(expected),
@@ -137,7 +134,7 @@ export async function desktopReadiness(env, input = {}) {
     Number.isSafeInteger(bytes) && bytes >= 0;
   if (!measured) conflicts.push("Finish the practice import to measure the transfer.");
   if (Array.isArray(web?.accounts) && accounts &&
-      (web.accounts.length !== Object.keys(accounts).length || web.accounts.some(a => !Object.hasOwn(accounts, a.name))))
+      (web.accounts.length !== Object.keys(accounts).length || web.accounts.some(a => !Object.hasOwn(accounts, accountKey(a)))))
     conflicts.push("Web payment accounts changed. Repeat the practice import and review account matches.");
   const estimatedPauseMs = measured ? Math.ceil(elapsedMs) : null;
   if (estimatedPauseMs > 2 * 60 * 60 * 1000) warnings.push("The practice run took more than two hours. Allow extra time before pausing sales.");

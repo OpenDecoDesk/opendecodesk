@@ -172,7 +172,7 @@ async function webCode(key) {
 }
 
 function applyAccounts(s,assignments) {
-  s.destinations=assignments.map(a=>({source:a.name,name:a.choices.find(c=>c.id===a.selected)?.name}));
+  s.destinations=assignments.map(a=>({source:a.label||a.name,name:a.choices.find(c=>c.id===a.selected)?.name}));
   s.accounts=Object.fromEntries(assignments.map(a=>[a.name,a.selected]));
   s.assignments=[];
 }
@@ -459,6 +459,7 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
         return {state:s};
       }
       if(s.automatic && (s.conflicts.length || !report.ready ||
+        JSON.stringify(s.report.expected.accounts)!==JSON.stringify(report.expected.accounts) ||
         JSON.stringify(s.report.expected.links)!==JSON.stringify(report.expected.links))) {
         s.finishApproved=false;
         s.report=report;

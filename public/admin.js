@@ -150,6 +150,11 @@ const ADMIN_ACTIONS_ = {
   connectDomain_(){ connectDomain_(); },
   connectPickedDomain_(){ connectDomain_(document.getElementById('cfDomainPick').value); },
   regionCountryChanged_(){ regionCountryChanged_(); },
+  taxCoverageChanged_(){
+    document.getElementById("gTaxCoverageNote").textContent = this.value === "local"
+      ? "Address-specific rates are unsupported. Checkout uses the same rate across each listed state. Review affected destinations before offering delivery. This check does not restrict orders."
+      : "This check is for planning only. It does not change your rates or limit checkout.";
+  },
   taxStateAdd_(){ taxStateAdd_(); },
   taxStateRemove_(){ const row = this.closest(".gTaxStateRow"); if(row) row.remove(); },
   productDecorationChanged_(){ productDecorationChanged_(); },
@@ -15102,8 +15107,11 @@ async function renderGlobalSettings(app){
             <option value="OTHER" ${us ? "" : "selected"}>Other (outside the US)</option>
           </select>
         </label>
-        <div class="admin-note" style="margin:-4px 0 14px;"><strong>United States:</strong> 5-digit ZIP codes, 2-letter states, a check that the ZIP belongs to the state, and carrier shipping rates by ZIP.<br>
-          <strong>Other:</strong> postal code and state / region are free text and aren't checked. Carrier shipping rates and labels aren't available — shops offer pickup and flat-fee delivery options instead.</div>
+        <div class="admin-note" id="gRegionPreview" aria-live="polite" style="margin:-4px 0 14px;">
+          <div id="gRegionUS" ${us ? "" : "hidden"}><strong>United States</strong> · ZIP and state checks, carrier quotes and shipping labels where configured.</div>
+          <div id="gRegionOther" ${us ? "hidden" : ""}><strong>Outside the US</strong> · Free-text postal codes and regions. Offer pickup or flat-fee delivery. Carrier quotes, shipping labels and local tax forms are unavailable.</div>
+          <div>All shops and the connected desktop use USD, English and US report formats. Changing country does not convert prices, refunds or account balances.</div>
+        </div>
 
         ${featureList.length ? globalFeaturesHtml_(ctx) : ""}
 
@@ -15183,6 +15191,14 @@ async function renderGlobalSettings(app){
           <input type="text" id="gTaxJurisdiction" maxlength="${us ? 2 : 50}" value="${escapeHtml(salesTax.jurisdiction || "")}" placeholder="${us ? "e.g. OH" : "e.g. Ontario"}" style="${us ? "max-width:80px;text-transform:uppercase;" : "max-width:320px;"}">
         </label>
         <div id="gTaxStatesBox" style="margin:4px 0 14px;${us ? "" : "display:none;"}">
+          <label>Does one rate cover every destination you serve in each state?
+            <select id="gTaxCoverage" data-admin-change="taxCoverageChanged_">
+              <option value="">Check before publishing</option>
+              <option value="single">Yes, one rate per state</option>
+              <option value="local">No, rates vary within a state</option>
+            </select>
+          </label>
+          <p id="gTaxCoverageNote" class="admin-note" role="status">This check is for planning only. It does not change your rates or limit checkout.</p>
           <div style="font-weight:600;margin-bottom:4px;">Other states you collect in</div>
           <div class="admin-note" style="margin-bottom:8px;">Only states where you're registered to collect sales tax. An order shipped to one of these is taxed at the rate you type here; an order shipped to any other state carries no tax, and pickup is taxed at the home rate above. Type each state's rate yourself — local and county rates aren't added.</div>
           <div id="gTaxStates">${(Array.isArray(salesTax.states) ? salesTax.states : []).map(x => taxStateRowHtml_(x.state, x.ratePercent != null ? x.ratePercent : (Number(x.rateBps) || 0) / 100)).join("")}</div>
@@ -15307,6 +15323,8 @@ function taxStatesCollect_(){
 function regionCountryChanged_(){
   const us = (document.getElementById("gLocaleCountry") || {}).value !== "OTHER";
   const set = (id, text) => { const e = document.getElementById(id); if(e) e.textContent = text; };
+  const domestic = document.getElementById("gRegionUS"), other = document.getElementById("gRegionOther");
+  if (domestic && other) { domestic.hidden = !us; other.hidden = us; }
   const taxStatesBox = document.getElementById("gTaxStatesBox"); if(taxStatesBox) taxStatesBox.style.display = us ? "" : "none";
   set("gTaxJurisdictionLabel", us ? "State you collect sales tax for (2-letter code)" : "State / region you collect sales tax for");
   set("gShipStateLabel", us ? "State" : "State / region");

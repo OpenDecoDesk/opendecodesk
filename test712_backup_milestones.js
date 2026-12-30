@@ -29,6 +29,13 @@ const {setupMilestones}=require("./functions/_lib/setupStatus.js");
   assert.equal(await setupMilestones({DB,EDITION:"desktop"},items,now),null);
   DB.execFile(`INSERT INTO orgs(orgId,subdomain,name,createdAt,updatedAt,ready) VALUES('a','a','Shop','t','t',1);
     INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,isTest) VALUES('one','a','Name','','2027-01-10',1);`);
+  // A closed shop's newer order must not obscure the open shop's test.
+  DB.execFile(`INSERT INTO orgs(orgId,subdomain,name,createdAt,updatedAt,ready) VALUES('b','b','Closed','t','t',0);
+    INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,isTest) VALUES('two','b','Name','','2027-01-10T02:00:00Z',1);`);
+  assert.equal((await setupMilestones({DB},items,now))[1].ready,true);
+  DB.execFile("UPDATE orders SET source='csv' WHERE orderId='one'");
+  assert.equal((await setupMilestones({DB},items,now))[1].ready,false);
+  DB.execFile("UPDATE orders SET source='' WHERE orderId='one'");
   let receipt, missingFiles=false, publicStatus=false;
   const send=async(url,init)=>{
     const {pathname,searchParams}=new URL(url);

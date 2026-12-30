@@ -205,7 +205,8 @@ export function setupSummary(items) {
 }
 
 // Three separate questions. A working checkout never counts as backup evidence.
-// Read only the latest non-void order of each kind using idx_orders_reportable.
+// Probe by shop with idx_orders_org. A newer order in a now-closed shop
+// must not hide the test for another shop. Imports do not exercise checkout.
 export async function setupMilestones(env,items,now=Date.now()) {
   if(String(env.EDITION||"").trim().toLowerCase()==="desktop") return null;
   const preview=items.some(i=>i.key==="database" && i.ready);
@@ -216,12 +217,10 @@ export async function setupMilestones(env,items,now=Date.now()) {
     const shop=await env.DB.prepare("SELECT 1 FROM orgs WHERE ready=1 LIMIT 1").first();
     hasShop=!!shop;
     if(shop) {
-      for(const test of [1,0]) {
-        const r=await env.DB.prepare(`SELECT o.ready FROM
-          (SELECT orgId FROM orders WHERE isTest=? AND voidedAt IS NULL ORDER BY placedAt DESC LIMIT 1) t
-          JOIN orgs o USING(orgId)`).bind(test).first();
-        if(r?.ready) { checkout=true; break; }
-      }
+      checkout=!!await env.DB.prepare(`SELECT 1 FROM orgs s WHERE s.ready=1 AND EXISTS (
+        SELECT 1 FROM orders o WHERE o.orgId=s.orgId AND o.voidedAt IS NULL
+          AND o.source='' AND o.placedAt<=?
+      ) LIMIT 1`).bind(new Date(now).toISOString()).first();
     }
   } catch { /* No positive evidence if the schema or database is unavailable. */ }
   if(!hasShop) missing.push("Open a shop when its catalog is ready");

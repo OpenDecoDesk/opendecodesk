@@ -249,6 +249,7 @@ CREATE TABLE IF NOT EXISTS customers (
   , allowNet30 INTEGER NOT NULL DEFAULT 0 CHECK (allowNet30 IN (0, 1)), termsDays INTEGER CHECK (termsDays IS NULL OR termsDays BETWEEN 1 AND 365));
 -- One customer per email, leaving out the ones merged away.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_email ON customers(email) WHERE email <> '' AND mergedIntoId IS NULL;
+CREATE INDEX IF NOT EXISTS idx_customers_merged_email ON customers(email, id DESC, mergedIntoId) WHERE mergedIntoId IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS orders (
   orderId             TEXT PRIMARY KEY,

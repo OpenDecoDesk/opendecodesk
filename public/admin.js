@@ -382,7 +382,7 @@ async function renderHybridHealth_(state,node,button,ask,app) {
       const daily=backup.daily;
       node("p",daily ? "Daily backups on. Last verified copy — "+hybridTime_(daily.lastAt)+"." : "Daily backups are off.",box);
       if (daily?.failed) node("strong","Daily backup failed. Check the drive and available space. The app retries in an hour while idle.",box).setAttribute("role","alert");
-      node("p","While the app is open, backups run when idle or minimized. Keep copies private and check free space. Old copies are never deleted automatically.",box);
+      node("p","While the app is open, backups run when idle or minimized. Keep copies private and check free space. "+(daily?.keep===7 ? "This schedule keeps the last 7 verified copies." : "Old copies are never deleted automatically."),box);
       const configure=async enable=>{
         const result=await window.oddDesktop.dailyBackup(enable);
         if (result?.error) throw new Error(result.error);

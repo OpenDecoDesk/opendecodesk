@@ -922,6 +922,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "listDigitizingJobs", "saveDigitizingJob", "deleteDigitizingJob",
   // Phase 9 (migrations/0122): the capacity calendar and its settings, supplies stock, staff time, scanning an order
   // and its job ticket.
+  "getBranchJobs", "saveBranchScope",
   "getCapacityPlan", "listCapacityResources", "saveCapacityResource", "deleteCapacityResource", "setCapacityException", "getCapacitySettings", "updateCapacitySettings",
   "listSupplies", "saveSupply", "receiveSupply", "countSupply", "adjustSupply", "listSupplyMovements", "voidSupplyMovement", "listSupplyUsage", "saveSupplyUsage",
   "clockIn", "clockOut", "myTimeStatus", "listTimeEntries", "getTimesheet", "saveTimeEntry", "voidTimeEntry",
@@ -1305,6 +1306,7 @@ const PRODUCT_COST_AUDIT_FIELDS_ = ["transferCost", "suppliesCost"];
 // map nor its own "always on" list.
 const FEATURE_ACTIONS = {
   production: [
+    "getBranchJobs", "saveBranchScope",
     "listThreads", "saveThread", "deleteThread", "importThreadChart",
     "listSpoolSizes", "saveSpoolSize", "deleteSpoolSize", "saveThreadInventory", "deleteThreadInventory",
     "getNeedleSettings", "saveNeedleSize", "deleteNeedleSize", "saveNeedleType", "deleteNeedleType",
@@ -2310,6 +2312,66 @@ async function handleOrdersPost_(context, listBefore = null) {
   // above that it uses. Add to it what the next one needs.
   const actionContext_ = () => ({ env, request, host, body, requireAdmin, ACTION_PERM_, jsonResponse, can_, audit, auditStrict, adminActor,
     adminUser: typeof adminUser === "function" ? adminUser : () => null });
+
+  // Branch jobs are a separate, read-only permission. Never reuse the full
+  // order or calendar endpoints here, even for a selected shop.
+  if (body.action === "getBranchJobs" || body.action === "saveBranchScope") {
+    const denied = await requireAdmin(env, host, body.key, request, "Not available here.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const me = adminUser(request), owner = !!(me?.roleInfo?.locked && me.roleInfo.key === "admin");
+    if (!owner && !Number.isSafeInteger(me?.id)) return forbidden_("Sign in with a named account.");
+    const db = env.DB, save = body.action === "saveBranchScope";
+    if (save && !owner) return forbidden_("Only an administrator can assign branch access.");
+    if (save) {
+      const {orgId, label, users, version} = body;
+      if (typeof orgId !== "string" || !orgId || typeof label !== "string" || label.length>80 ||
+          typeof version !== "string" || !Array.isArray(users) || users.length>200 ||
+          !users.every(id=>Number.isSafeInteger(id) && id>0) || new Set(users).size!==users.length ||
+          (users.length && !label.trim()))
+        return jsonResponse({status:"error",message:"Choose a shop and enter a location before assigning staff."},400);
+      // Compare the version and the shop creation timestamp inside the write.
+      const changed = await db.prepare(`INSERT OR REPLACE INTO global_settings(key,value)
+        SELECT 'productionBranch:'||g.orgId,json_object('label',?,'users',json(?),'created',g.createdAt,'version',?)
+        FROM orgs g LEFT JOIN global_settings s ON s.key='productionBranch:'||g.orgId
+        WHERE g.orgId=? AND COALESCE(json_extract(s.value,'$.version'),'')=?
+          AND (SELECT COUNT(*) FROM users WHERE status='active' AND role<>'admin' AND id IN
+            (SELECT value FROM json_each(?)))=? RETURNING key`)
+        .bind(label.trim(),JSON.stringify(users),crypto.randomUUID(),orgId,version,JSON.stringify(users),users.length).first();
+      if (!changed) return jsonResponse({status:"error",message:"Shop or staff changed. Refresh before saving."},409);
+      audit({orgId,orderId:null,action:"branch.assignment",detail:{label:label.trim(),users}});
+      return jsonResponse({status:"ok"});
+    }
+    const allowed = `s.key='productionBranch:'||g.orgId AND json_extract(s.value,'$.created')=g.createdAt
+      AND EXISTS (SELECT 1 FROM json_each(s.value,'$.users') WHERE value=?)`;
+    const branches = (await db.prepare(owner ?
+      `SELECT g.orgId,g.name,s.value,g.createdAt FROM orgs g LEFT JOIN global_settings s
+        ON s.key='productionBranch:'||g.orgId ORDER BY g.name,g.orgId` :
+      `SELECT g.orgId,g.name,json_extract(s.value,'$.label') label FROM orgs g JOIN global_settings s
+        ON ${allowed} ORDER BY g.name,g.orgId`).bind(...(owner?[]:[me.id])).all()).results;
+    if (owner) for (const b of branches) {
+      const saved = JSON.parse(b.value || "{}");
+      b.version = saved.version || "";
+      b.users = saved.created===b.createdAt ? saved.users : [];
+      b.label = saved.created===b.createdAt ? saved.label : "";
+      delete b.value;
+      delete b.createdAt;
+    }
+    const orgId = body.orgId ?? branches[0]?.orgId;
+    if (orgId!=null && !branches.some(b=>b.orgId===orgId)) return forbidden_("Choose an assigned branch.");
+    if (body.after!=null && (!Number.isSafeInteger(body.after) || body.after<0))
+      return jsonResponse({status:"error",message:"Choose a valid page."},400);
+    const jobs = orgId==null ? [] : (await db.prepare(`
+      SELECT o.orderId,i.id,i.productId,i.size,i.qty,i.manufacturedQty,o.dueDate
+      FROM order_items i JOIN orders o ON o.orderId=i.orderId AND o.orgId=i.orgId
+      JOIN orgs g ON g.orgId=o.orgId ${owner?"":"JOIN global_settings s ON "+allowed}
+      WHERE i.orgId=? AND i.id>? AND o.isTest=0 AND o.voidedAt IS NULL AND o.completedAt IS NULL
+        AND o.manufacturedAt IS NULL AND i.cancelDate IS NULL AND i.productId<>'__giftcard__'
+      ORDER BY i.id LIMIT 101`).bind(...(owner?[]:[me.id]),orgId,body.after||0).all()).results;
+    const more=jobs.length>100;
+    if (more) jobs.pop();
+    const staff=owner ? (await db.prepare("SELECT id,name,email FROM users WHERE status='active' AND role<>'admin' ORDER BY name,id").all()).results : undefined;
+    return jsonResponse({status:"ok",branches,orgId,jobs,more,staff});
+  }
 
   // ---- listOrgs — admin org picker -------------------------------------------
   if (body.action === "listOrgs") {

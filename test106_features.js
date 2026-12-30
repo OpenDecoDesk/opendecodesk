@@ -386,6 +386,7 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   // an action to one of these areas without deciding which side of a switch it's on fails here.
   const EXPECTED = {
     production: [
+      "getBranchJobs", "saveBranchScope",
       "listThreads", "saveThread", "deleteThread", "importThreadChart",                                      // Threads
       "listSpoolSizes", "saveSpoolSize", "deleteSpoolSize", "saveThreadInventory", "deleteThreadInventory",   // Threads → spools, thread stock
       "getNeedleSettings", "saveNeedleSize", "deleteNeedleSize", "saveNeedleType", "deleteNeedleType",        // Threads → Needle settings
@@ -541,11 +542,11 @@ const tick = (ms) => new Promise(res => setTimeout(res, ms || 40));
   const desktop = () => labels("#adminNav .admin-nav-row .admin-nav-btn"), mobile = () => labels("#adminNav .admin-nav-sheet .admin-nav-btn");
   const go = async (hash) => { w.location.hash = "#" + hash; await w.adminRoute(); await tick(60); };
   const NAV = {
-    production: ["Run order", "Machines", "Machine maintenance", "Machine files", "Hoops", "Abort reasons", "Threads", "Run times", "Designs"],
+    production: ["Branch jobs", "Run order", "Machines", "Machine maintenance", "Machine files", "Hoops", "Abort reasons", "Threads", "Run times", "Designs"],
     bookkeeping: ["Expenses", "Accounts & money", "Reconcile", "Account viewer", "Periods & export"],
     shipping: ["Package sizes"],
   };
-  const ROUTES = { production: ["runorder", "machines", "machinefiles", "hoops", "abortreasons", "threads", "runreport", "designs/acme", "designs/acme/3"], bookkeeping: ["expenses", "money", "reconcile", "accountviewer", "books"], shipping: ["packages"] };
+  const ROUTES = { production: ["branchjobs", "runorder", "machines", "machinefiles", "hoops", "abortreasons", "threads", "runreport", "designs/acme", "designs/acme/3"], bookkeeping: ["expenses", "money", "reconcile", "accountviewer", "books"], shipping: ["packages"] };
   ok("the page learned the switches from /api/catalog (all on)", KEYS.every(k => w.eval(`featureOn_("${k}")`) === true));
   w.renderAdminNav();
   const allOn = desktop();

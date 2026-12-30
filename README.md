@@ -172,6 +172,10 @@ and the tax and shipping features are built around a US business (see [Region](#
 
 ## The desktop version
 
+**Choosing for multiple locations?** Desktop and connected installations use one production
+computer. [Branch jobs](docs/branch-jobs.md) provides read-only lists by shop. Separate
+warehouse balances, automatic routing and simultaneous offline writers are unsupported.
+
 For a shop that doesn't sell online: the back office as a program on one computer, for Windows and
 Mac, with no Cloudflare account, no domain and no web shop. Email is optional, through your own
 mailbox (Gmail, iCloud, your web host's mail). It is the same code, run by

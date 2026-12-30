@@ -13727,17 +13727,20 @@ export async function getBlankReservations(db, { blankIds, orders } = {}) {
   const ids = Array.isArray(blankIds) ? new Set(blankIds.map(Number)) : null, only = ids ? JSON.stringify([...ids]) : null;
   if (only === "[]") return {};
   const nb = await noBlankLine_(db), lb = await lineBlankSql_(db);
-  const [{ results: lines }, { results: links }] = await Promise.all([
+  const { results: lines } = await
     db.prepare(
       `SELECT oi.orderId, o.customerName, oi.orgId, oi.productId, oi.size, oi.qty, COALESCE(oi.manufacturedQty, 0) AS made, oi.configJson, ${lb.cols("oi")}
        FROM order_items oi JOIN orders o ON o.orderId = oi.orderId
        WHERE oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL
          AND COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NOT NULL AND ${BLANKS_HELD_SQL_("oi", "o")} AND NOT ${nb("oi")}${only ? `
          AND (EXISTS (SELECT 1 FROM product_blank_links bl WHERE bl.orgId = oi.orgId AND bl.productId = oi.productId AND bl.blankId IN (SELECT value FROM json_each(?1)))${lb.picked("oi") === "(0)" ? "" : " OR oi.blankPickId IN (SELECT value FROM json_each(?1))"})` : ""}`)
-      .bind(...(only ? [only] : [])).all(),
-    db.prepare(`SELECT orgId, productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links${only ? " WHERE blankId IN (SELECT value FROM json_each(?))" : ""}`)
-      .bind(...(only ? [only] : [])).all(),
-  ]);
+      .bind(...(only ? [only] : [])).all();
+  // The lines' own links, looked up by shop, product, color and size (the table's unique key).
+  const linkKeys = [...new Set(lines.filter(ln => ln.productId && ln.blankPickId == null).map(ln => JSON.stringify([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""])))];
+  const links = !linkKeys.length ? [] : (await db.prepare(
+    `SELECT l.orgId, l.productId, l.productColor, l.productSize, l.blankId, l.blankColor, l.blankSize
+     FROM json_each(?) k CROSS JOIN product_blank_links l ON l.orgId = json_extract(k.value, '$[0]') AND l.productId = json_extract(k.value, '$[1]')
+       AND l.productColor = json_extract(k.value, '$[2]') AND l.productSize = json_extract(k.value, '$[3]')`).bind("[" + linkKeys.join(",") + "]").all()).results;
   const linkAt = new Map(links.map(l => [[l.orgId, l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
   const out = {};
   for (const ln of lines) {
@@ -23006,8 +23009,15 @@ export async function getBoardOrders(db, opts = {}) {
       }
     } else {
       const [o1, done, gone] = await Promise.all([
-        read(OPEN_ORDERS_SQL_ + (dueThrough ? " AND o.dueDate <> '' AND substr(o.dueDate,1,10) <= ?" : ""),
-          dueThrough ? [dueThrough] : [], `ORDER BY ${await keepOpenOrdersSql_(db)}, o.orderId ASC LIMIT ${limit + 1} OFFSET ${openOffset}`),
+        // Rank the narrow candidate set before evaluating any per-card subqueries.
+        // The inner scope includes shop and due-date constraints before the limit.
+        db.prepare(`WITH page AS MATERIALIZED (
+          SELECT o.rowid AS rid FROM orders o WHERE ${OPEN_ORDERS_SQL_}${shop}
+            ${dueThrough ? " AND o.dueDate <> '' AND substr(o.dueDate,1,10) <= ?" : ""}
+          ORDER BY ${await keepOpenOrdersSql_(db)}, o.orderId ASC LIMIT ${limit + 1} OFFSET ${openOffset})
+          SELECT ${cols} FROM page CROSS JOIN orders o ON o.rowid=page.rid
+          ORDER BY ${await keepOpenOrdersSql_(db)}, o.orderId ASC`)
+          .bind(...shopBind,...(dueThrough ? [dueThrough] : [])).all().then(r=>r.results || []),
         // Use the completion-date index instead of walking every non-test order.
         completedDays ? read("+o.isTest = 0 AND +o.voidedAt IS NULL AND o.completedAt >= ?", [ago(completedDays)]) : [],
         // Cancelled (every line cancelled, the last of them lately) or voided lately; never both counted.

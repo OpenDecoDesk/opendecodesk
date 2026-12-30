@@ -153,7 +153,7 @@ Run it by hand:
 CLOUDFLARE_ACCOUNT_ID=<your account id> npm run db:backup:now
 ```
 
-It uses your `wrangler login`. A different bucket name can be given with `BACKUP_BUCKET=…`, and a
+Set `CLOUDFLARE_API_TOKEN` in your environment with D1 read and R2 edit permissions, including access to both bucket domain settings. A Wrangler login alone cannot verify privacy. Disable r2.dev and remove all custom domains from the backup bucket. If privacy cannot be confirmed, the script reports the local SQL copy and skips upload. Protect that file and retry. A different bucket name can be given with `BACKUP_BUCKET=…`, and a
 different database name as the script's first argument.
 
 ### Nightly, from GitHub Actions

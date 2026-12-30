@@ -302,7 +302,9 @@ function checkRules(d1, built) {
       JSON.stringify(db.q("PRAGMA index_info(idx_orders_customer)").map(c => c.name)) === '["customerId"]' &&
       db.q("PRAGMA index_list(orders)").filter(i => i.name === "idx_orders_customer")[0].unique === 0));
   const customerIndexes = (db) => JSON.stringify(db.q("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'customers' AND sql IS NOT NULL ORDER BY name").map(r => r.name));
-  ok("customers have that one index and no other, in both", customerIndexes(empty) === '["idx_customers_email"]' && customerIndexes(fresh) === customerIndexes(empty));
+  ok("0108 supplies only the unique email index", customerIndexes(empty) === '["idx_customers_email"]');
+  empty.execFile(read("migrations/0149_customer_directory.sql"));
+  ok("directory indexes match a fresh install", customerIndexes(fresh) === customerIndexes(empty) && JSON.parse(customerIndexes(empty)).length === 6);
   const customerTriggers = db => db.q("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='customers' ORDER BY name");
   ok("0108 alone adds no customer triggers", customerTriggers(empty).length === 0);
   const expected = ["delete","insert","update"].map(op=>"exchange_pause_customers_"+op);

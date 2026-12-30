@@ -17,7 +17,7 @@
   const MKT_SOURCE = { checkout: "unticked at checkout", unsubscribe: "the unsubscribe link", reply: "asked by reply", admin: "set here" };
   const ORDERS_SHOWN_MAX = 500;    // getCustomer sends at most this many orders
   // What the list was showing, kept while the admin is open so coming back from a customer returns to the same search.
-  const listView = { q: "", includeArchived: false, offset: 0 };
+  const listView = { q: "", includeArchived: false, offset: 0, cursors: [], searchField: null };
 
   // What to call a customer on screen: a record may have only a company, or only an email.
   function custLabel(c) { return (c && (c.name || c.company || c.email)) || "Customer " + (c && c.id != null ? c.id : ""); }
@@ -43,6 +43,15 @@
         <div class="cust-bar">
           <label class="cust-field cust-search"><span>Search</span>
             <input type="search" id="custQ" autocomplete="off" maxlength="200" placeholder="Name, company, email or phone" value="${escapeHtml(listView.q)}"></label>
+          <label class="cust-field">Match
+            <select id="custMatch">
+              <option value="">Contains anywhere (slower)</option>
+              <option value="name">Display name starts with</option>
+              <option value="company">Company starts with</option>
+              <option value="email">Email starts with</option>
+              <option value="phone">Phone starts with</option>
+            </select>
+          </label>
           <label class="cust-check"><input type="checkbox" id="custShowArchived" ${listView.includeArchived ? "checked" : ""}> Show archived</label>
           <button type="button" class="admin-btn" id="custNew" data-need="${CUST_FN}:edit">+ New customer</button>
         </div>
@@ -52,7 +61,9 @@
       </div>`;
     const root = document.getElementById("custPage");
     const body = root.querySelector("#custBody"), count = root.querySelector("#custCount"), pager = root.querySelector("#custPager");
-    let asked = 0, timer = null;
+    const match = root.querySelector("#custMatch");
+    match.value = listView.searchField || "";
+    let asked = 0, timer = null, next = null;
 
     // The Net 30 terms' default days (Global settings → Net 30 terms), sent with the list: the "Net N" of a customer
     // allowed Net 30 with no days of their own.
@@ -65,7 +76,7 @@
         return;
       }
       const from = listView.offset + 1, to = listView.offset + customers.length;
-      count.textContent = total > customers.length ? `Showing ${from}–${to} of ${plural(total, "customer")}` : plural(total, "customer");
+      count.textContent = total === null ? `Showing ${from}–${to}` : total > customers.length ? `Showing ${from}–${to} of ${plural(total, "customer")}` : plural(total, "customer");
       body.innerHTML = `<div class="admin-table-wrap"><table class="stack-mobile cust-table">
         <thead><tr><th>Name</th><th>Company</th><th>Email</th><th>Phone</th><th class="cust-num">Orders</th><th>Last order</th></tr></thead>
         <tbody>${customers.map(c => `<tr class="cust-row${c.archived ? " cust-row-archived" : ""}" data-cust-id="${escapeHtml(c.id)}">
@@ -76,20 +87,26 @@
           <td class="cust-num">${Number(c.orderCount) || 0}</td>
           <td>${escapeHtml(c.lastOrderAt ? adminDate_(c.lastOrderAt) : "")}</td>
         </tr>`).join("")}</tbody></table></div>`;
-      pager.innerHTML = total > PAGE_SIZE || listView.offset > 0 ? `
+      pager.innerHTML = total === null || total > PAGE_SIZE || listView.offset > 0 ? `
         <button type="button" class="admin-btn admin-btn-secondary" data-cust-page="prev" ${listView.offset > 0 ? "" : "disabled"}>‹ Previous</button>
-        <button type="button" class="admin-btn admin-btn-secondary" data-cust-page="next" ${to < total ? "" : "disabled"}>Next ›</button>` : "";
+        <button type="button" class="admin-btn admin-btn-secondary" data-cust-page="next" ${total === null || to < total ? "" : "disabled"}>Next ›</button>
+        ${total === null ? '<button type="button" class="admin-btn admin-btn-secondary" id="custExact">Count all matches</button>' : ""}` : "";
     }
 
-    async function load() {
+    async function load(exact = false) {
       const mine = ++asked;   // a slower, older answer must not replace a newer one
       try {
-        const d = await adminApi_({ action: "listCustomers", q: listView.q, includeArchived: listView.includeArchived, limit: PAGE_SIZE, offset: listView.offset });
+        const d = await adminApi_({ action: "listCustomers", directory: true, after: listView.offset ? listView.cursors[listView.offset] : null, exact, searchField: match.value, q: listView.q, includeArchived: listView.includeArchived, limit: PAGE_SIZE, offset: listView.offset });
         if (mine !== asked || !stillOn(hash, root)) return;
-        const customers = d.customers || [], total = Number(d.total) || 0;
+        const customers = d.customers || [], total = d.total === null ? null : Number(d.total) || 0;
+        next = d.next;
+        if (listView.searchField === null && !listView.q && !listView.offset) {
+          listView.searchField = total === null ? "name" : "";
+          match.value = listView.searchField;
+        }
         defaultDays = Number.isInteger(Number(d.defaultDays)) && Number(d.defaultDays) >= 1 ? Number(d.defaultDays) : 30;
         // The page being asked for is gone (the last customer on it was archived or merged): back to the first.
-        if (!customers.length && listView.offset > 0) { listView.offset = 0; return load(); }
+        if ((!customers.length || (total !== null && total <= listView.offset)) && listView.offset > 0) { listView.offset = 0; return load(); }
         draw(customers, total);
       } catch (e) {
         if (mine !== asked || !stillOn(hash, root)) return;
@@ -104,13 +121,19 @@
       timer = setTimeout(() => { listView.q = e.target.value.trim(); listView.offset = 0; load(); }, SEARCH_WAIT_MS);
     });
     root.addEventListener("change", (e) => {
+      if (e.target.id === "custMatch") {
+        listView.searchField = match.value; listView.offset = 0; load(); return;
+      }
       if (e.target.id !== "custShowArchived") return;
       listView.includeArchived = e.target.checked; listView.offset = 0; load();
     });
     root.addEventListener("click", (e) => {
       const btn = e.target.closest("button");
       if (btn && btn.id === "custNew") { showNewCustomer(); return; }
+      if (btn && btn.id === "custExact") { load(true); return; }
       if (btn && btn.dataset.custPage) {
+        if (btn.dataset.custPage === "next") listView.cursors[listView.offset + PAGE_SIZE] = next;
+        for (const control of pager.querySelectorAll("button")) control.disabled = true;
         listView.offset = Math.max(0, listView.offset + (btn.dataset.custPage === "next" ? PAGE_SIZE : -PAGE_SIZE));
         load();
         return;
@@ -433,7 +456,7 @@
       const mine = ++asked, text = q.value.trim();
       if (!text) { found = []; list.innerHTML = ""; status.textContent = ""; return; }
       try {
-        const d = await adminApi_({ action: "listCustomers", q: text, includeArchived: false, limit: 9, offset: 0 });
+        const d = await adminApi_({ action: "listCustomers", directory: true, q: text, includeArchived: false, limit: 9, offset: 0 });
         if (mine !== asked || !ov.isConnected) return;
         found = (d.customers || []).filter(c => Number(c.id) !== Number(from.id)).slice(0, 8);
         list.innerHTML = found.map((c, i) => `<button type="button" class="cust-pick" data-cust-pick="${i}">

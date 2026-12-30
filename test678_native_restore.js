@@ -19,18 +19,18 @@ const dataDir=path.join(root,"data");
     running.configureDailyBackup(target);
     assert.equal(running.dailyBackupDue(),true);
     await running.stop(); running=null;
-    const workspace=require("./desktop/hybrid-workspace.js");
-    const verify=workspace.verifyFiles;
+    const portable=require("./desktop/portable.js");
+    const verify=portable.unpack;
     const config=path.join(dataDir,"desktop.json");
     const original=fs.readFileSync(config);
     const before=fs.readdirSync(target);
     try {
-      workspace.verifyFiles=async()=>{throw Error("verification failed");};
+      portable.unpack=async()=>{throw Error("verification failed");};
       await assert.rejects(native.runDailyBackup(dataDir),/verification failed/);
       assert.deepEqual(fs.readdirSync(target),before);
       assert.equal(JSON.parse(fs.readFileSync(config)).dailyBackup.failed,true);
     } finally {
-      workspace.verifyFiles=verify;
+      portable.unpack=verify;
       fs.writeFileSync(config,original);
     }
     assert(await native.runDailyBackup(dataDir));

@@ -218,9 +218,10 @@ function renameFolder(from, to) {
 // The secrets its passwords need go in too, sealed with the recovery key (recovery.js), once there is one.
 // `cp` is fs.cpSync, replaced in the tests.
 const PARTIAL = ".partial";
-function copyState(dataDir, dest, { cp = fs.cpSync, unprotect, secrets } = {}) {
+function copyState(dataDir, dest, { cp = fs.cpSync, unprotect, secrets, portable = false } = {}) {
   const { state } = statePaths(dataDir);
   if (!fs.existsSync(state)) return null;
+  if (portable) return require("./portable.js").backup(dataDir, state, dest, secrets || loadConfig(dataDir, { unprotect }).secrets, renameFolder);
   if (fs.existsSync(dest)) throw new Error("There is already a folder named " + dest + "; nothing was copied.");
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   const partial = dest + PARTIAL;
@@ -951,9 +952,7 @@ function setSupplierConnections(dataDir, on, { unprotect, protect } = {}) {
 // Keep a destination marker so a disconnected drive cannot silently turn into a
 // freshly created local directory, or a different drive at the same mount point.
 function chooseBackupFolder(dataDir,folder) {
-  const target=fs.realpathSync(folder),rel=path.relative(fs.realpathSync(dataDir),target);
-  if (!path.isAbsolute(rel) && rel!==".." && !rel.startsWith(".."+path.sep))
-    throw Error("Choose a folder outside the desktop data folder.");
+  const target=require("./portable.js").destination(dataDir,folder);
   const marker=".opendecodesk-"+crypto.randomUUID();
   fs.writeFileSync(path.join(target,marker),"OpenDecoDesk daily backup destination\n",{flag:"wx",mode:0o600});
   return {target,marker};
@@ -977,17 +976,7 @@ async function runDailyBackup(dataDir,opts={}) {
   if (fs.realpathSync(plan.target)!==plan.target || !fs.lstatSync(path.join(plan.target,plan.marker)).isFile())
     throw Error("Connect the daily backup drive or choose its folder again.");
   const dest=path.join(plan.target,"OpenDecoDesk daily backup "+stamp()+"-"+crypto.randomUUID().slice(0,8));
-  const temp=dest+PARTIAL;
-  if (!copyState(dataDir,temp,{secrets})) throw Error("No desktop data to copy.");
-  try {
-    const key=secrets.RECOVERY_KEY;
-    if (!key || !openWithKey(temp,key).secrets) throw Error("The recovery key did not open the daily backup.");
-    await workspace.verifyFiles(statePaths(dataDir).state,temp);
-    renameFolder(temp,dest);
-  } catch (error) {
-    rmQuietly(temp);
-    throw error;
-  }
+  if (!await copyState(dataDir,dest,{secrets,portable:true})) throw Error("No desktop data to copy.");
   plan.lastAt=new Date().toISOString();
   plan.failed=false;
   saveConfig(dataDir,cfg,secrets,opts);
@@ -1038,7 +1027,26 @@ async function restoreChecked(dataDir, from, { check = checkDatabase, unprotect,
   const read = readSealed(from), seen = { marks: [] };
   if (read.wrong) throw new Error(NOT_RESTORED + (read.wrong === "newer" ? NEWER : "that backup is damaged: its " + RECOVERY_FILE + " can't be read. Try another backup. If this is the only one, delete that file from it and try again: " +
     "it then opens only on the computer it was made on, and the program can't tell whether part of its database is missing."));
-  const incoming = copyIn_(dataDir, from, opts), made = (read.sealed || {}).database;
+  const { secrets, bytes: config } = loadConfig(dataDir, { unprotect });
+  const portable = read.sealed?.portable;
+  let incoming;
+  if (portable) {
+    if (portable !== 1) throw Error(NOT_RESTORED + NEWER);
+    const key = opts.recoveryKey || localKey(secrets,read.sealed);
+    if (!key) throw Error(NOT_RESTORED + "enter this encrypted backup's recovery key.");
+    incoming = statePaths(dataDir).state + ".restoring";
+    rmQuietly(incoming);
+    fs.mkdirSync(incoming,{mode:0o700});
+    try {
+      await require("./portable.js").unpack(from,read.sealed,key,incoming);
+      tidyCopy_(incoming);
+      if (!hasDatabase(incoming)) throw Error("The backup has no database.");
+    } catch (e) {
+      rmQuietly(incoming);
+      throw Error(NOT_RESTORED + e.message);
+    }
+  } else incoming = copyIn_(dataDir, from, opts);
+  const made = !portable && read.sealed?.database;
   let wrong;
   try {
     const now = made ? databaseSums(incoming) : {};
@@ -1046,7 +1054,6 @@ async function restoreChecked(dataDir, from, { check = checkDatabase, unprotect,
   }
   catch (e) { wrong = damaged("its database can't be opened (" + String((e && e.message) || e).slice(0, 200) + ")"); }
   if (wrong) { rmQuietly(incoming); throw new Error(NOT_RESTORED + wrong); }
-  const { secrets, bytes: config } = loadConfig(dataDir, { unprotect });
   const earlier = earlierSetFor_(secrets, read.sealed, seen.marks);
   return { ...putInPlace_(dataDir, incoming, { ...opts, config, unfinished: true }), config, earlier };
 }
@@ -1124,8 +1131,14 @@ function putBackUnfinished(dataDir, { rename = renameFolder, log = () => {} } = 
 // ---- A backup from another computer (recovery.js) ----
 // What restoring this backup needs: "none" (made before there was a recovery key: it signs in only where its secrets
 // are), "same" (its secrets are the ones here, now or earlier), or "key".
-function recoveryNeeded(dataDir, from, { unprotect } = {}) {
+function localKey(secrets,sealed) {
+  return [secrets,...earlierSets_(secrets)].find(s=>s?.RECOVERY_KEY &&
+    secretsMark(s)===sealed.mark && open(sealed,s.RECOVERY_KEY))?.RECOVERY_KEY;
+}
+function recoveryNeeded(dataDir, from, { unprotect } = {}, details = {}) {
   const sealed = sealedIn(from), { secrets } = loadConfig(dataDir, { unprotect });
+  details.encrypted = !!sealed?.portable;
+  if (details.encrypted) return localKey(secrets,sealed) ? "same" : "key";
   if (!sealed) return "none";
   return secrets && [secrets, ...earlierSets_(secrets)].some((s) => sealed.mark === secretsMark(s)) ? "same" : "key";
 }

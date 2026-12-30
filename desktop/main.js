@@ -264,13 +264,13 @@ async function backUp() {
   // it, and throws (leaving nothing behind) when the copy stopped part-way. whileStopped shows the error.
   let made = null;
   const done = await whileStopped(async () => {
-    try { made = copyState(dataDir, dest, crypt()); }
+    try { made = await copyState(dataDir, dest, { ...crypt(), portable:true }); }
     catch (e) { made = null; throw new Error("The backup was not made.\n\n" + String((e && e.message) || e) + "\n\nYour data is unchanged. Check the folder you chose and try again."); }
     if (made) recordBackup(dataDir, crypt(), made);
   });
   if (!done || !made) return;
   log("Backed up to " + made);
-  await dialog.showMessageBox(win, { message: "Backed up.", detail: "Everything — orders, books, stock, pictures and files — is in\n" + made + "\n\nKeep a copy somewhere other than this computer. To open it on another computer you need your recovery key (File → Recovery key…)." });
+  await dialog.showMessageBox(win, { message: "Backed up.", detail: "Your encrypted backup contains orders, books, stock, pictures and files. It is in\n" + made + "\n\nKeep a copy somewhere other than this computer. To open it on another computer you need your recovery key (File → Recovery key…)." });
   const rk = recoveryKey(dataDir, crypt());
   if (rk && !rk.shown) await showRecoveryKey();   // the first backup: the key it needs, while they're thinking of it
 }
@@ -386,20 +386,26 @@ async function restore() {
   if (r.canceled || !r.filePaths[0]) return;
   // A backup from another computer: its passwords need the key it was sealed with. (One made here under secrets this
   // program had before opens with those: restoreChecked finds them.)
-  const needs = recoveryNeeded(dataDir, r.filePaths[0], crypt());
+  const details = {};
+  const needs = recoveryNeeded(dataDir, r.filePaths[0], crypt(), details);
   const opened = needs === "key" ? await askRecoveryKey(r.filePaths[0]) : null;
   if (needs === "key" && !opened) return;
+  if (details.encrypted && opened?.without) {
+    await dialog.showMessageBox(win, { message:"This encrypted backup needs the recovery key. Your data is unchanged." });
+    return;
+  }
   const mine = recoveryKey(dataDir, crypt());
   const ok = await dialog.showMessageBox(win, { type: "warning", buttons: ["Restore", "Cancel"], defaultId: 1, cancelId: 1,
     message: "Replace everything with this backup?",
-    detail: "What is here now is not deleted: it is moved to the backups folder inside the data folder first.\n\nYou sign in with the password that was in use when the backup was made." + (needs === "same" || (opened && opened.key) ? ""
+    detail: (details.encrypted ? "" : "Older or internal copy. The files are unencrypted and attachment coverage may be incomplete. Check the source before restoring.\n\n") +
+      "What is here now is not deleted: it is moved to the backups folder inside the data folder first.\n\nYou sign in with the password that was in use when the backup was made." + (needs === "same" || (opened && opened.key) ? ""
       : " If no Admin in the backup can sign in on this computer (a backup from another computer, or one made before Reset sign-in or Start fresh → Delete everything), the only way back in is Start fresh on the sign-in screen.")
-      + (opened && opened.key ? "\n\nThe key you typed is this program's recovery key from now on. Backups made here before still open on this computer." + (mine && mine.key !== opened.key
+      + (opened && opened.key ? "\n\nThe key you typed is this program's recovery key from now on. Earlier backups still open on this computer with their original key. Save that key too." + (mine && mine.key !== opened.key
         ? " On another computer they need the key this program had until now, so write it down if you haven't:\n" + showKey(mine.key) : "") : "") });
   if (ok.response !== 0) return;
   let put = null;
   await whileStopped(async () => {
-    put = await restoreChecked(dataDir, r.filePaths[0], crypt());
+    put = await restoreChecked(dataDir, r.filePaths[0], { ...crypt(), recoveryKey:opened?.key });
     try {
       const theirs = opened && opened.key ? opened : put.earlier;
       if (theirs) adoptSecrets(dataDir, theirs, put.aside, crypt());

@@ -36,7 +36,7 @@ const { gzipSync } = require("node:zlib");
     row("shop/daily/2027-03-06T111700Z.sql.gz"), row("shop/monthly/2026-01.sql.gz", 35),
     row("shop/daily/2026-12-14T000000Z.sql.gz.bak"), row("shop-other/daily/2026-11-01T000000Z.sql.gz")];
   const env = { D1_BACKUP_DATABASE_ID: id, D1_KEEP_DAILY_DAYS: "35", D1_KEEP_MONTHLY_DAYS: "35", D1_KEEP_UPDATES_DAYS: "35" };
-  const on = { ...env, D1_RETENTION: "apply" };
+  const on = { ...env, D1_RESTORE_DRILL:"shop@2027-04-09", D1_RETENTION: "apply" };
   let rows, removed, report, inv, checks;
   function reset() {
     rows = [...fixture]; removed = []; report = []; checks = 0;
@@ -56,6 +56,10 @@ const { gzipSync } = require("node:zlib");
   assert.equal(summary.batch.length, 0);
   assert.match(report[0], /Latest matching set by timestamp — 2027-04-10T03:00:00.000Z/);
   assert.equal((await check({ D1_RETENTION: "apply" })).batch.length, 0);
+  for(const drill of ["","another@2027-02-01","shop@2027-02-30","shop@2027-04-11"]) {
+    await assert.rejects(check({...on,D1_RESTORE_DRILL:drill}),/Cleanup paused/);
+    assert.deepEqual(removed,[]);
+  }
   const plan = await check({ ...on, D1_RETENTION: "preview" });
   assert.deepEqual(plan.batch.map(r => r.key), [update, monthly, daily]);
   assert.equal(checks, 0);

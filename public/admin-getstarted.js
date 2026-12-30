@@ -793,7 +793,7 @@
 
   // ---- Service key panels (cloud only): the key's state, a box to paste a new one, the password asked again ----
   const KEY_TEXT = {
-    cloudflare: { title: "Your Cloudflare key", what: "Lets this site save your other keys for you, and set up the bot check and file storage.", input: "The key from Cloudflare", button: "Check and save" },
+    cloudflare: { title: "Your Cloudflare key", what: "This key can edit Workers and secrets, routes, DNS, R2 storage, Turnstile and D1 databases, and read domain details. Review the account and zones before granting access.", input: "The key from Cloudflare", button: "Check and save" },
     stripe: { title: "Card payments (Stripe)", what: "Paste your Stripe secret key. It starts sk_test_ or sk_live_. We check it with Stripe and set up Stripe's messages to this site for you.", input: "sk_live_… or sk_test_…", button: "Check and save" },
     shippo: { title: "Shipping labels (Shippo)", what: "Paste your Shippo API key. We check it with Shippo.", input: "shippo_live_… or shippo_test_…", button: "Check and save" },
     resend: { title: "Sending email (Resend)", what: "Paste your Resend API key. We check it and say whether your sending domain is verified.", input: "re_…", button: "Check and save" },

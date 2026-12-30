@@ -2254,7 +2254,7 @@ async function getStartedInfo_(force){
     const res = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({ action: "getSetupWizard", key: adminKey }) });
     const data = await res.json();
-    _getStartedInfo = res.ok && data && data.status === "ok" ? { state: data.state || null, fresh: data.fresh === true, inUse: data.inUse || null, ready: data.ready || {} } : null;
+    _getStartedInfo = res.ok && data && data.status === "ok" ? { state: data.state || null, fresh: data.fresh === true, inUse: data.inUse || null, ready: data.ready || {}, milestones: data.milestones } : null;
   }catch(e){ _getStartedInfo = null; }
   _getStartedInfoAt = Date.now();
   return _getStartedInfo;
@@ -2284,6 +2284,27 @@ async function drawGetStartedBox_(boxId, where){
   }
   if (where === "settings" && edit && gs) html += `<div class="gs-again"><a class="admin-btn admin-btn-secondary" href="#getstarted" id="gsRunAgain">Run the setup questions again</a></div>`;
   box.innerHTML = html;
+  if (Array.isArray(gs?.milestones)) {
+    const details = document.createElement("details");
+    details.style.cssText = "margin:10px 0;padding:10px;background:var(--panel,#fff);color:var(--ink,#232323);border:1px solid var(--line,#ddd);border-radius:6px";
+    const summary = document.createElement("summary");
+    summary.style.cursor = "pointer";
+    summary.textContent = gs.milestones.map(m => m.label + (m.ready ? " ✓" : " · Check")).join("   /   ");
+    details.append(summary);
+    for(const m of gs.milestones) {
+      const label = document.createElement("strong");
+      label.textContent = m.label + (m.ready ? " ✓" : " · Check");
+      details.append(label);
+      const list = document.createElement("ul");
+      for(const text of m.details) {
+        const li = document.createElement("li");
+        li.textContent = text;
+        list.append(li);
+      }
+      details.append(list);
+    }
+    box.append(details);
+  }
   const dismiss = box.querySelector("#gsNewCardDismiss");
   if (dismiss) dismiss.addEventListener("click", async () => {
     dismiss.disabled = true;

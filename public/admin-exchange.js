@@ -422,6 +422,10 @@ async function renderExchange_(app,view='home') {
         }
         button("Import and record receipt",async()=>{
           const accounts=Object.fromEntries(selections.map(([name,input])=>[name,Number(input.value)]));
+          if(preview.summary.invoiceCorrections?.length) {
+            if(!window.confirm("I compared the affected invoices, amounts and shipping addresses with the website. Apply these corrections to the desktop orders?")) return;
+            data.reviewInvoice=preview.summary.packageId;
+          }
           const result=await ask("import",{...data,accounts,confirm:preview.summary.packageId});
           await renderExchange_(app,"manual");
           showToast(result.duplicate?"Already imported.":"Imported through position "+result.cursor+". Reload before opening the new shops.");

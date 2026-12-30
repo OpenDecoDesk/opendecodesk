@@ -338,7 +338,7 @@ switching bindings. No bindings are changed for you.
 
 ### Restoring
 
-Restore into a **new** database first, look at it, and only then switch over.
+Restore into a **new, isolated** database first. Keep the public Worker on its existing database until cutover. Set the Worker variable `RESTORE_MAINTENANCE=1` before switching databases or rewinding in place. Verify the Worker returns HTTP 503 and scheduled jobs are paused. Keep external writers and other routes to the database offline too. Never attach a partially imported copy.
 
 ```bash
 # 1. Get a backup and unpack it
@@ -360,9 +360,18 @@ value (a published catalog, a large campaign email) stops it with `statement too
 every table first and splits the long rows. It works on every backup, old ones and the ones **Update now** saves included,
 and leaves the backup file as it is.
 
+#### Review web access before reopening
+
+The current SQL preparation and website recovery tools expire sessions, disable restored users, remove their login and two-step credentials, retire device approvals and revoke web sync. They preserve accounting data, staff attribution and exchange checkpoints. Protect both SQL files as secrets. For an in-place Time Travel restore, generate `node scripts/restore-access.mjs --quarantine > hold.sql` and run that file on the restored database while still offline. For older schemas, migrate the isolated copy before applying these current-schema steps.
+
+1. Compare users and roles with current staff. Query `SELECT id,email,role,status FROM users` and verify no users are active. Check `admin_sessions` is empty and any `exchange_pair` is revoked. If `exchange_stage` contains a pending transfer, stop and use a matching pre-pause copy. Do not clear checkpoints.
+2. Rotate the Worker's `PROXY_ADMIN_PASSPHRASE` to a fresh secret. Retire any legacy `TOTP_SECRET`. Verify the current owner's identity independently. Generate `node scripts/restore-access.mjs --authorize-admin 42 > owner.sql`, substituting the verified administrator's numeric ID. Review the SQL and execute it against the isolated database with `npx wrangler d1 execute opendecodesk-db-restore --remote --file owner.sql`. Check exactly one approved administrator is active. A never-configured database with no users uses first-time setup.
+3. Check all sales, payments, refunds, files and inventory since the backup and hold outstanding campaigns before lifting maintenance. Use a restricted route for initial login. Sign in with the fresh setup secret, set a new personal password and enroll two-step sign-in. Reset credentials and reactivate staff individually after review. Verify removed staff are still disabled.
+4. Keep sync revoked until both sides agree on their last accepted receipts. Use the verified replacement computer workflow to approve fresh keys for a matching desktop. If history differs, keep both copies and reconcile before continuing.
+
 To switch the site to the restored database, put its id in `database_id` (and its name in
 `database_name`) in `wrangler.toml` and run `npm run deploy`. Keep the old database until you
-are sure.
+are sure. Remove `RESTORE_MAINTENANCE` only when ready for the restricted recovery login, then restore public access after verification.
 
 For a mistake made recently, D1 also has a point-in-time restore of its own
 (`npx wrangler d1 time-travel restore <database> --timestamp=<time>`), which rewinds the database in

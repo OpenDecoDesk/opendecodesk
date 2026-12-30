@@ -142,6 +142,8 @@ export function apiHeaders_(res, method = "GET") {
 }
 
 export async function handleRequest(request, env, ctx) {
+  if(env?.RESTORE_MAINTENANCE==="1" && !isDesktopEdition(env))
+    return new Response("Website recovery in progress. Try again later.",{status:503,headers:{"Cache-Control":"no-store","Retry-After":"300"}});
   const url = new URL(request.url);
   if (isDesktopEdition(env)) {
     // The desktop program answers its own window only, by the name the request was really sent to: a header can make the
@@ -318,6 +320,7 @@ async function finishTrackingChecks_(env) {
 // tick with neither job to do (22 of the day's 24), so campaign emails never use up the requests and database queries
 // one run may make (50 of each on Cloudflare's Free plan) that the roll-up or the housekeeping needs.
 export async function handleScheduled(event, env) {
+  if(env?.RESTORE_MAINTENANCE==="1" && !isDesktopEdition(env)) return {ran:false,reason:"restore maintenance"};
   env = await withSigningSecret(env);
   // The queries this run makes are counted from here (withSigningSecret may have made three).
   if (env && env.DB && !isDesktopEdition(env)) env = { ...env, DB: runDatabase(env.DB, { scheduled: true, max: workersQueryLimit(env) - 3 }) };

@@ -47,6 +47,12 @@ async function test(root) {
     assert(!fs.existsSync(path.join(b,"state.restoring")));
     fs.writeFileSync(file,original);
   }
+  const indexFile=path.join(dest,"recovery.json"), indexBytes=fs.readFileSync(indexFile);
+  fs.writeFileSync(indexFile,"{");
+  await assert.rejects(restore(opened.key),/Keep this folder intact/);
+  fs.unlinkSync(indexFile);
+  await assert.rejects(restore(opened.key),/Keep this folder intact/);
+  fs.writeFileSync(indexFile,indexBytes);
   const put = await restore(opened.key);
   server.adoptSecrets(b,opened,put.aside);
   assert.equal(server.recoveryNeeded(b,dest),"same");

@@ -1025,6 +1025,11 @@ function restoreState(dataDir, from, opts = {}) {
 async function restoreChecked(dataDir, from, { check = checkDatabase, unprotect, ...opts } = {}) {
   require("./hybrid-workspace.js").noWorkspace(dataDir);
   const read = readSealed(from), seen = { marks: [] };
+  // An encrypted folder has no usable database without the recovery
+  // inventory. Never suggest deleting its only copy to try a legacy restore.
+  if (!read.sealed?.portable && read.wrong !== "newer" &&
+      fs.existsSync(path.join(from,"0.bin")) && !fs.existsSync(path.join(from,"d1")))
+    throw Error(NOT_RESTORED + "This encrypted backup needs its original " + RECOVERY_FILE + ". Keep this folder intact and recover the file from the same backup or choose another copy.");
   if (read.wrong) throw new Error(NOT_RESTORED + (read.wrong === "newer" ? NEWER : "that backup is damaged: its " + RECOVERY_FILE + " can't be read. Try another backup. If this is the only one, delete that file from it and try again: " +
     "it then opens only on the computer it was made on, and the program can't tell whether part of its database is missing."));
   const { secrets, bytes: config } = loadConfig(dataDir, { unprotect });

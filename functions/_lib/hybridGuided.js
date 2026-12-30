@@ -26,7 +26,7 @@ const activeWorkspace=env=>JSON.parse(env.HYBRID_WORKSPACE || "null")?.active===
 const trialFeed=[...beforeSales,"SELECT 'shop',orgId FROM orgs",
   "SELECT 'product',json_array(orgId,productId) FROM products",
   "SELECT 'artwork',CAST(fileId AS TEXT) FROM exchange_extra_files",
-  "SELECT 'order',orderId FROM orders WHERE isTest=0",
+  "SELECT 'order',orderId FROM orders WHERE +isTest=0",
   "SELECT 'payout',externalRef FROM account_transfers WHERE externalRef<>''",...afterSales];
 // D1 limits the number of compound SELECT terms. Walk one source table
 // at a time, resuming from the last committed row instead of rescanning

@@ -59,7 +59,7 @@ export async function reconcile(db,local=false) {
 }
 // Reuse the same checks for analysis, the encrypted report and the write
 // transaction. An invalid reference must never leave a shop locked for export.
-const customerScope=`SELECT customerId FROM estimates UNION SELECT customerId FROM orders
+export const customerScope=`SELECT customerId FROM estimates UNION SELECT customerId FROM orders
   WHERE isTest=0 AND (net30=1 OR net30HeldAt IS NOT NULL)`;
 // D1 limits each compound SELECT to five terms. Group the six checks so both
 // the readiness report and the atomic staging guard fit in one statement.

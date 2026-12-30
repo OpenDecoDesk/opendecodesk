@@ -28,7 +28,7 @@ Use matching releases and administrator accounts. A [hosted pilot](../perf/hybri
 
 **If setup stops for capacity**, keep selling online and keep your history. The website assumes Free by default. It estimates preparation and cutover work from bounded record counts before starting and checks again in the transaction that pauses sales. The safety thresholds are 3 million reads and 60,000 writes. They leave room for other activity but cannot measure remaining account quota, file sizes, CPU time or retries.
 
-For larger histories, defer the move or verify capacity and costs on Workers Paid. Only then set the website environment variable `HYBRID_MIGRATION_PLAN` to `paid`, redeploy and retry. This skips the estimate for all shops on that installation. It does not increase package limits or skip reconciliation. Remove the setting before returning to Free. Finish or cancel an existing migration on the same release before updating.
+For larger histories, defer the move or verify capacity and costs on Workers Paid. Set the website variable `WORKERS_PLAN=paid` if needed, redeploy and retry. An optional `HYBRID_MIGRATION_PLAN` overrides that setting for migration only. Both accept mixed case and surrounding spaces. This skips the estimate for all shops on that installation. It does not increase package limits or skip reconciliation. Remove the setting before returning to Free. Finish or cancel an existing migration on the same release before updating.
 
 ## Business requirements
 

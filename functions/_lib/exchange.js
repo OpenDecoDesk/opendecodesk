@@ -74,7 +74,7 @@ export async function setupPair(db, desktop, body, guided=null, env=null) {
     check(/^[0-9a-f-]{36}$/.test(workspace) &&
       body.code === await fingerprint(request.publicKey), "Check the desktop pairing file and compare its code on the desktop.");
     await load(request.publicKey, wrap, "encrypt");
-    await checkCapacity(db,env);
+    await checkCapacity(db,env,!stage);
     if(stage) {
       check(request.migration===4,"Update desktop and prepare a new migration file.");
       check(planning || body.followUp===true,"Confirm manual follow-up for open quotes and proofs.");
@@ -123,7 +123,7 @@ export async function setupPair(db, desktop, body, guided=null, env=null) {
     .bind(JSON.stringify({...guided,workspace,side:"web",privateKey:secret,publicKey,peer:request.publicKey,channel:channelKey,
       cursor:0,acknowledged:0,stock:!!body.stock,gifts:!!body.gifts}),now())] : [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,?,?,?,?,?,?)")
     .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, channelKey)];
-  if(!desktop) statements.unshift(...capacityGuard(db,env));
+  if(!desktop) statements.unshift(...capacityGuard(db,env,!stage));
   if(stage) statements.push(guardStage(db));
   if(guided) statements.push(grantGuard(db,guided.guided),stageReadinessGuard(db,body.expected));
   if(!desktop) statements.push(db.prepare("INSERT OR IGNORE INTO exchange_links(kind,remote,local,revision) VALUES('hybridHealth','paired',?,0)").bind(now()));
@@ -160,7 +160,7 @@ export async function setupPair(db, desktop, body, guided=null, env=null) {
   catch(error) {
     // Surface the same actionable explanation after a capacity race.
     if(!desktop && /NOT NULL constraint failed: exchange_links.local/.test(error.message))
-      await checkCapacity(db,env);
+      await checkCapacity(db,env,!stage);
     throw error;
   }
 }
@@ -279,7 +279,7 @@ export async function makePackage(env, pair, body) {
   const byOrder = " WHERE orderId IN (" + links + ")";
   data.requests = await rows(db,"SELECT requestId,orderId,message,createdAt FROM exchange_requests WHERE requestId IN ("+links+")", JSON.stringify(refs("request")));
   const extended=pair.staged || !!await db.prepare("SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='web'").first();
-  data.orders = await rows(db, "SELECT " + termsFields + "," + (extended ? "customerId," : "") + order + "," + initial + "," + (pair.trial ? trialCollection : collectionColumn) + " FROM orders" + byOrder + " AND isTest=0", ids);
+  data.orders = await rows(db, "SELECT " + termsFields + "," + (extended ? "customerId," : "") + order + "," + initial + "," + (pair.trial ? trialCollection : collectionColumn) + " FROM orders" + byOrder + " AND +isTest=0", ids);
   // Quick pairs also need the PO and pending hold.
   if (extended || data.orders.some(o => o.paymentMethod === "Net 30" && o.desktopCollection)) data.v4=true;
   else for (const o of data.orders) for (const field of fields(termsFields)) delete o[field];

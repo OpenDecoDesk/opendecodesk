@@ -31,7 +31,7 @@ async function guard() {
   const batch=w.DB.batch.bind(w.DB);
   w.DB.batch=statements=>{
     w.run(`WITH RECURSIVE s(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM s WHERE n<10000)
-      INSERT INTO customers(name,createdAt,updatedAt) SELECT 'Buyer'||n,'t','t' FROM s`);
+      INSERT INTO products(orgId,productId,name,type,createdAt,updatedAt) SELECT 'shop','p'||n,'Tee','shirt','t','t' FROM s`);
     return batch(statements);
   };
   await assert.rejects(w.call("stage",a),/Free plan safety budget/);
@@ -45,11 +45,23 @@ async function guard() {
     assert.equal(w.one("SELECT count(*) n FROM "+table).n,0);
   w.run(sales(3,3));
   assert.equal(w.one("SELECT COUNT(*) n FROM orders").n,3);
-  w.env.HYBRID_MIGRATION_PLAN="paid";
+  await checkCapacity(w.DB,{WORKERS_PLAN:" Paid "});
+  await checkCapacity(w.DB,{HYBRID_MIGRATION_PLAN:"Paid "});
+  await assert.rejects(checkCapacity(w.DB,{WORKERS_PLAN:"paid",HYBRID_MIGRATION_PLAN:"free"}),blocked);
+  w.env.WORKERS_PLAN=" Paid ";
   assert.equal((await webReadiness(w.env)).totals.orders,3);
   assert.ok((await w.call("stage",a)).staged);
   await w.call("cancelStage",{confirm:true});
-  w.run("DELETE FROM customers;"+sales(4,10001));
+  w.run("DELETE FROM products;"+sales(4,3000)+`
+    INSERT INTO customers(id,name,createdAt,updatedAt) SELECT rowid,'Buyer','t','t' FROM orders;
+    UPDATE orders SET customerId=rowid;
+    INSERT INTO checkout_sessions SELECT orderId,'cs_'||orderId,100,'2026-01-01','2026-01-02' FROM orders;
+    INSERT INTO order_payments(orderId,amountCents,method,receivedAt) SELECT orderId,100,'card','2026-01-01' FROM orders`);
+  await checkCapacity(w.DB,{});
+  delete w.env.WORKERS_PLAN;
+  assert.ok((await w.call("stage",a)).staged);
+  await w.call("cancelStage",{confirm:true});
+  w.run(sales(3001,10001));
   await assert.rejects(checkCapacity(w.DB,{}),blocked);
 }
 async function resume() {

@@ -9,7 +9,8 @@ const buckets=["IMAGES","RECEIPTS","DESIGNS"];
 const piece=48*1024;
 const largePiece=192*1024;
 export function snapshotLimit(env) {
-  return (env.HYBRID_MIGRATION_PLAN==="paid"?8:2)*1024*1024;
+  const plan=String(env.HYBRID_MIGRATION_PLAN||"").trim() || String(env.WORKERS_PLAN||"").trim();
+  return (plan.toLowerCase()==="paid"?8:2)*1024*1024;
 }
 const reuseMs=4*60*60*1000;
 const nonce=()=>crypto.getRandomValues(new Uint8Array(12));

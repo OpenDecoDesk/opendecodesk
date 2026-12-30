@@ -1,11 +1,14 @@
 const assert=require("node:assert/strict");
 const {createD1}=require("./testlib/d1-shim");
 const {forecast,reserveBackup,daily}=require("./functions/_lib/hybridWindow.js");
-const {surveyFiles,recoveryStep,recoveryPart,newRecovery}=require("./functions/_lib/hybridRecovery.js");
+const {snapshotLimit,surveyFiles,recoveryStep,recoveryPart,newRecovery}=require("./functions/_lib/hybridRecovery.js");
 const {createHash}=require("node:crypto");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const GiB=1024**3;
 async function simulate() {
+  assert.equal(snapshotLimit({WORKERS_PLAN:" Paid "}),8*1024**2);
+  assert.equal(snapshotLimit({HYBRID_MIGRATION_PLAN:" PAID "}),8*1024**2);
+  assert.equal(snapshotLimit({HYBRID_MIGRATION_PLAN:"free",WORKERS_PLAN:"paid"}),2*1024**2);
   const survey=await surveyFiles({IMAGES:{list:async()=>({objects:[{size:5*GiB}]})}});
   assert.equal(survey.parts,27307);
   const state={},now=Date.parse("2026-12-31T23:15:00Z");

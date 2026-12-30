@@ -56,7 +56,13 @@ async function selectVault(dataDir, storage, ask) {
   }
   // Only unlock the fallback when it is still needed. After a successful
   // system migration the second copy may still be awaiting replacement.
-  if (os && !values[0]?.startsWith(prefix)) return os;
+  if (values.length && !values[0].startsWith(prefix)) {
+    // A completed keychain write may have left a stale passphrase copy
+    // after an interrupted migration. Never roll back when the OS is locked.
+    if (!os) throw Error(locked);
+    return os;
+  }
+  if (os && !values.length) return os;
   const saved = values.filter(v=>v.startsWith(prefix));
   if (!saved.length && values.length) throw Error(locked);
   const salt = saved.length ? Buffer.from(saved[0].slice(prefix.length),"base64").subarray(0,16) : crypto.randomBytes(16);

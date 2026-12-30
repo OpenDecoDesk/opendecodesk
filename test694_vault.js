@@ -56,6 +56,9 @@ async function test() {
   await assert.rejects(selectVault(root,storage,pass),/Unlock/);
   assert.throws(()=>osVault.protect("test"),/Unlock/);
   assert.deepEqual(settings(),before);
+  fs.writeFileSync(path.join(root,"desktop-copy.json"),original[1]);
+  await assert.rejects(selectVault(root,storage,async()=>assert.fail("must not unlock a stale fallback")),/Unlock/);
+  assert.deepEqual(settings(),[before[0],original[1]]);
   console.log("Vault migration, local unlock, wrong passphrase, weak backend, lock and recovery passed");
 }
 test().catch(e=>{ console.error(e); process.exitCode=1; }).finally(()=>fs.rmSync(root,{recursive:true,force:true}));

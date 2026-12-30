@@ -55,8 +55,10 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
     await lib.createProduct(d1, org, { productId: "cap", type: "cap", name: "Club Cap", pricingMode: "flat", flatPrice: 25, visible: true, noDesignNeeded: true });
     await lib.createProduct(d1, org, { productId: "tee", type: "shirt", name: "Club Tee", pricingMode: "sized", sizePricing: { M: 20 }, visible: true, taxable: false, noDesignNeeded: true });
   }
-  const post = async (url, body) => { const res = await api({ env: { DB: d1 }, waitUntil: (p) => Promise.resolve(p).catch(() => {}),
+  const post = async (url, body) => { const waits = [];
+    const res = await api({ env: { DB: d1 }, waitUntil: (p) => waits.push(Promise.resolve(p)),
     request: { url, json: async () => body, headers: { get: () => null } } });
+    for (const pending of waits) await pending;
     return { status: res.status, body: JSON.parse(await res.text()) }; };
   const admin = (body) => post(ADMIN_ORIGIN + "/api/orders", Object.assign({ key: "x" }, body));
   const shop = (org, body) => post(shopOrigin(org) + "/api/orders", Object.assign({ orgId: org, customerName: "Alex Sample", contact: "alex@example.com", paymentMethod: "Venmo", deliveryOptionId: "pickup" }, body));

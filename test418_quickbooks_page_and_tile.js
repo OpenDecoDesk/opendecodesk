@@ -277,6 +277,8 @@ const TODAY = "2026-12-15";
   console.log("\n=== Download: QuickBooks Online ===");
   // ==============================================================================================================
   const download = async (n) => { reset(); blobs.length = 0; saves.length = 0; id("qbDownload").click(); await idle(); await wait(() => saves.length >= n, 300); await pause(450); };
+  const repeats = [];
+  require("./testlib/confirm").autoConfirm(w,msg=>{repeats.push(msg);return true;});
   const auditsBefore = audits("report.quickbooks_export");
   await download(3);
   const auditsAfter = audits("report.quickbooks_export");
@@ -299,10 +301,16 @@ const TODAY = "2026-12-15";
     reset(); blobs.length = 0; saves.length = 0;
     qa("#qbFiles [data-qb-file]")[1].click(); await pause(20);
     ok("“Save again” saves that one file again, asking the server nothing", sent.length === 0 && saves.length === 1 && saves[0].name === files[1].filename && (await blobText(blobs[0])) === files[1].text); }
+  require("./testlib/confirm").autoConfirm(w,msg=>{repeats.push(msg);return false;});
+  await download(0);
+  ok("declining a repeat leaves every file unsaved",repeats.some(m=>m.includes("already generated")) &&
+    !saves.length && text(id("qbDownloadNote"))==="Download cancelled.");
+  require("./testlib/confirm").autoConfirm(w,msg=>{repeats.push(msg);return true;});
   tick(q('[data-qb-part="sales"]'), false);
   ok("changing the parts clears the list of saved files", id("qbFiles").innerHTML === "");
   for (const k of ["payments", "deposits"]) tick(q(`[data-qb-part="${k}"]`), false);
   await download(1);
+  ok("an overlapping part requires explicit confirmation before saving",repeats.some(m=>m.includes("Another export covers")));
   ok("only Expenses: one file, “Saved:”, and “QuickBooks file saved.”", asked().length === 1 && same(asked()[0].parts, ["expenses"]) && saves.length === 1 &&
     /^odd-qbo-expenses-/.test(saves[0].name) && text(id("qbFiles").querySelector(".cust-note")) === "Saved:" && lastToast().m === "QuickBooks file saved.");
   for (const k of ["sales", "payments", "deposits"]) tick(q(`[data-qb-part="${k}"]`), true);
@@ -635,5 +643,6 @@ const TODAY = "2026-12-15";
   }
 
   finished = true;
+  w.__confirmObserver.disconnect();
   w.close();
 })().catch((e) => { console.error(e); ok("the test ran without an exception", false); finished = true; process.exit(1); });

@@ -1030,6 +1030,16 @@ async function retainDaily(plan,dest) {
     } catch { /* Missing copies do not count towards the minimum. */ }
   }
   copies.push({name,digest:await fingerprint(dest)});
+  // A newer folder still existing does not mean its contents survived. Only
+  // retire a known-good older copy when seven newer ones still verify.
+  // Work backwards so a damaged or inaccessible copy is never a candidate.
+  for (let i=copies.length-2; copies.length>7 && i>=copies.length-7; i--) {
+    const folder=path.join(plan.target,copies[i].name);
+    try {
+      if (fs.realpathSync(folder)===folder && await fingerprint(folder)===copies[i].digest) continue;
+    } catch { /* Leave the folder alone and stop counting it. */ }
+    copies.splice(i,1);
+  }
   while (copies.length>7) {
     const expired=copies.shift(), folder=path.join(plan.target,expired.name);
     try {

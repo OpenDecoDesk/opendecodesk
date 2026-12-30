@@ -54,5 +54,16 @@ const {scanOrphanImages,deleteOrphanImages}=require("./functions/_lib/orphanImag
     assert.equal(result.kept[0].key,candidate);
     assert.ok(next.written<=await used() && await used()<=9000 && !next.incomplete);
     console.log("D1 cleanup writes across reset",{today,next});
+    const prior = scanId, sweep = {read:0,written:0,statements:0};
+    now += 86400000;
+    env.IMAGE_CLEANUP_DAILY_WRITES="40000";
+    let resume="";
+    for(let i=0;i<15;i++) {
+      const page=await scanOrphanImages(env,metered(db,sweep),{now,scanId:resume,replaces:prior});
+      resume=page.scanId;
+      if(page.table>0 || page.done) break;
+    }
+    assert.equal((await db.prepare("SELECT COUNT(*) n FROM orphan_scan_keys WHERE scanId=?").bind(prior).first()).n,0);
+    assert.ok(sweep.written<=await used() && !sweep.incomplete);
   } finally {await mf.dispose();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

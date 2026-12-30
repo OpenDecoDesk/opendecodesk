@@ -17,7 +17,7 @@
 // each page checked against the kept keys; the unreferenced files go back to the screen page by page and are kept too
 // (kind 'orphan'). A scan's rows are its own, so two people can scan at once. They go when the scan ends with nothing
 // orphaned, when the page starts its next scan (it names the one it's done with), and — whoever starts a scan —
-// after a day without progress. Bounded sweeps reclaim the detached keys over subsequent scans.
+// after a day without progress. Bounded steps drain detached keys before another scan collects more.
 //
 // Deleting checks again, as it always did — but no longer by running a whole scan inside the delete request. Remove
 // selected first has the references read again in steps ({scanId, recheck: true}; the scan's list of orphans is
@@ -181,17 +181,21 @@ export async function scanOrphanImages(env, db, { scanId = "", recheck = false, 
   };
   const save = () => db.prepare("INSERT INTO orphan_scans (scanId, startedAt, state) VALUES (?, ?, ?) ON CONFLICT(scanId) DO UPDATE SET state = excluded.state,startedAt=excluded.startedAt")
     .bind(scanId, !st.recheck ? new Date(now).toISOString() : startedAt, JSON.stringify(st)).run();
+  const sweep = () => db.prepare(`DELETE FROM orphan_scan_keys WHERE (scanId,kind,key) IN
+    (SELECT scanId,kind,key FROM orphan_scan_keys WHERE scanId NOT IN (SELECT scanId FROM orphan_scans) LIMIT ${SWEEP_KEYS})`).run();
+  const sweeping = () => ({ scanId, remainingWrites:remaining, done:false, phase:"tables", table:0, tables:st.plan.length, orphans:[] });
   if (!scanId) {
     scanId = newScanId_();
     startedAt = new Date(now).toISOString();
     await db.prepare(`DELETE FROM orphan_scans WHERE scanId IN
       (SELECT scanId FROM orphan_scans WHERE startedAt < ? OR scanId = ? LIMIT ${SWEEP_SCANS})`).bind(new Date(now - SCAN_KEEP_MS).toISOString(), String(replaces || "")).run();
-    await db.prepare(`DELETE FROM orphan_scan_keys WHERE (scanId,kind,key) IN
-      (SELECT scanId,kind,key FROM orphan_scan_keys WHERE scanId NOT IN (SELECT scanId FROM orphan_scans) LIMIT ${SWEEP_KEYS})`).run();
+    const removed = await sweep();
     st = { phase: "tables", plan: await scanPlan_(db), t: 0, after: null, r2: null, scanned: 0, recent: 0, found: 0, totalBytes: 0, refsAt: null, recheck: false };
     // The scan is on record before it keeps its first key, so the clean-up above, run for someone else's scan,
     // never takes this one's keys.
+    st.sweeping = Number(removed.meta?.changes) >= SWEEP_KEYS;
     await save();
+    if (st.sweeping) return sweeping();
     used += 5;
   } else {
     scanId = String(scanId);
@@ -200,6 +204,17 @@ export async function scanOrphanImages(env, db, { scanId = "", recheck = false, 
     st = row ? parseState_(row.state) : null;
     if (!st) throw orphanError_("This scan is no longer kept — scan the image store again.");
     startedAt = row.startedAt;
+    if (st.sweeping && !recheck) {
+      // A large catalog can leave more keys behind than fit in one
+      // sweep. Never start a new collection until the backlog clears.
+      await charge(SWEEP_KEYS);
+      const removed = await sweep();
+      used++;
+      st.sweeping = Number(removed.meta?.changes) >= SWEEP_KEYS;
+      await save();
+      used++;
+      if (st.sweeping) return sweeping();
+    }
     if (recheck) {
       if(st.phase!=="done" && !st.recheck) throw orphanError_("Finish the scan before checking references again.");
       // Keep earlier references. They could only rule out a deletion. Re-read every

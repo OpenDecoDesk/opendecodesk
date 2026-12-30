@@ -9142,7 +9142,11 @@ async function handleOrdersPost_(context, listBefore = null) {
         const r = await deleteOrphanImages(env, env.DB, body.keys, { scanId });
         if (r.deleted.length) audit({ orgId: null, orderId: null, action: "images.orphans_deleted", detail: { count: r.deleted.length, keys: r.deleted.slice(0, 500) } });
         return jsonResponse({ status: "ok", ...r });
-      } catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
+      } catch (e) {
+        if(e?.userFacing && e.scanId) return jsonResponse({status:"ok",scanId:e.scanId,phase:e.phase,paused:e.message,done:false});
+        if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400);
+        throw e;
+      }
     }
 
     // Blanks → Import from PDF, when the layout reader can't make sense of the PDF: its text, read by a

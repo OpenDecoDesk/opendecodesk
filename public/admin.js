@@ -5322,14 +5322,29 @@ async function renderOrphanImages(app){
     </div>`;
   const body = document.getElementById("orBody");
   const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
-  let list = [], scanId = "";
+  let list = [], scanId = "", pendingScan="";
+  const checkpoint="imageCleanupCheckpoint";
+  const remember=id=>{
+    try {
+      if(id) sessionStorage.setItem(checkpoint,id);
+      else sessionStorage.removeItem(checkpoint);
+    } catch { /* a private window can still continue in memory */ }
+  };
+  try { pendingScan=sessionStorage.getItem(checkpoint)||""; } catch {}
+  if(pendingScan) document.getElementById("orScan").textContent="Resume image scan";
   // Asks step after step until the server says done; `say(text)` shows how far it is. Returns the last answer.
   const steps = async (first, say) => {
     let d = await hoopApi_({ action: "findOrphanImages", ...first });
     for (;;) {
+      if(!first.recheck) {
+        pendingScan=d.done?"":d.scanId;
+        remember(d.phase==="tables"?pendingScan:"");
+        document.getElementById("orScan").textContent=pendingScan?"Resume image scan":"Scan the image store";
+      }
+      if(d.paused) throw Error(d.paused);
       for (const o of d.orphans || []) list.push(o);
       if (d.done) return d;
-      say(d.phase === "files" ? `${Number(d.scanned || 0).toLocaleString("en-US")} file${d.scanned === 1 ? "" : "s"} checked` : `table ${Math.min(d.table + 1, d.tables)} of ${d.tables}`);
+      say((d.phase === "files" ? `${Number(d.scanned || 0).toLocaleString("en-US")} file${d.scanned === 1 ? "" : "s"} checked` : `table ${Math.min(d.table + 1, d.tables)} of ${d.tables}`) + (d.remainingWrites==null?"":" · "+d.remainingWrites.toLocaleString()+" cleanup writes left today"));
       d = await hoopApi_({ action: "findOrphanImages", scanId: d.scanId });
     }
   };
@@ -5344,8 +5359,15 @@ async function renderOrphanImages(app){
     wait("");
     let d;
     const last = scanId;   // the scan this page is done with: the server clears what it kept of it
-    list = []; scanId = "";
-    try { d = await steps(last ? { replaces: last } : {}, wait); } catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
+    if(!pendingScan) list = [];
+    scanId = "";
+    try { d = await steps(pendingScan ? {scanId:pendingScan} : last ? { replaces: last } : {}, wait); } catch (e) {
+      if(/no longer kept/.test(e.message)) {
+        pendingScan="";
+        remember("");
+        document.getElementById("orScan").textContent="Scan the image store";
+      }
+      body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
     scanId = d.scanId;
     list.sort((a, b) => String(a.key).localeCompare(String(b.key)));
     // A "-thumb" copy rides with its main image (shown as its own row only when the main is gone).

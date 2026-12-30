@@ -159,7 +159,7 @@ const at = (day) => day + "T12:00:00.000Z";
   const first = await lib.getDashboard(d1, { today, fresh: true, now: t0 });
   await add("LATE1", "prime");   // a new order after the figures were worked out
   const again = await lib.getDashboard(d1, { today, now: t0 + 59 * 60 * 1000 });
-  console.log("within the hour the kept answer comes back (the new order isn't counted yet):", again.cached === true && again.stages.new === first.stages.new && again.cachedAt === first.cachedAt);
+  console.log("within the hour the new order is counted and the money stays cached:", again.cached === false && again.stages.new === first.stages.new + 1 && again.cachedAt === first.cachedAt);
   const later = await lib.getDashboard(d1, { today, now: t0 + lib.DASHBOARD_TTL_MS });
   console.log("after an hour it's worked out again:", later.cached === false && later.stages.new === first.stages.new + 1);
   const refreshed = await lib.getDashboard(d1, { today, fresh: true, now: t0 + lib.DASHBOARD_TTL_MS + 1000 });
@@ -243,15 +243,15 @@ const at = (day) => day + "T12:00:00.000Z";
   const updText = () => w.document.getElementById("homeUpdated").textContent;
   console.log("Home has a Refresh data button and says when the data was last updated:",
     w.document.getElementById("homeRefresh").tagName === "BUTTON" && /Refresh data/.test(w.document.getElementById("homeRefresh").textContent) && /^Data last updated \S/.test(updText()));
-  // A new order after the figures were kept: the page shows the kept count until Refresh data.
+  // A new order after the figures were kept: Home should notice on the next visit.
   await add("LATE2", "rec");
   await route("#home");
   await wait(() => /^Data last updated/.test(updText()));
-  console.log("opening Home again within the hour shows the kept figures (the new order isn't counted):", tile("new").querySelector(".home-num").textContent === "3");
+  console.log("opening Home again within the hour counts the new order:", tile("new").querySelector(".home-num").textContent === "4");
   const reloads = []; w.addEventListener("beforeunload", () => reloads.push(1));
   w.document.getElementById("homeRefresh").click();
   console.log("Refresh data shows it's working (button busy):", !!(w.document.getElementById("homeRefresh").disabled && /Refreshing/.test(w.document.getElementById("homeRefresh").textContent)));
-  await wait(() => tile("new").querySelector(".home-num").textContent === "4" && /^Data last updated/.test(updText()));
+  await wait(() => !w.document.getElementById("homeRefresh").disabled && tile("new").querySelector(".home-num").textContent === "4" && /^Data last updated/.test(updText()));
   console.log("…asks the server to work the figures out again and redraws them, without reloading the page:",
     tile("new").querySelector(".home-num").textContent === "4" && !reloads.length && !w.document.getElementById("homeRefresh").disabled && /^Data last updated/.test(updText()));
   d1._raw.run("DELETE FROM order_items WHERE orderId = 'LATE2'"); d1._raw.run("DELETE FROM orders WHERE orderId = 'LATE2'");

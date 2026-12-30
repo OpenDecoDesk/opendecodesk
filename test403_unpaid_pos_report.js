@@ -442,7 +442,7 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
     const cache = JSON.parse(d2.q("SELECT value FROM global_settings WHERE key='dashboardCache'")[0].value);
     ok("…kept as version 3, the Unpaid POs part with them", cache.v === 3 && same(cache.parts.unpaidPos.data, { unpaidPos: homeTotals }) && cache.parts.orders.data.poToCheck === 1);
     const plant = (v) => d2._raw.exec(`INSERT OR REPLACE INTO global_settings (key, value) VALUES ('dashboardCache', '${JSON.stringify({ v, today: AS_OF,
-      parts: { unpaidPos: { at: NOW - 1000, data: { unpaidPos: { count: 77, owedCents: 1, lateCents: 1, toCheck: 7 } } } } })}')`);
+      parts: { unpaidPos: { stamp: cache.parts.unpaidPos.stamp, at: NOW - 1000, data: { unpaidPos: { count: 77, owedCents: 1, lateCents: 1, toCheck: 7 } } } } })}')`);
     plant(2);
     d = await L.getDashboard(d2, { today: AS_OF, now: NOW, blocks: ["unpaidpos"] });
     ok("an hour-old answer kept in the old shape (version 2) isn't handed back", d.cached === false && same(d.unpaidPos, homeTotals));

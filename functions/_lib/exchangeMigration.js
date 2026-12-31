@@ -18,7 +18,7 @@ export const stockFields="fromStock,stockVariant";
 // Compare independent projections from the two databases, never just the totals
 // in a file. On desktop exclude every pre-existing local sale and local card.
 export async function reconcile(db,local=false) {
-  return db.prepare(`WITH base AS (
+  return db.prepare(`WITH base AS MATERIALIZED (
       SELECT o.orderId,o.voidedAt,o.taxMode,o.discountCents,
         MAX(0,o.shippingCostCents-o.shippingDiscountCents) shipping,
         o.rushFeeCents rush,o.rushFeeTaxCents rushTax,
@@ -30,31 +30,36 @@ export async function reconcile(db,local=false) {
     ), sales AS (
       SELECT *,MAX(0,goods-discountCents+CASE WHEN goods>0 THEN shipping+rush ELSE 0 END+
         CASE WHEN taxMode='exclusive' THEN tax ELSE 0 END) totalCents FROM amounts
-    ), receipts AS (
-      SELECT p.* FROM order_payments p JOIN sales s USING(orderId)
+    ), saleTotals AS (
+      SELECT COUNT(*) orders,
+        COALESCE(SUM(totalCents) FILTER(WHERE voidedAt IS NULL),0) salesCents,
+        COALESCE(SUM(tax) FILTER(WHERE voidedAt IS NULL),0) salesTaxCents,
+        COALESCE(SUM(MAX(0,s.totalCents-${balanceReceivedSql_("s.orderId","s.taxMode")}))
+          FILTER(WHERE s.voidedAt IS NULL),0) outstandingCents FROM sales s
+    ), receiptTotals AS (
+      SELECT COUNT(*) entries,
+        COALESCE(SUM(p.amountCents) FILTER(WHERE p.amountCents>0 AND p.voidedAt IS NULL),0) paymentsCents,
+        COALESCE(SUM(p.amountCents) FILTER(WHERE p.amountCents<0 AND p.voidedAt IS NULL),0) adjustmentsCents,
+        COALESCE(SUM(p.feeCents) FILTER(WHERE p.voidedAt IS NULL),0) feesCents
+      FROM order_payments p JOIN orders o USING(orderId) WHERE o.isTest=0 ${local?"AND "+linked("order","o.orderId"):""}
     ), inventory AS (
-      SELECT * FROM ready_to_ship r WHERE quantity<>0 ${local?"AND "+linked("shop","r.orgId"):""}
+      SELECT COALESCE(SUM(quantity),0) pieces,COALESCE(SUM(quantity*avgCostCents),0) stockCostCents
+      FROM ready_to_ship r WHERE quantity<>0 ${local?"AND "+linked("shop","r.orgId"):""}
     )
-    SELECT (SELECT COUNT(*) FROM sales) AS orders,
-    (SELECT COALESCE(SUM(totalCents),0) FROM sales WHERE voidedAt IS NULL) AS salesCents,
-    (SELECT COALESCE(SUM(tax),0) FROM sales WHERE voidedAt IS NULL) AS salesTaxCents,
+    SELECT orders,salesCents,salesTaxCents,
     (SELECT COALESCE(SUM(amountCents),0) FROM account_transfers t WHERE externalRef<>'' AND deletedAt IS NULL ${local?"AND "+linked("payout","t.externalRef"):""}) AS transfersCents,
-    (SELECT COUNT(*) FROM receipts) AS entries,
-    (SELECT COALESCE(SUM(amountCents),0) FROM receipts WHERE amountCents>0 AND voidedAt IS NULL) AS paymentsCents,
-    (SELECT COALESCE(SUM(amountCents),0) FROM receipts WHERE amountCents<0 AND voidedAt IS NULL) AS adjustmentsCents,
-    (SELECT COALESCE(SUM(feeCents),0) FROM receipts WHERE voidedAt IS NULL) AS feesCents,
-    (SELECT COALESCE(SUM(MAX(0,s.totalCents-${balanceReceivedSql_("s.orderId","s.taxMode")})),0) FROM sales s
-      WHERE s.voidedAt IS NULL) AS outstandingCents,
+    entries,paymentsCents,adjustmentsCents,feesCents,outstandingCents,
     (SELECT COALESCE(SUM(balanceCents),0) FROM gift_cards g WHERE status='active' ${local?"AND "+linked("gift","g.id"):""}) AS liabilityCents,
     (SELECT COUNT(*) FROM gift_card_ledger l WHERE 1 ${local?"AND "+linked("gift","l.cardId"):""}) AS giftEntries,
-    (SELECT COALESCE(SUM(quantity),0) FROM inventory) AS pieces,
-    (SELECT COALESCE(SUM(quantity*avgCostCents),0) FROM inventory) AS stockCostCents,
+    pieces,stockCostCents,
     (SELECT COUNT(*) FROM estimates e WHERE 1 ${local?"AND "+linked("quote","e.id"):""}) AS quotes,
-    (SELECT COUNT(*) FROM design_verifications v JOIN sales USING(orderId)) AS proofs`).first();
+    (SELECT COUNT(*) FROM design_verifications v JOIN orders o USING(orderId)
+      WHERE o.isTest=0 ${local?"AND "+linked("order","o.orderId"):""}) AS proofs
+    FROM saleTotals CROSS JOIN receiptTotals CROSS JOIN inventory`).first();
 }
 // Reuse the same checks for analysis, the encrypted report and the write
 // transaction. An invalid reference must never leave a shop locked for export.
-const customerScope=`SELECT customerId FROM estimates UNION SELECT customerId FROM orders
+export const customerScope=`SELECT customerId FROM estimates UNION SELECT customerId FROM orders
   WHERE isTest=0 AND (net30=1 OR net30HeldAt IS NOT NULL)`;
 // D1 limits each compound SELECT to five terms. Group the six checks so both
 // the readiness report and the atomic staging guard fit in one statement.

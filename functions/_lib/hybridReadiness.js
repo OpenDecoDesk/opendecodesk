@@ -1,3 +1,4 @@
+import {checkCapacity} from "./hybridCapacity.js";
 // Only an authenticated web administrator can attest a web backup, or accept
 // the one this site made and found in its own storage (siteBackup.js). Never
 // send a bucket name, download link, database export or recovery key to desktop.
@@ -65,6 +66,7 @@ const affectedLinks = `SELECT 'quote' kind, e.number id, COALESCE(NULLIF(c.name,
 export async function webReadiness(env) {
   if (isDesktopEdition(env)) fail("Run the web checks on the website.");
   const db = env.DB;
+  await checkCapacity(db,env);
   const [report, record, affected, accounts, processor] = await Promise.all([
     assessment(db),
     db.prepare("SELECT value FROM global_settings WHERE key=?").bind(BACKUP_KEY).first(),

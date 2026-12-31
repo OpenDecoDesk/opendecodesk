@@ -12,6 +12,8 @@ ok("both size menus are found: plain products and ones with choices", lines.leng
 lines.forEach((line, i) => {
   const html = new Function("p", "sizeChoices", esc + "\nreturn " + line + ";")({ id: "cap", name: "Example cap" }, names);
   const doc = new JSDOM("<div id='x'>" + html + "</div>").window.document, options = [...doc.querySelectorAll("option")];
+  const placeholder = options.shift();
+  ok(`menu ${i + 1}: multiple sizes require an explicit choice`, placeholder.disabled && placeholder.selected && placeholder.value === "");
   ok(`menu ${i + 1}: every size keeps its whole name, as value and as text`, JSON.stringify(options.map(o => o.value)) === JSON.stringify(names) && JSON.stringify(options.map(o => o.textContent)) === JSON.stringify(names), options.map(o => o.value));
   ok(`menu ${i + 1}: and none of them adds anything to the page`, doc.querySelector("#x").children.length === 1 && !doc.querySelector("meta[http-equiv], b"));
 });

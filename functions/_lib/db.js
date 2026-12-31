@@ -3270,6 +3270,10 @@ export async function priceItem(db, orgId, productId, size, qty, personalized, c
 
   if (!row || !row.visible) throw pricingError_(`Product ${productId} isn't available.`);
 
+  // At checkout the published offer is authoritative. Zero is an explicit free option.
+  if (opts.cart && personalized && row.personalizationPriceCents == null)
+    throw pricingError_("Personalization isn't available for this item. Remove it and add the item again.");
+
   // The size is the customer's word, and it is stored on the line: text, and no longer than a size is.
   if (size != null && (typeof size !== "string" || size.length > 40)) throw pricingError_("That size isn't available.");
 
@@ -16290,15 +16294,22 @@ export async function getDiscountCode(db, id, today) {
   try {
     const row = await db.prepare(`${DISCOUNT_CODE_SELECT_} WHERE c.id = ?`).bind(n).first();
     if (!row) return null;
+    // An unpaid order can still settle, so release only through the existing void flow.
+    const now = Date.now(), stale = await staleUnpaidSql_(db, now);
     const [{ results }, countRow] = await Promise.all([
-      db.prepare(`SELECT u.orderId, u.email, u.amountCents, u.usedAt, u.releasedAt, o.customerName, o.orgId
+      db.prepare(`SELECT u.orderId, u.email, u.amountCents, u.usedAt, u.releasedAt, o.customerName, o.orgId,
+                     CASE WHEN u.releasedAt IS NULL AND u.usedAt < ? AND ${stale.sql}
+                       AND o.manufacturedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM order_payments p WHERE p.orderId = u.orderId AND p.voidedAt IS NULL)
+                       AND NOT EXISTS (SELECT 1 FROM checkout_sessions c WHERE c.orderId = u.orderId AND c.expiresAt > ?)
+                       THEN 1 ELSE 0 END AS staleHold
                     FROM discount_code_uses u LEFT JOIN orders o ON o.orderId = u.orderId
-                   WHERE u.codeId = ? ORDER BY u.usedAt DESC, u.id DESC LIMIT ?`).bind(n, DISCOUNT_USES_SHOWN_).all(),
+                   WHERE u.codeId = ? ORDER BY u.usedAt DESC, u.id DESC LIMIT ?`).bind(stale.binds[0], ...stale.binds, new Date(now).toISOString(), n, DISCOUNT_USES_SHOWN_).all(),
       db.prepare("SELECT count(*) AS n FROM discount_code_uses WHERE codeId = ?").bind(n).first(),
     ]);
     return { ...parseDiscountCode_(row, today),
       uses: (results || []).map(u => ({ orderId: u.orderId, email: u.email || "", amount: fromCents(u.amountCents), usedAt: u.usedAt,
-        releasedAt: u.releasedAt || null, customerName: u.customerName || "", orgId: u.orgId || null })),
+        ...(u.staleHold ? { staleHold: true } : {}), releasedAt: u.releasedAt || null, customerName: u.customerName || "", orgId: u.orgId || null })),
       usesTotal: Number(countRow && countRow.n) || 0 };
   } catch (e) { if (noDiscountCodesYet_(e)) return null; throw e; }
 }
@@ -16756,7 +16767,7 @@ const orderCodesNotReadyAnswer_ = () => ({ ...orderCodeRefusal_(DISCOUNT_CODES_N
 async function orderCodeState_(db, orderId) {
   const read = (large) => db.prepare(`SELECT orderId, orgId, contact, voidedAt, completedAt, refundedAt, shippingCostCents, discountCents, discountNote,
                                      ${large} AS largeOrderCents,
-                                     COALESCE((SELECT SUM(lineTotalCents) FROM order_items WHERE orderId = orders.orderId AND cancelDate IS NULL), 0) AS goodsCents
+                                     COALESCE((SELECT SUM(lineTotalCents) FROM order_items WHERE orderId = orders.orderId AND cancelDate IS NULL AND productId IS NOT '__giftcard__'), 0) AS goodsCents
                                 FROM orders WHERE orderId = ?`).bind(String(orderId)).first();
   const [o, { results }] = await Promise.all([
     read("COALESCE(largeOrderCents, 0)").catch((e) => { if (!/no such column: largeOrderCents/i.test(String(e && e.message))) throw e; return read("0"); }),
@@ -16869,6 +16880,7 @@ export async function applyOrderDiscountCode(db, { orderId, code, today = "", no
     if (!state) return orderCodeRefusal_("That order wasn't found.");
     const { order, goodsCents, rows, largeCents } = state;
     if (order.voidedAt || order.completedAt || order.refundedAt) return orderCodeRefusal_(ORDER_NO_CODE_NOW_);
+    if (!goodsCents) return orderCodeRefusal_("A discount code needs eligible items. Gift card purchases do not qualify.");
     // A typed discount is refused; the large order discount alone isn't one (the code comes off after it).
     if (!rows.length && Number(order.discountCents) > largeCents) return orderCodeRefusal_("This order has a discount; take it off first.");
     const c = normalizeDiscountCode_(code);

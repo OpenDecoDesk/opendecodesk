@@ -10,6 +10,11 @@ const PREFIX = "zzsetup";   // sorts last (shops are listed by id), so it's neve
 const shops = async (api) => (await api("listOrgs")).orgs.filter(o => o.orgId.startsWith(PREFIX));
 
 test("the install has a shop already, so a spec's own shop is never the only one", async ({ api }) => {
+  // Public checkout only offers payment methods that have instructions. Use fictional
+  // destinations on this disposable install, leaving business name and email unset.
+  const { business } = await api("getBusinessProfile");
+  await api("updateBusinessProfile", { business: { ...business, mailingAddress: "123 Example Street",
+    venmo: "ExampleShop", zelle: "payments@example.test" } });
   if (!(await shops(api)).length) await makeShop(api, { prefix: PREFIX, name: "Sample Setup Shop" });   // a retry, or E2E_REUSE: made once
   expect(await shops(api)).toHaveLength(1);
 });

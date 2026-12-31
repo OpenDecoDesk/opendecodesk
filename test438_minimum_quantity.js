@@ -132,7 +132,7 @@ const harness = (d1) => {
   const audits = (pid) => d1.q("SELECT detail FROM audit_log WHERE action = 'product.updated' ORDER BY id").map(r => JSON.parse(r.detail)).filter(x => x.productId === pid);
   const created = (pid) => d1.q("SELECT detail FROM audit_log WHERE action = 'product.created' ORDER BY id").map(r => JSON.parse(r.detail)).filter(x => x.productId === pid);
   const base = { org: "club", visible: true, noDesignNeeded: true, noBlankNeeded: true };
-  const TEE = { ...base, productId: "tee", type: "shirt", name: "Club Tee", pricingMode: "sized", sizePricing: { S: 20, M: 20, L: 22 } };
+  const TEE = { ...base, personalizationPrice: 0, productId: "tee", type: "shirt", name: "Club Tee", pricingMode: "sized", sizePricing: { S: 20, M: 20, L: 22 } };
   const CAP = { ...base, productId: "cap", type: "cap", name: "Club Cap", pricingMode: "flat", flatPrice: 15 };
   const MUG = { ...base, productId: "mug", type: "other", name: "Club Mug", pricingMode: "flat", flatPrice: 10 };
   const POLO = { ...base, productId: "polo", type: "shirt", name: "Club Polo", pricingMode: "sized", sizePricing: { S: 30, M: 30 } };

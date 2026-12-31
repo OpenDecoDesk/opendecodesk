@@ -113,7 +113,8 @@ function noStoreIf_(coded, obj){
 //   - org.enabledPayments (per-org toggles — cannot re-enable a globally disabled method)
 //   - Stripe being configured (for "Card" only)
 // When either settings object is absent, every method defaults to enabled.
-function computeEnabledPayments(org, globalSettings, stripeConfigured){
+function computeEnabledPayments(org, globalSettings, stripeConfigured, business){
+  const set = key => !!String(business?.[key] || "").trim();
   const g = (globalSettings && globalSettings.enabledPayments) || {};
   const o = (org && org.enabledPayments) || {};
   const globalCard  = g.card  !== false;
@@ -126,9 +127,9 @@ function computeEnabledPayments(org, globalSettings, stripeConfigured){
   const orgCheck = o.check !== false;
   const methods = [];
   if(globalCard  && orgCard  && stripeConfigured) methods.push("Card");
-  if(globalVenmo && orgVenmo) methods.push("Venmo");
-  if(globalZelle && orgZelle) methods.push("Zelle");
-  if(globalCheck && orgCheck) methods.push("Check");
+  if(globalVenmo && orgVenmo && set("venmo")) methods.push("Venmo");
+  if(globalZelle && orgZelle && set("zelle")) methods.push("Zelle");
+  if(globalCheck && orgCheck && set("mailingAddress")) methods.push("Check");
   return methods;
 }
 // Requesting terms is separate from approving them. Never expose account eligibility.
@@ -524,7 +525,7 @@ export async function onRequestGet(context){
   const splitShop = catalogData.hybridWeb === true;
   const migration = splitShop ? JSON.parse((await env.DB.prepare("SELECT local FROM exchange_links WHERE kind='migration' AND remote='web'").first())?.local || "{}") : {};
   const enabledPayments = computeEnabledPayments(org, catalogData.globalSettings,
-    !!env.STRIPE_SECRET_KEY && (!splitShop || !!env.STRIPE_WEBHOOK_SECRET));
+    !!env.STRIPE_SECRET_KEY && (!splitShop || !!env.STRIPE_WEBHOOK_SECRET), catalogData.business);
   if (splitShop) enabledPayments.push("Pay later");
   const fundraiserText = fundraiserShopText_(org.fundraiser);
 

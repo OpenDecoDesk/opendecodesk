@@ -660,6 +660,7 @@ const addUse = (d1, codeId, orderId, released = false) =>
     freshCacheApi();
     const db = await freshDb();
     await addShop(db, "club", "Example Club");
+    db._raw.exec(`INSERT OR REPLACE INTO global_settings(key,value) VALUES('business','{"mailingAddress":"Demo Street"}')`);
     db._raw.exec(`UPDATE orgs SET enabledPayments='["Check"]' WHERE orgId='club'`);
     await L.publishShop(db, "club");
     const saved = await L.saveDiscountCode(db, { code: "SAVE10", kind: "percent", percent: 10, orgId: "club", maxUses: 5 }, { actor: "pat@example.com" });

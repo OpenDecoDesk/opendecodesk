@@ -133,7 +133,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   ok("the two versions are ONE card in the shirts section, with a Short sleeve | Long sleeve toggle", shirts().length === 1 && toggle().map(b => b.textContent).join("|") === "Short sleeve|Long sleeve" &&
     toggle()[0].getAttribute("aria-checked") === "true" && card().dataset.vactive === "tee");
   const swatches = () => [...card().querySelectorAll(".cfg-swatch[data-color]")].map(b => b.dataset.color).join();
-  const sizes = (id) => [...d.querySelectorAll("#size-" + id + " option")].map(o => o.value).join();
+  const sizes = (id) => [...d.querySelectorAll("#size-" + id + " option:not(:disabled)")].map(o => o.value).join();
   ok("it starts on the short sleeve: its colors and sizes", swatches() === "Navy,Black" && sizes("tee") === "S,M");
   w.cfgPickColor_("tee", [...card().querySelectorAll(".cfg-swatch[data-color]")].find(b => b.dataset.color === "Navy"));
   d.getElementById("size-tee").value = "M"; d.getElementById("qty-tee").value = "3";

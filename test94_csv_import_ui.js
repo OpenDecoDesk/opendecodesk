@@ -139,7 +139,7 @@ LEAGUE-MUG,Mugs,A mug,,,10,,,,,,,,,,TRUE
 
   console.log("\n=== Sizes beyond 4XL ===");
   ok("sizes sort in garment order with 5XL/6XL and unknown ones last", w.productSizes_({ "6XL": 1, LT: 1, S: 1, "2XL": 1, XS: 1, "5XL": 1 }).join(",") === "XS,S,2XL,5XL,6XL,LT");
-  ok("the storefront lists a product's own sizes (not just XS–4XL)", (indexHtml.match(/productSizes_\(p\.sizePricing\)/g) || []).length === 2 && !/SIZE_ORDER\.filter\(s => s in/.test(indexHtml));
+  ok("the storefront lists a product's own sizes (not just XS–4XL)", (indexHtml.match(/const sizeChoices = isSized \? productSizes_\(p\.sizePricing\)/g) || []).length === 2 && !/SIZE_ORDER\.filter\(s => s in/.test(indexHtml));
   ok("a blank's size rows sort the same way", w.sizesInOrder_([{ size: "2XL" }, { size: "L" }, { size: "5XL" }, { size: "S" }]).map(s => s.size).join(",") === "S,L,2XL,5XL");
   // The product form shows a price box for every size the product carries, and saving keeps them.
   w.eval(`window._adminOrgRegistry = [{ orgId: "league", name: "League" }];`);

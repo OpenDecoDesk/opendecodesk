@@ -480,6 +480,7 @@ const bucket = () => { const m = new Map(); const o = { m, deletes: 0, put: asyn
     /Your design \(required\) \+\$5\.00/.test(d.querySelector("#price-logo-tee").closest(".product").textContent) && /PNG, JPG or WebP \(an iPhone or iPad photo is fine\) · up to 10 MB · at least 500 px/.test(box("logo-tee", "customdesign").textContent));
   ok("its listed price includes the add-on", d.getElementById("price-logo-tee").textContent === "$30.00");
   ok("the file box doesn't trigger the price refresh (no data-pid)", !box("logo-tee", "customdesign").querySelector(".cd-file").hasAttribute("data-pid"));
+  d.getElementById("size-logo-tee").value = "M";
   d.querySelector('[data-action="add"][data-pid="logo-tee"]').click();
   ok("Add is refused until the design is uploaded", d.getElementById("cmsg-logo-tee").textContent === "Upload your design to order this item." && w.eval("cart").length === 0);
   bitmap = { width: 400, height: 300, close(){} };

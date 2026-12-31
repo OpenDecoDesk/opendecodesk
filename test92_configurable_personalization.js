@@ -43,6 +43,9 @@ const catalog = { status: "ok", orgId: "o1", catalog: { name: "League", eyebrow:
   ok("price = base 20 + graphic 2 + personalization 3 = $25.00", d.getElementById("price-tee").textContent === "$25.00");
   ok("breakdown lists the personalization", /Personalization[\s\S]*\+\$3\.00/.test(d.getElementById("cbd-tee").textContent));
 
+  d.querySelector('#cadd-tee').click();
+  ok("configurable items require a size", /choose a size/i.test(d.getElementById("cmsg-tee").textContent) && !w.eval("cart").length);
+  set("size-tee", "M");
   // Empty name refused.
   d.querySelector('#cadd-tee').click();
   ok("add is refused with an empty name", /name to embroider/i.test(d.getElementById("cmsg-tee").textContent) && w.eval("cart").length === 0);

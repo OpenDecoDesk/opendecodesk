@@ -673,9 +673,9 @@ async function storefrontPart() {
     const s = await shop(catalogOf({ shipEstimate: true }), { "cart:o1": [{ productId: "pattern", name: "Stitch pattern", qty: 2, unitPrice: 5, lineTotal: 10 }] });
     await pause(900);
     ok("a cart of downloads brought back on a new visit: no line and nothing asked", s.w.eval("cart.length") === 1 && !lineOf(s.d) && estCalls(s.calls).length === 0);
-    add(s.d, "tee");
+    s.d.getElementById("size-tee").value = "M"; add(s.d, "tee");
     await wait(() => estCalls(s.calls).length === 1);
-    ok("…a tee added: only the tee is asked about (M, its first size, as one piece)", same(estCalls(s.calls)[0].body.items, [{ productId: "tee", qty: 1, size: "M" }]));
+    ok("…a tee added: only the tee is asked about (M, the selected size, as one piece)", same(estCalls(s.calls)[0].body.items, [{ productId: "tee", qty: 1, size: "M" }]));
     s.dom.window.close();
   }
   {
@@ -800,7 +800,7 @@ async function storefrontPart() {
     s.dom.window.close();
     s = await shop(catalogOf({ largeOrder: true }));
     s.est.large = { status: "ok", ok: true, cents: 0 };
-    add(s.d, "tee"); await pause(900);
+    s.d.getElementById("size-tee").value = "M"; add(s.d, "tee"); await pause(900);
     ok("with the flag: the cart is asked about once it settles, with each line's size", largeCalls(s.calls).length === 1 &&
       same(largeCalls(s.calls)[0].body, { action: "largeOrderDiscount", orgId: "o1", items: [{ productId: "tee", qty: 1, size: "M" }] }));
     ok("…nothing off: no line", !large(s.d));

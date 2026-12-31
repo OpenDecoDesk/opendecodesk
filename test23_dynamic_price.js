@@ -10,6 +10,7 @@ let httpSrc = fs.readFileSync(__dirname + "/functions/_lib/http.js", "utf8")
 // getCatalogData(env) mock — org identity/product/pricing data in the
 // orgs/subdomainMap shape functions/_lib/catalogCache.js provides.
 global.getCatalogData = async () => ({
+  business: { venmo: "Demo", zelle: "pay@example.com", mailingAddress: "Demo Street" },
   subdomainMap: {
     "league101": "league-101",
     "league202": "league-202",

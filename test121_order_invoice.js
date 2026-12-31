@@ -39,7 +39,7 @@ const M = new Function(
   "const ordersApi = (function(){\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost; })();\n" +
   "const invoiceApi = (function(){\n" + strip(read("functions/api/invoice.js")) + "\nreturn { onRequestGet, onRequestPost }; })();\n" +
   "const checkoutApi = (function(){\n" + strip(read("functions/api/checkout.js")) + "\nreturn onRequestPost; })();\n" +
-  "return { ordersApi, invoiceApi, checkoutApi, signQuote, canonicalItems, insertOrder, getOrderById, createProduct, updateOrg, setOrgDeliveryOptions, getOrderInvoiceByOrder, " +
+  "return { ordersApi, invoiceApi, checkoutApi, setLocaleSettings, signQuote, canonicalItems, insertOrder, getOrderById, createProduct, updateOrg, setOrgDeliveryOptions, getOrderInvoiceByOrder, " +
   "getUnsentOwnerNotices, settleOrderBalance, setFulfillmentStage, cleanDeliveryOptions, INVOICE_LINK_TTL_DAYS, setSalesTaxSettings, setFeatures };")();
 const tick = (ms) => new Promise(res => setTimeout(res, ms || 60));
 const { orderTokenFor } = require("./testlib/order-token");
@@ -140,6 +140,28 @@ const plain = (html) => String(html || "").replace(/<[^>]+>/g, " ").replace(/&am
   r = await invPost({ token: T2, action: "setDelivery", deliveryOptionId: "pickup" });
   o = await M.getOrderById(d1, O2);
   console.log("changing to local pickup takes the fee off again:", r.status === 200 && o.shippingCost === 0 && o.shippingMethod === "" && r.body.invoice.total === 50 && r.body.invoice.delivery.current.kind === "pickup");
+  await M.setOrgDeliveryOptions(d1,"club",JSON.parse(clubOpts).map(o=>o.type==="custom"?{...o,requireAddress:true}:o));
+  const required={token:T2,action:"setDelivery",deliveryOptionId:customId};
+  if (!(await invGet(T2)).body.invoice.delivery.options[1].requireAddress) throw Error("US invoice did not advertise delivery policy");
+  if ((await invPost(required)).status!==400) throw Error("US invoice accepted missing address");
+  const usChoice=await invPost({...required,shippingAddress:{line1:"1 Test St",city:"Springfield",state:"OH",zip:"45503"}});
+  if (usChoice.status!==200 || usChoice.body.invoice.delivery.current.kind!=="option" || (await M.getOrderById(d1,O2)).shippingAddress?.zip!=="45503") throw Error("US invoice did not retain delivery");
+  await invPost({token:T2,action:"setDelivery",deliveryOptionId:"pickup"});
+  if ((await M.getOrderById(d1,O2)).shippingAddress) throw Error("pickup retained delivery address");
+  await M.setOrgDeliveryOptions(d1,"club",JSON.parse(clubOpts));
+  await M.setLocaleSettings(d1, { country: "GB" });
+  const ukView = (await invGet(T2)).body.invoice;
+  if (ukView.country !== "GB" || ukView.delivery.options.some(opt => opt.type === "shipping")) throw Error("UK invoice offered carrier shipping");
+  const ukChoice = { token: T2, action: "setDelivery", deliveryOptionId: customId };
+  if ((await invPost(ukChoice)).status !== 400) throw Error("UK invoice accepted missing address");
+  const chosen = await invPost({ ...ukChoice, shippingAddress: { line1: "1 Example Street", city: "London", zip: "sw1a1aa", state: "OH" } });
+  const savedGB = await M.getOrderById(d1, O2);
+  if (chosen.status !== 200 || savedGB.shippingAddress.zip !== "SW1A 1AA" || savedGB.shippingAddress.state || savedGB.shippingCost !== 5 ||
+      chosen.body.invoice.delivery.current.kind !== "option") throw Error("UK invoice flat fee or address mismatch");
+  await invPost({ token: T2, action: "setDelivery", deliveryOptionId: "pickup" });
+  if ((await M.getOrderById(d1, O2)).shippingAddress) throw Error("UK invoice pickup retained an address");
+  console.log("UK invoice requires a delivery address and clears it on pickup:", true);
+  await M.setLocaleSettings(d1, { country: "US" });
   r = await invPost({ token: T2, action: "setDelivery", deliveryOptionId: "c-not-real" });
   console.log("an option that isn't in the shop's list is refused:", r.status === 400 && /no longer offered/.test(r.body.message));
   r = await invPost({ token: T2, action: "setDelivery" });

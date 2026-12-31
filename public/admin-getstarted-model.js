@@ -116,7 +116,7 @@
     for (const k of SHIP_FROM_KEYS) shipFrom[k] = sf[k] == null ? "" : String(sf[k]);
     return {
       features, payments, business,
-      locale: { timeZone: String(loc.timeZone || ""), country: loc.country === "OTHER" ? "OTHER" : "US" },
+      locale: { timeZone: String(loc.timeZone || ""), country: ["GB", "OTHER"].includes(loc.country) ? loc.country : "US" },
       salesTax,
       accounting: { saleDate: obj(l.accounting).saleDate === "placed" ? "placed" : "shipped" },
       email: { attachPdf: em.attachPdf !== false, paymentReceived: em.paymentReceived !== false, readyForPickup: em.readyForPickup !== false, shipped: em.shipped !== false },
@@ -587,7 +587,8 @@
     if (eff.shipping) {
       const turningOn = features.shipping === true && !L.features.shipping;
       if (shipPage && shipPage.shipFrom) { settings.features = settings.features || {}; settings.features.shipping = true; settings.shipFrom = shipFrom; }
-      const missing = SHIP_FROM_KEYS.filter(k => !String(shipFrom[k] || "").trim());
+      const uk = (obj(obj(page("business")).locale).country || L.locale.country) === "GB";
+      const missing = SHIP_FROM_KEYS.filter(k => !(uk && k === "state") && !String(shipFrom[k] || "").trim());
       if (turningOn && (!(ctx.ready && ctx.ready.shippo) || missing.length)) {
         warn("shipping_setup", "shipping", "Carrier shipping needs " + [!(ctx.ready && ctx.ready.shippo) ? "a Shippo key" : "", missing.length ? "the whole ship-from address" : ""].filter(Boolean).join(" and ") +
           ". Fill it in, or choose pickup for now.", true, "features");
@@ -626,7 +627,7 @@
       const locale = { ...L.locale, ...obj(bizPage.locale) };
       locale.timeZone = String(locale.timeZone || "").trim();
       if (!validTimeZone(locale.timeZone)) warn("time_zone", "business", "That isn't a time zone this site knows. Use a name like America/Chicago.", true, "locale");
-      settings.locale = { timeZone: locale.timeZone, country: locale.country === "OTHER" ? "OTHER" : "US" };
+      settings.locale = { timeZone: locale.timeZone, country: ["GB", "OTHER"].includes(locale.country) ? locale.country : "US" };
     }
     const country = (settings.locale || L.locale).country;
 

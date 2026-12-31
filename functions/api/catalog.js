@@ -395,8 +395,9 @@ export async function onRequestGet(context){
     return jsonResponse({status:"error", message:"The catalog isn't available right now. Try again in a minute."}, 503);
   }
 
-  // Global settings → Region: which address format the forms use. Anything but "OTHER" is "US".
-  const country = ((catalogData.locale || {}).country === "OTHER") ? "OTHER" : "US";
+  // Global settings → Region: which address format the forms use.
+  const market = (catalogData.locale || {}).country;
+  const country = ["GB", "OTHER"].includes(market) ? market : "US";
   // Global settings → Features: which optional parts of the site are on. Sent with every answer so
   // the storefront and the admin know without another request; a missing key means on.
   const features = catalogData.features || {};
@@ -605,7 +606,7 @@ export async function onRequestGet(context){
   return noStoreIf_(coded, {
     status:"ok", orgId, ...(preview ? { preview: true } : {}),
     business: catalogData.business || {},   // who runs the site: name, contact, how to pay by Venmo/Zelle/check
-    country,   // "US" or "OTHER" (Global settings → Region): which address format the forms use
+    country,   // "US", "GB" or "OTHER" (Global settings → Region): which address format the forms use
     features,  // Global settings → Features ({} or a missing key = on)
     ...decor,  // Global settings → Decoration types (the enabled keys; absent = every type on)
     catalog: {
@@ -618,7 +619,7 @@ export async function onRequestGet(context){
       // What the customer picks from at checkout (migrations/0045): pickup / shipping / the shop's own.
       // Carrier rates need a US ZIP, so outside the US the shipping entry isn't offered — nor when
       // the Shipping feature is switched off, or there is no working Shippo key. The list can be empty then.
-      deliveryOptions: org.deliveryOptions && org.deliveryOptions.filter(o => carrierShipping || o.type !== "shipping").map(o => ({ id: o.id, type: o.type, label: o.label, fee: o.fee })),
+      deliveryOptions: org.deliveryOptions && org.deliveryOptions.filter(o => carrierShipping || o.type !== "shipping").map(o => ({ id: o.id, type: o.type, label: o.label, fee: o.fee, ...(country === "US" && o.requireAddress ? {requireAddress:true} : {}) })),
       // The storefront's sections, in the managed order (migrations/0056) — only the ones this shop uses.
       categories: (catalogData.categories || []).filter(c => shownProducts.some(p => p.type === c.key)).map(c => ({ key: c.key, label: c.label })),
       products: shownProducts.map(p => ({ ...toClientProduct(p, catalogData.shipSurchargeCents), stock: stockByProduct[p.productId] || null,

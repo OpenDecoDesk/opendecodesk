@@ -158,7 +158,7 @@ test("Save with a fixed rush fee of $5,000 is refused on the page naming the rus
 // a bad value late in the order is refused after every other section was checked and built: still nothing saved.
 const BAD_SECTIONS = [
   { section: "Region", bad: (s) => { s.locale = { ...s.locale, timeZone: "Not/AZone" }; }, message: /^"Not\/AZone" isn't a time zone this site knows\./ },
-  { section: "Region", bad: (s) => { s.locale = { ...s.locale, country: "XX" }; }, message: /^Country must be US or OTHER\.$/ },
+  { section: "Region", bad: (s) => { s.locale = { ...s.locale, country: "XX" }; }, message: /^Country must be GB, US or OTHER\.$/ },
   { section: "Features", bad: (s) => { s.features = { noSuchFeature: true }; }, message: /^"noSuchFeature" isn't a feature\.$/ },
   { section: "Features", bad: (s) => { s.features = { production: "yes" }; }, message: /^Each feature is either on \(true\) or off \(false\)\.$/ },
   { section: "Sales tax", bad: (s) => { s.salesTax = { ...s.salesTax, ratePercent: 99 }; }, message: /^The tax rate must be between 0% and 15%\.$/ },

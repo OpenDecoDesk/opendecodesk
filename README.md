@@ -342,9 +342,15 @@ Set in the admin under Settings → Global settings → Region.
   the daily roll-up email arrives (`DIGEST_HOUR`, default 6) and the dates and times printed in emails.
   If it isn't set there, the `TIMEZONE` variable is used; if that isn't set either, UTC. The Worker's
   cron runs every hour and only the tick that is the roll-up's local hour does anything.
-- **Country** — `US` (the default) or `OTHER`.
+- **Country** — `US` (the default), `GB` or `OTHER`.
   - `US`: 5-digit ZIP (or ZIP+4), 2-letter state, a check that the ZIP belongs to the state, carrier
     rate quotes by ZIP and shipping labels.
+  - `GB` (United Kingdom, USD) checks postcode format and prints A4 invoices. Select
+    `Europe/London` separately for UK time. Offer pickup for collections. Every custom delivery
+    option asks for a UK address at checkout, even when its fee is zero. Review existing custom
+    options before switching. No address lookup, carrier rates or labels are provided.
+    Amounts remain in USD across orders, payments, refunds and exports. This setting does
+    not provide GBP accounting, VAT returns or UK tax forms.
   - `OTHER`: postal code and state / region are free text (trimmed and length-capped, not checked
     against each other), on the storefront, in the admin and for the ship-from address. Phone numbers
     are free text everywhere. **Not supported:** carrier rate quotes and shipping labels — a shop's

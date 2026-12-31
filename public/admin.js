@@ -151,6 +151,11 @@ const ADMIN_ACTIONS_ = {
   connectDomain_(){ connectDomain_(); },
   connectPickedDomain_(){ connectDomain_(document.getElementById('cfDomainPick').value); },
   regionCountryChanged_(){ regionCountryChanged_(); },
+  taxCoverageChanged_(){
+    document.getElementById("gTaxCoverageNote").textContent = this.value === "local"
+      ? "Address-specific rates are unsupported. Checkout uses the same rate across each listed state. Review affected destinations before offering delivery. This check does not restrict orders."
+      : "This check is for planning only. It does not change your rates or limit checkout.";
+  },
   taxStateAdd_(){ taxStateAdd_(); },
   taxStateRemove_(){ const row = this.closest(".gTaxStateRow"); if(row) row.remove(); },
   productDecorationChanged_(){ productDecorationChanged_(); },
@@ -3405,7 +3410,7 @@ function carrierProblemText_(why){
     : why === "refused" ? "Customers aren't offered Shipping: Shippo refused the saved key. Put in a new one."
     : why === "zip" ? "Customers aren't offered Shipping: the ship-from address has no ZIP to price from." : "";
 }
-function gShippingPanelHtml_({ shipFrom, us, desktop, keySet, cloudKey, carrierProblem, shippingOnlyShops }){
+function gShippingPanelHtml_({ shipFrom, us, uk, desktop, keySet, cloudKey, carrierProblem, shippingOnlyShops }){
   const f = (id, label, key, attrs, style) => `<label${style ? ` style="${style}"` : ""}><span>${label} ${G_REQ_}</span>
               <input type="${key === "email" ? "email" : "text"}" id="${id}" value="${escapeHtml(shipFrom[key] || "")}" ${attrs || ""}>
             </label>`;
@@ -3428,10 +3433,10 @@ function gShippingPanelHtml_({ shipFrom, us, desktop, keySet, cloudKey, carrierP
             ${f("gShipStreet1", "Street address", "street1", 'maxlength="200"')}
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
               ${f("gShipCity", "City", "city", 'maxlength="100"', "flex:2;min-width:160px;")}
-              <label style="${us ? "flex:0 0 80px;" : "flex:1;min-width:120px;"}"><span><span id="gShipStateLabel">${us ? "State" : "State / region"}</span> ${G_REQ_}</span>
+              <label style="${us ? "flex:0 0 80px;" : "flex:1;min-width:120px;"}"><span><span id="gShipStateLabel">${uk ? "County (optional)" : us ? "State" : "State / region"}</span> <span id="gShipStateRequired" ${uk ? "hidden" : ""}>${G_REQ_}</span></span>
                 <input type="text" id="gShipState" maxlength="${us ? 2 : 50}" value="${escapeHtml(shipFrom.state || "")}" style="${us ? "text-transform:uppercase;" : ""}">
               </label>
-              <label style="flex:0 0 130px;"><span><span id="gShipZipLabel">${us ? "ZIP" : "Postal code"}</span> ${G_REQ_}</span>
+              <label style="flex:0 0 130px;"><span><span id="gShipZipLabel">${uk ? "UK postcode" : us ? "ZIP" : "Postal code"}</span> ${G_REQ_}</span>
                 <input type="text" id="gShipZip" maxlength="12" value="${escapeHtml(shipFrom.zip || "")}">
               </label>
             </div>
@@ -3597,9 +3602,9 @@ function globalSettingsProblem_(){
   if (ticked("shipping")) {
     // Switching Shipping on needs it all; while it stays on (a new install starts that way) only what's typed is checked.
     const turningOn = !(c.features && c.features.shipping);
-    const us = (val("gLocaleCountry") || (adminIsUS_() ? "US" : "OTHER")) !== "OTHER";
+    const us = (val("gLocaleCountry") || (adminIsUS_() ? "US" : "OTHER")) === "US";
     const fields = [["gShipName", "Name"], ["gShipStreet1", "Street address"], ["gShipCity", "City"], ["gShipState", us ? "State" : "State / region"], ["gShipZip", us ? "ZIP" : "Postal code"], ["gShipPhone", "Phone"], ["gShipEmail", "Email"]];
-    const missing = !turningOn ? [] : fields.filter(([id]) => !val(id)).map(([id, l]) => [id, "the ship-from " + (l === "ZIP" ? l : l.toLowerCase())]);
+    const missing = !turningOn ? [] : fields.filter(([id]) => !(id === "gShipState" && val("gLocaleCountry") === "GB") && !val(id)).map(([id, l]) => [id, "the ship-from " + (l === "ZIP" ? l : l.toLowerCase())]);
     const bad = [];
     if (us && val("gShipZip") && !/^\d{5}(-\d{4})?$/.test(val("gShipZip"))) bad.push(["gShipZip", "a 5-digit ZIP (or ZIP+4)"]);
     if (us && val("gShipState") && !/^[A-Za-z]{2}$/.test(val("gShipState"))) bad.push(["gShipState", "a 2-letter state"]);
@@ -13720,7 +13725,7 @@ function wizScreen_(step){
           if (on.includes("shipping")) next.push({ id: "shipping", type: "shipping", label: "Shipping", fee: null });
           if (on.includes("custom")) {
             const label = val("#wizOwnName"); if (!label) return "Give your own delivery option a name.";
-            next.push(Object.assign({ type: "custom", label, fee: Number(val("#wizOwnFee")) || 0 }, own ? { id: own.id } : {}));
+            next.push(Object.assign({ type: "custom", label, fee: Number(val("#wizOwnFee")) || 0 }, own ? { id: own.id, requireAddress:own.requireAddress===true } : {}));
           }
           if (!next.length) return "Pick at least one way to get the order.";
           await wizSaveOrg_({ deliveryOptions: next, shippingEnabled: on.includes("shipping") });
@@ -14986,7 +14991,7 @@ async function renderGlobalSettings(app){
       if(er && er.emailSettings){ emailSettings = er.emailSettings; unread.delete("email"); }
       if(er && er.mailbox) emailSending = { mailbox: er.mailbox, hosted: er.hosted || {}, credentialsReady: !!er.credentialsReady };
     }catch(e){}
-    const us = locale.country !== "OTHER";
+    const us = !["GB", "OTHER"].includes(locale.country);
     const bizField = (id, key, label, note, extra) => `<label>${label}
           <input type="${/Email$/.test(key) ? "email" : "text"}" id="${id}" value="${escapeHtml(biz[key] || "")}" ${extra || ""}>
         </label>${note ? `<div class="admin-note" style="margin-top:-6px;">${note}</div>` : ""}`;
@@ -15078,7 +15083,7 @@ async function renderGlobalSettings(app){
     // Desktop: what the program keeps for the Features panels — whether a Shippo key is saved (never
     // the key itself), the mailbox (never its password) and whether supplier connections are on.
     const desktop = adminDesktop_() && !!window.oddDesktop;
-    const ctx = window._gSettingsCtx = { unread, desktop, featureList, features, lockedFeatures, ownGarmentsWaiver, shipFrom, us, machineSettings, machineLoaded: productionOn,
+    const ctx = window._gSettingsCtx = { unread, desktop, featureList, features, lockedFeatures, ownGarmentsWaiver, shipFrom, us, uk: locale.country === "GB", machineSettings, machineLoaded: productionOn,
       keySet: desktop ? !!(await adminDesktopHasShippoKey_()) : false, cloudKey: window._gShippoKey, ...gCarrier,
       emailSaved: desktop ? (await adminDesktopEmailSettings_()) || null : null, suppliersOn: desktop && adminDesktopSuppliers_(),
       emailSending: desktop ? null : emailSending,
@@ -15128,11 +15133,16 @@ async function renderGlobalSettings(app){
         <label>Country
           <select id="gLocaleCountry" style="max-width:320px;" data-admin-change="regionCountryChanged_">
             <option value="US" ${us ? "selected" : ""}>United States</option>
-            <option value="OTHER" ${us ? "" : "selected"}>Other (outside the US)</option>
+            <option value="GB" ${locale.country === "GB" ? "selected" : ""}>United Kingdom (USD)</option>
+            <option value="OTHER" ${locale.country === "OTHER" ? "selected" : ""}>Other (outside the US)</option>
           </select>
         </label>
-        <div class="admin-note" style="margin:-4px 0 14px;"><strong>United States:</strong> 5-digit ZIP codes, 2-letter states, a check that the ZIP belongs to the state, and carrier shipping rates by ZIP.<br>
-          <strong>Other:</strong> postal code and state / region are free text and aren't checked. Carrier shipping rates and labels aren't available — shops offer pickup and flat-fee delivery options instead.</div>
+        <div class="admin-note" id="gRegionPreview" aria-live="polite" style="margin:-4px 0 14px;">
+          <div id="gRegionUS" ${us ? "" : "hidden"}><strong>United States</strong> · ZIP and state checks, carrier quotes and shipping labels where configured.</div>
+          <div id="gRegionGB" ${locale.country === "GB" ? "" : "hidden"}><strong>United Kingdom</strong> · Pickup or flat-fee delivery with a UK postcode. No automated carrier quotes, labels, GBP conversion or VAT returns.</div>
+          <div id="gRegionOther" ${locale.country === "OTHER" ? "" : "hidden"}><strong>Outside the US</strong> · Free-text postal codes and regions. Offer pickup or flat-fee delivery. Carrier quotes, shipping labels and local tax forms are unavailable.</div>
+          <div>All shops and the connected desktop use USD, English and US report formats. Changing country does not convert prices, refunds or account balances.</div>
+        </div>
 
         ${featureList.length ? globalFeaturesHtml_(ctx) : ""}
 
@@ -15212,6 +15222,14 @@ async function renderGlobalSettings(app){
           <input type="text" id="gTaxJurisdiction" maxlength="${us ? 2 : 50}" value="${escapeHtml(salesTax.jurisdiction || "")}" placeholder="${us ? "e.g. OH" : "e.g. Ontario"}" style="${us ? "max-width:80px;text-transform:uppercase;" : "max-width:320px;"}">
         </label>
         <div id="gTaxStatesBox" style="margin:4px 0 14px;${us ? "" : "display:none;"}">
+          <label>Does one rate cover every destination you serve in each state?
+            <select id="gTaxCoverage" data-admin-change="taxCoverageChanged_">
+              <option value="">Check before publishing</option>
+              <option value="single">Yes, one rate per state</option>
+              <option value="local">No, rates vary within a state</option>
+            </select>
+          </label>
+          <p id="gTaxCoverageNote" class="admin-note" role="status">This check is for planning only. It does not change your rates or limit checkout.</p>
           <div style="font-weight:600;margin-bottom:4px;">Other states you collect in</div>
           <div class="admin-note" style="margin-bottom:8px;">Only states where you're registered to collect sales tax. An order shipped to one of these is taxed at the rate you type here; an order shipped to any other state carries no tax, and pickup is taxed at the home rate above. Type each state's rate yourself — local and county rates aren't added.</div>
           <div id="gTaxStates">${(Array.isArray(salesTax.states) ? salesTax.states : []).map(x => taxStateRowHtml_(x.state, x.ratePercent != null ? x.ratePercent : (Number(x.rateBps) || 0) / 100)).join("")}</div>
@@ -15334,12 +15352,17 @@ function taxStatesCollect_(){
   }).filter(x => x.state || x.ratePercent !== "");
 }
 function regionCountryChanged_(){
-  const us = (document.getElementById("gLocaleCountry") || {}).value !== "OTHER";
+  const country = (document.getElementById("gLocaleCountry") || {}).value;
+  const us = country === "US", uk = country === "GB";
+  const gb = document.getElementById("gRegionGB"); if (gb) gb.hidden = !uk;
   const set = (id, text) => { const e = document.getElementById(id); if(e) e.textContent = text; };
+  const domestic = document.getElementById("gRegionUS"), other = document.getElementById("gRegionOther");
+  if (domestic && other) { domestic.hidden = !us; other.hidden = us || uk; }
   const taxStatesBox = document.getElementById("gTaxStatesBox"); if(taxStatesBox) taxStatesBox.style.display = us ? "" : "none";
   set("gTaxJurisdictionLabel", us ? "State you collect sales tax for (2-letter code)" : "State / region you collect sales tax for");
-  set("gShipStateLabel", us ? "State" : "State / region");
-  set("gShipZipLabel", us ? "ZIP" : "Postal code");
+  const required = document.getElementById("gShipStateRequired"); if (required) required.hidden = uk;
+  set("gShipStateLabel", uk ? "County (optional)" : us ? "State" : "State / region");
+  set("gShipZipLabel", uk ? "UK postcode" : us ? "ZIP" : "Postal code");
   for(const id of ["gTaxJurisdiction", "gShipState"]){
     const e = document.getElementById(id); if(!e) continue;
     e.maxLength = us ? 2 : 50;
@@ -16947,7 +16970,7 @@ function adminIsUS_(){ return typeof isUS_ !== "function" || isUS_(); }
 // A new shop starts with just Local pickup. Saved with the form's Save button; the server re-checks.
 function setOrgDeliveryList_(options){
   const list = (Array.isArray(options) && options.length ? options : [{ type: "pickup" }])
-    .map(o => ({ id: o.id || "", type: o.type, label: o.type === "custom" ? String(o.label || "") : "", fee: o.type === "custom" ? (Number(o.fee) || 0) : null }));
+    .map(o => ({ id: o.id || "", type: o.type, requireAddress:o.requireAddress===true, label: o.type === "custom" ? String(o.label || "") : "", fee: o.type === "custom" ? (Number(o.fee) || 0) : null }));
   window._orgDelivery = list;
   drawOrgDeliveryList_();
 }
@@ -16958,10 +16981,12 @@ function readOrgDeliveryList_(){
   if (box) box.querySelectorAll("[data-dlv-row]").forEach(row => {
     const o = list[Number(row.dataset.dlvRow)]; if (!o || o.type !== "custom") return;
     o.label = row.querySelector(".dlv-label").value.trim();
+    const address = row.querySelector(".dlv-address");
+    if (address) o.requireAddress = address.checked;
     const f = row.querySelector(".dlv-fee").value.trim();
     o.fee = f === "" ? 0 : Number(f);
   });
-  return list.map(o => o.type === "custom" ? { id: o.id, type: "custom", label: o.label, fee: o.fee } : { type: o.type });
+  return list.map(o => o.type === "custom" ? { id: o.id, type: "custom", label: o.label, fee: o.fee, ...(o.requireAddress ? {requireAddress:true} : {}) } : { type: o.type });
 }
 // The first thing wrong with the list, in words — "" when it can be saved.
 function orgDeliveryProblem_(list){
@@ -16990,7 +17015,7 @@ function drawOrgDeliveryList_(){
     const fee = o.type === "pickup" ? "Free" : o.type === "shipping" ? "Variable"
       : `<span style="white-space:nowrap;">$ <input type="number" class="dlv-fee" min="0" max="1000" step="0.01" value="${o.fee ? Number(o.fee).toFixed(2) : ""}" placeholder="0.00" aria-label="Fee for this delivery option" style="width:84px;padding:5px 7px;border:1px solid #ccc;border-radius:4px;font-size:13px;"></span>`;
     return `<tr data-dlv-row="${i}">
-        <td style="${cell}">${what}</td>
+        <td style="${cell}">${what}${o.type==="custom" && adminIsUS_() ? `<label><input type="checkbox" class="dlv-address" ${o.requireAddress ? "checked" : ""}> Require a delivery address</label>` : ""}</td>
         <td style="${cell}">${fee}</td>
         <td style="${cell}text-align:right;white-space:nowrap;">
           <button type="button" class="admin-btn admin-btn-secondary" data-dlv-up="${i}" style="${btn}" ${i === 0 ? "disabled" : ""} aria-label="Move up" title="Move up">↑</button>

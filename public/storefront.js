@@ -1750,6 +1750,7 @@ function renderShopLocked_(app, shop){
         </label>
         <button type="submit" class="admin-btn" id="shopLockedOpen" style="background:var(--org-accent);color:var(--org-accent-ink,#fff);border-color:var(--org-accent);">Open the shop</button>
       </form>
+      <div id="shopLockedChallenge"></div>
       <div id="shopLockedError" role="alert" aria-live="assertive" style="margin-top:10px;min-height:1.2em;color:#b03a2e;font-size:14px;"></div>
     </div>
   `;
@@ -1758,14 +1759,25 @@ function renderShopLocked_(app, shop){
   const fail = (msg) => { err.textContent = msg; btn.disabled = false; btn.textContent = "Open the shop"; input.setAttribute("aria-invalid", "true"); input.focus(); input.select(); };
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if(btn.disabled) return;
     const code = input.value.trim();
     if(!code){ fail("Type the access code."); return; }
     err.textContent = ""; btn.disabled = true; btn.textContent = "Opening…";
     let data = null, res = null;
     try{
-      res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-        body: JSON.stringify({ action: "unlockShop", orgId: s.orgId, code }) });
-      data = await res.json().catch(() => null);
+      const attempt = async turnstileToken => {
+        res = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+          body: JSON.stringify({ action: "unlockShop", orgId: s.orgId, code, turnstileToken }) });
+        data = await res.json().catch(() => null);
+      };
+      await attempt();
+      if(res.status === 429 && data?.status === "challenge" && data.turnstileSiteKey){
+        let token;
+        try { token = await getTurnstileToken(document.getElementById("shopLockedChallenge"), data.turnstileSiteKey); }
+        catch (_) { fail("Couldn’t complete the bot check. Please try again."); return; }
+        if(!form.isConnected) return;
+        await attempt(token);
+      }
     }catch(x){ fail("We couldn't reach the shop — check your connection and try again."); return; }
     if(!data || !res.ok || data.status !== "ok"){ fail((data && data.message) || "Something went wrong — please try again."); return; }
     if(!data.ok){ fail(data.message || "That code isn't right."); return; }
@@ -4736,8 +4748,7 @@ function loadTurnstile(){
   return _turnstileLoad;
 }
 // `container`: where the challenge shows, when it isn't the order button's (a design upload's box).
-async function getTurnstileToken(container){
-  const siteKey = currentOrg && currentOrg.turnstileSiteKey;
+async function getTurnstileToken(container, siteKey = currentOrg && currentOrg.turnstileSiteKey){
   if(!siteKey) return null;
   const ts = await loadTurnstile();
   let box = container || document.getElementById("turnstileBox");

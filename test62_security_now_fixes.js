@@ -143,6 +143,8 @@ const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + st
     console.log("the order response returns while the email is still sending:", res !== "timeout" && res.status === 200 && emailSentFor.length === 0);
     console.log("the order is saved before the email goes out:", !!(await lib.getOrderById(d1, "PRIME-2")));
     console.log("receivedEmailAt isn't stamped until the send succeeds:", !(await lib.getOrderById(d1, "PRIME-2")).receivedEmailAt);
+    // Recipient hashing and rate limiting also run in the background.
+    for (let i = 0; i < 100 && !releaseEmail; i++) await new Promise(r => setTimeout(r, 10));
     releaseEmail();
     await Promise.all(pending);
     console.log("the send finishes under waitUntil and stamps receivedEmailAt:",

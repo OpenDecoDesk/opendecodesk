@@ -172,6 +172,10 @@ and the tax and shipping features are built around a US business (see [Region](#
 
 ## The desktop version
 
+**Choosing for multiple locations?** Desktop and connected installations use one production
+computer. [Branch jobs](docs/branch-jobs.md) provides read-only lists by shop. Separate
+warehouse balances, automatic routing and simultaneous offline writers are unsupported.
+
 For a shop that doesn't sell online: the back office as a program on one computer, for Windows and
 Mac, with no Cloudflare account, no domain and no web shop. Email is optional, through your own
 mailbox (Gmail, iCloud, your web host's mail). It is the same code, run by
@@ -347,9 +351,10 @@ Set in the admin under Settings → Global settings → Region.
     "Shipping" delivery option is refused and hidden, so shops offer local pickup and their own
     flat-fee delivery options. Nothing else is localised: prices are in dollars, text is in English,
     dates are written the US way, and the tax reports keep their US layout.
-- **Months in reports are UTC months.** The revenue, sales-tax and export reports, closed months and
-  the "not in the future" check on dates you type all use the UTC calendar, whatever the time zone —
-  an order placed late on the last evening of a month west of UTC lands in the next month.
+- **Month-end follows the business calendar.** Revenue, sales tax, the accountant export and closed
+  periods use the time zone saved in Region, then `TIMEZONE`, then UTC. A payment at 11:30 pm on
+  December 31 in Los Angeles belongs to December even though its stored timestamp is January 1 UTC.
+  Expenses and other date-only entries stay on the day entered. See [report timing](docs/operations.md).
 
 ## ZIP Codes and states
 

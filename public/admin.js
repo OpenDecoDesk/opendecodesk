@@ -382,7 +382,7 @@ async function renderHybridHealth_(state,node,button,ask,app) {
       const daily=backup.daily;
       node("p",daily ? "Daily backups on. Last verified copy — "+hybridTime_(daily.lastAt)+"." : "Daily backups are off.",box);
       if (daily?.failed) node("strong","Daily backup failed. Check the drive and available space. The app retries in an hour while idle.",box).setAttribute("role","alert");
-      node("p","While the app is open, backups run when idle or minimized. Keep copies private and check free space. Old copies are never deleted automatically.",box);
+      node("p","While the app is open, backups run when idle or minimized. Keep copies private and check free space. "+(daily?.keep===7 ? "This schedule keeps the last 7 verified copies." : "Old copies are never deleted automatically."),box);
       const configure=async enable=>{
         const result=await window.oddDesktop.dailyBackup(enable);
         if (result?.error) throw new Error(result.error);
@@ -1109,8 +1109,8 @@ async function adminRoute() {
   if (raw === "fundraising") { renderFundraisingReport(app); return; }
   // Phase 9 (migrations/0122): the Capacity calendar, Supplies and Timesheets, each its own script loaded the first time
   // (public/admin-capacity.js, admin-supplies.js, admin-timeclock.js).
-  if (raw === "capacity" || raw === "supplies" || raw === "timesheets") {
-    const title = { capacity: "Capacity calendar", supplies: "Supplies", timesheets: "Timesheets" }[raw];
+  if (raw === "branchjobs" || raw === "capacity" || raw === "supplies" || raw === "timesheets") {
+    const title = { branchjobs:"Branch jobs", capacity: "Capacity calendar", supplies: "Supplies", timesheets: "Timesheets" }[raw];
     try { await ensureFloorPage_(raw); }
     catch (e) {
       if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
@@ -1120,7 +1120,8 @@ async function adminRoute() {
       return;
     }
     if (location.hash.replace(/^#\/?/, "") !== raw) return;
-    if (raw === "capacity") await renderCapacity(app);
+    if (raw === "branchjobs") await renderBranchJobs(app);
+    else if (raw === "capacity") await renderCapacity(app);
     else if (raw === "supplies") await renderSupplies(app);
     else await renderTimesheets(app);
     return;
@@ -2960,7 +2961,7 @@ const ADMIN_NAV_GROUPS = [
   ]},
   { label: "Production", items: [
     ["machines", "Machines"], ["maintenance", "Machine maintenance"], ["machinefiles", "Machine files"], ["hoops", "Hoops"],
-    ["threads", "Threads"], ["abortreasons", "Abort reasons"], ["capacity", "Capacity calendar"],
+    ["threads", "Threads"], ["branchjobs", "Branch jobs"], ["abortreasons", "Abort reasons"], ["capacity", "Capacity calendar"],
   ]},
   { label: "Inventory", items: [ ["inventory", "Blanks"], ["blankorder", "Blanks to order"], ["transfers", "Transfers"], ["supplies", "Supplies"] ]},
   { label: "Finance", items: [ ["expenses", "Expenses"], ["money", "Accounts & money"], ["reconcile", "Reconcile"], ["accountviewer", "Account viewer"], ["shoprate", "Shop rate"] ]},
@@ -2994,14 +2995,14 @@ const ADMIN_PAGE_FEATURE = {
   // Phase 8: the QuickBooks export is Bookkeeping's; Gift card liability follows Gift cards.
   quickbooks: "bookkeeping", giftliability: "giftCards",
   // Phase 9 (migrations/0122): the shop floor's three pages.
-  capacity: "scheduling", supplies: "supplies", timesheets: "timeClock",
+  branchjobs: "production", capacity: "scheduling", supplies: "supplies", timesheets: "timeClock",
 };
 // Names for the "turned off" page; replaced by the server's own list once Global settings has loaded it.
 let FEATURE_LABELS_ = { storefront: "Storefront", production: "Run order and production", bookkeeping: "Bookkeeping", shipping: "Shipping", designVerification: "Design approval", digital: "Digital products", quotes: "Quotes", discounts: "Discount codes", giftCards: "Gift cards", emailCampaigns: "Email campaigns", ownGarments: "Customer-supplied garments", scheduling: "Scheduling and capacity", supplies: "Supplies stock", timeClock: "Time clock" };
 function adminFeatureOn_(key){ return typeof featureOn_ !== "function" || featureOn_(key); }
 function adminPageFeature_(hash){ return ADMIN_PAGE_FEATURE[String(hash || "").replace(/^#\/?/, "").split("/")[0]] || ""; }
 function desktopPage_(hash){
-  return typeof splitEdition_ !== "undefined" && splitEdition_ === "web" && /^(runorder|runtransfer|run|transfers|inventory|blankorder|supplies|machines|machinefiles|maintenance|hoops|threads|abortreasons|capacity|expenses|money|reconcile|accountviewer|shoprate|revenue|salestax|salesby|profit|giftliability|cogs|runreport|books|quickbooks|taxpacket|quotes|timesheets|giftcards|unpaidpos|fundraising)(\/|$)/.test(String(hash).replace(/^#/,""));
+  return typeof splitEdition_ !== "undefined" && splitEdition_ === "web" && /^(runorder|runtransfer|run|transfers|inventory|blankorder|supplies|machines|machinefiles|maintenance|hoops|threads|abortreasons|branchjobs|capacity|expenses|money|reconcile|accountviewer|shoprate|revenue|salestax|salesby|profit|giftliability|cogs|runreport|books|quickbooks|taxpacket|quotes|timesheets|giftcards|unpaidpos|fundraising)(\/|$)/.test(String(hash).replace(/^#/,""));
 }
 function adminPageOn_(hash){ if (desktopPage_(hash)) return false; const f = adminPageFeature_(hash); return !adminDesktopHides_(hash) && (!f || adminFeatureOn_(f)) && decorationPageOn_(hash); }
 
@@ -3813,6 +3814,7 @@ function adminCanOpenPage_(hash){
   if (page === "quickbooks") return adminCan_("reports.quickbooks", "read");
   // Phase 9 (migrations/0122), each asked for by name too: the Capacity calendar (scheduling.plan), Supplies
   // (supplies.stock) and Timesheets (time.manage).
+  if (page === "branchjobs") return adminCan_("production.branchJobs","read");
   if (page === "capacity") return adminCan_("scheduling.plan", "read");
   if (page === "supplies") return adminCan_("supplies.stock", "read");
   if (page === "timesheets") return adminCan_("time.manage", "read");
@@ -5322,14 +5324,29 @@ async function renderOrphanImages(app){
     </div>`;
   const body = document.getElementById("orBody");
   const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
-  let list = [], scanId = "";
+  let list = [], scanId = "", pendingScan="";
+  const checkpoint="imageCleanupCheckpoint";
+  const remember=id=>{
+    try {
+      if(id) sessionStorage.setItem(checkpoint,id);
+      else sessionStorage.removeItem(checkpoint);
+    } catch { /* a private window can still continue in memory */ }
+  };
+  try { pendingScan=sessionStorage.getItem(checkpoint)||""; } catch {}
+  if(pendingScan) document.getElementById("orScan").textContent="Resume image scan";
   // Asks step after step until the server says done; `say(text)` shows how far it is. Returns the last answer.
   const steps = async (first, say) => {
     let d = await hoopApi_({ action: "findOrphanImages", ...first });
     for (;;) {
+      if(!first.recheck) {
+        pendingScan=d.done?"":d.scanId;
+        remember(d.phase==="tables"?pendingScan:"");
+        document.getElementById("orScan").textContent=pendingScan?"Resume image scan":"Scan the image store";
+      }
+      if(d.paused) throw Error(d.paused);
       for (const o of d.orphans || []) list.push(o);
       if (d.done) return d;
-      say(d.phase === "files" ? `${Number(d.scanned || 0).toLocaleString("en-US")} file${d.scanned === 1 ? "" : "s"} checked` : `table ${Math.min(d.table + 1, d.tables)} of ${d.tables}`);
+      say((d.phase === "files" ? `${Number(d.scanned || 0).toLocaleString("en-US")} file${d.scanned === 1 ? "" : "s"} checked` : `table ${Math.min(d.table + 1, d.tables)} of ${d.tables}`) + (d.remainingWrites==null?"":" · "+d.remainingWrites.toLocaleString()+" cleanup writes left today"));
       d = await hoopApi_({ action: "findOrphanImages", scanId: d.scanId });
     }
   };
@@ -5344,8 +5361,15 @@ async function renderOrphanImages(app){
     wait("");
     let d;
     const last = scanId;   // the scan this page is done with: the server clears what it kept of it
-    list = []; scanId = "";
-    try { d = await steps(last ? { replaces: last } : {}, wait); } catch (e) { body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
+    if(!pendingScan) list = [];
+    scanId = "";
+    try { d = await steps(pendingScan ? {scanId:pendingScan} : last ? { replaces: last } : {}, wait); } catch (e) {
+      if(/no longer kept/.test(e.message)) {
+        pendingScan="";
+        remember("");
+        document.getElementById("orScan").textContent="Scan the image store";
+      }
+      body.innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`; return; }
     scanId = d.scanId;
     list.sort((a, b) => String(a.key).localeCompare(String(b.key)));
     // A "-thumb" copy rides with its main image (shown as its own row only when the main is gone).
@@ -10444,6 +10468,7 @@ function ensureReceivablesPage_(){
 // (renderTimesheets(app)), each loaded the same way the first time its page is opened. The menu bar's Clock in button
 // (navClock_, below) is here, not there: it shows on every page.
 const FLOOR_PAGES_ = {
+  branchjobs: { src:"/admin-branch-jobs.js", fn:"renderBranchJobs", label:"Branch jobs" },
   capacity: { src: "/admin-capacity.js", fn: "renderCapacity", label: "Capacity calendar" },
   supplies: { src: "/admin-supplies.js", fn: "renderSupplies", label: "Supplies" },
   timesheets: { src: "/admin-timeclock.js", fn: "renderTimesheets", label: "Timesheets" },
@@ -25957,11 +25982,12 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
       <label>Show <select id="vmFilter" style="${inp}"><option value="">All</option><option value="venmo"${startFilter === "venmo" ? " selected" : ""}>Venmo</option><option value="cash">Cash</option><option value="check">Checks</option><option value="zelle">Zelle</option><option value="card"${startFilter === "card" ? " selected" : ""}>Stripe (cards)</option></select></label>
       <button class="admin-btn admin-btn-secondary admin-btn-sm" type="button" id="vmOldest">Tick oldest first until it covers the deposit</button></div>
     <div id="vmList" style="max-height:250px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;font-size:13px;">Loading…</div>
+    <div id="vmPage" role="status"></div>
     <div id="vmSum" style="font-size:13px;font-weight:600;margin:8px 0 4px;"></div>
     <div id="vmFeeRow" style="display:none;margin-bottom:6px;"><label style="font-size:12px;font-weight:600;"><span id="vmFeeLabel">Record the difference as</span><br>
       <select id="vmCat" style="${inp}">${cats.map(c => `<option value="${c.id}"${feeGuess && c.id === feeGuess.id ? " selected" : ""}>${escapeHtml(c.name)}</option>`).join("")}</select></label></div>`;
   const listEl = el.querySelector("#vmList"), sumEl = el.querySelector("#vmSum"), feeRow = el.querySelector("#vmFeeRow"), filterEl = el.querySelector("#vmFilter");
-  let pays = [];
+  let pays = [], more = {};
   const box = (p) => listEl.querySelector(`input[data-pid="${p.id}"]`), cov = (p) => listEl.querySelector(`input[data-cov="${p.id}"]`);
   // What part of a covered amount reaches the bank: a fee already recorded on a moved payment comes out proportionally; a payment already here counts whole.
   const netOf = (p, c) => p.direct ? c : (p.fee > 0 ? Math.round(c * (p.amount - p.fee) / p.amount) : c);
@@ -25976,9 +26002,10 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
     // Stripe's fee goes ON the card payments that don't have one yet (no category to pick) — unless every one already has a fee.
     const feeOnPayments = cards.length > 0 && !mixedCard && cards.some(r => r.p.fee === 0);
     const noRoom = diff > 0 && !moved.length;   // only payments already in this account: they must equal the deposit
-    const ok = sel.length > 0 && !bad.length && diff >= 0 && !noRoom && !mixedCard;
+    const ok = sel.length > 0 && sel.length <= 200 && !bad.length && diff >= 0 && !noRoom && !mixedCard;
     const noun = hasVenmo ? "Venmo fees" : cards.length ? "Stripe fees" : "difference";
     sumEl.innerHTML = !sel.length ? `<span style="color:#b03a2e;">Nothing ticked yet.</span>`
+      : sel.length > 200 ? `<span style="color:#b03a2e;">One deposit can cover up to 200 payments. You selected ${sel.length}.</span>`
       : mixedCard ? `<span style="color:#b03a2e;">A Stripe payout is its own deposit — untick the card payments or the others.</span>`
       : bad.length ? `<span style="color:#b03a2e;">Each ticked payment needs an amount from $0.01 up to what it has left.</span>`
       : diff < 0 ? `${sel.length} payment${sel.length === 1 ? "" : "s"} cover ${$(net)} — <span style="color:#b03a2e;">${$(-diff)} short of the deposit; tick more or raise an amount.</span>`
@@ -26019,7 +26046,37 @@ function rcDepositForm_(el, { cats, line, accountId, onChange }){
     applyFilter(); recalc();
   };
   onChange(false);
-  mnApi_({ action: "listCashoutPayments", accountId }).then(d => { pays = d.payments || []; paint(); }).catch(e => { listEl.textContent = e.message; });
+  const pageEl = el.querySelector("#vmPage");
+  const load = async (method = "") => {
+    pageEl.textContent = "Loading payments…";
+    try {
+      const d = await mnApi_({ action: "listCashoutPayments", accountId, method, before: more[method] });
+      const checked = new Map(pays.filter(p => box(p).checked).map(p => [p.id,cov(p).value]));
+      delete more[method];
+      Object.assign(more,d.more || {});
+      const seen = new Set(pays.map(p => p.id));
+      pays.push(...(d.payments || []).filter(p => !seen.has(p.id)));
+      pays.sort((a,b) => a.receivedAt === b.receivedAt ? b.id-a.id : a.receivedAt < b.receivedAt ? 1 : -1);
+      paint();
+      for (const p of pays) if (checked.has(p.id)) {
+        box(p).checked = true; cov(p).disabled = p.whole; cov(p).value = checked.get(p.id);
+      }
+      recalc();
+      pageEl.textContent = Object.keys(more).length ? "Older payments available. " : "";
+      for (const m of Object.keys(more)) {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "admin-btn admin-btn-secondary admin-btn-sm";
+        b.textContent = "Load older " + METHOD[m]; b.onclick = () => load(m); pageEl.appendChild(b);
+      }
+      el.querySelector("#vmOldest").textContent = Object.keys(more).length
+        ? "Tick oldest loaded payments first" : "Tick oldest first until it covers the deposit";
+    } catch (e) {
+      pageEl.textContent = e.message + " ";
+      const retry = document.createElement("button");
+      retry.type = "button"; retry.textContent = "Retry"; retry.onclick = () => load(method); pageEl.appendChild(retry);
+    }
+  };
+  load();
   filterEl.onchange = applyFilter;
   el.querySelector("#vmOldest").onclick = () => {
     const f = filterEl.value;

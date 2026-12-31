@@ -44,7 +44,7 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const DB = { prepare: (q) => { sqls.push(q); return d1.prepare(q); } };
   const oak = await lib.getBlankReadyByOrg(DB, "oak");
   ok("Oak's tee counts Elm's order too (shared stock): 10 on hand, 3 set aside, 7 ready", oak.tee[""].M === 7);
-  ok("…reading only links to Oak's blanks", sqls.some(q => /FROM product_blank_links WHERE blankId IN \(SELECT value FROM json_each/.test(q)) &&
+  ok("…reading only links to Oak's blanks", sqls.some(q => /FROM product_blank_links bl WHERE bl\.orgId = oi\.orgId AND bl\.productId = oi\.productId AND bl\.blankId IN \(SELECT value FROM json_each/.test(q)) &&
     !sqls.some(q => /FROM product_blank_links\s*$/.test(q.trim())));
   ok("Elm's counts are unchanged: 7 tees, 6 caps", (r => r.tee[""].M === 7 && r.cap[""][""] === 6)(await lib.getBlankReadyByOrg(d1, "elm")));
   sqls.length = 0;

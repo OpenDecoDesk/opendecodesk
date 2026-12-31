@@ -4,6 +4,7 @@ import {checkCapacity,capacityGuard} from "./hybridCapacity.js";
 import { stageReadinessGuard } from "./hybridReadiness.js";
 import { comparisonPage,comparePage,practiceSource } from "./hybridCompare.js";
 import { hybridHealth, clearRestoreReview } from "./hybridHealth.js";
+import {periodHold,notePeriod,reviewPeriod,followUps} from "./hybridReview.js";
 import { WEB_VERSION } from "./version.js";
 import { requireHistory, outgoingHistory, verifyHistory, recordHistory } from "./exchangeHistory.js";
 import { isDesktopEdition } from "./hostConfig.js";
@@ -436,8 +437,20 @@ export async function receive(env, pair, body, actor, guided=null) {
   // second importer fails a constraint, rolling back every row and the cursor.
   const closed = new Set((await rows(db,"SELECT month FROM closed_periods")).map(r=>r.month));
   const months = new Set();
-  const period = date => {
+  const active=pair.peer && !guided && !d.migration?.audit;
+  const hold=active && await periodHold(db,pair.cursor);
+  if(hold) {
+    check(hold.approvedBy,"Review the closed period "+hold.month+" in Website connection before retrying.");
+    report.periodReview=hold;
+    add("DELETE FROM exchange_links WHERE kind='periodReview' AND remote='current' AND revision=?",pair.cursor);
+  }
+  let blocked;
+  const period = (date,ref) => {
     const m = monthOf(date,tz);
+    if(active && closed.has(m)) {
+      if(!blocked || date<blocked.date) blocked={month:m,date,ref:ref||"Ledger entry",pending:d.changes.length,more:d.more};
+      return;
+    }
     check(/^\d{4}-\d{2}$/.test(m) && !closed.has(m), "Review the closed or invalid accounting period " + m + " before importing.");
     months.add(m);
   };
@@ -501,8 +514,8 @@ export async function receive(env, pair, body, actor, guided=null) {
       Object.assign(o,{paid:0,paidAt:null,paidForWork:0});
     }
     if (!prior) {
-      period(o.placedAt);
-      for (const date of [o.shippedAt,o.completedAt]) if (date) period(date);
+      period(o.placedAt,o.orderId);
+      for (const date of [o.shippedAt,o.completedAt]) if (date) period(date,o.orderId);
       const customerId=d.migration && o.customerId && (o.net30||o.net30HeldAt) ? await mapped("customer",o.customerId) : null;
       check(customerId!==undefined,"The Net 30 customer for order "+o.orderId+" is missing. Review the customer and order before continuing.");
       insert("orders", order+","+initial+(d.v4 ? ","+termsFields+",customerId" : "")+",source",{...o,customerId,orgId:local,source:"web"});
@@ -547,15 +560,15 @@ export async function receive(env, pair, body, actor, guided=null) {
       }
       if (!invoiceCorrections.has(o.orderId) && !same(recalculated,o,prior)) {
         check(d.items.some(i=>i.orderId===o.orderId && i.cancelDate),"Order conflict on "+o.orderId+". Review the original sale.");
-        period(o.placedAt);
+        period(o.placedAt,o.orderId);
         if (o.desktopCollection && !o.voidedAt) refreshCollections.add(o.orderId);
         const cols=recalculated+",largeOrderCents,discountNote";
         add("UPDATE orders SET "+assignments(cols)+" WHERE orderId=?",...values(cols,o),o.orderId);
       }
       if (prior.voidedAt!==o.voidedAt) {
         check(!prior.voidedAt && o.voidedAt,"Cannot undo a void on "+o.orderId);
-        period(o.placedAt);
-        period(o.voidedAt);
+        period(o.placedAt,o.orderId);
+        period(o.voidedAt,o.orderId);
         warnings.push("Voided online — review work and inventory for "+o.orderId);
       }
       existing.set(o.orderId,o);
@@ -575,8 +588,8 @@ export async function receive(env, pair, body, actor, guided=null) {
         add("UPDATE order_items SET taxRateBps=?,taxCents=? WHERE id=?",row.taxRateBps,row.taxCents,prior.id);
       if (prior.cancelDate!==i.cancelDate) {
         check(!prior.cancelDate && i.cancelDate, "Cannot undo a cancellation on "+i.orderId);
-        period(existing.get(i.orderId).placedAt);
-        period(i.cancelDate);
+        period(existing.get(i.orderId).placedAt,i.orderId);
+        period(i.cancelDate,i.orderId);
         if (collections.has(i.orderId) && !existing.get(i.orderId).voidedAt) refreshCollections.add(i.orderId);
         add("UPDATE order_items SET "+assignments(cancellation)+" WHERE id=?",...values(cancellation,i),prior.id);
         warnings.push("Line cancelled online — review work and inventory for "+i.orderId);
@@ -692,9 +705,9 @@ export async function receive(env, pair, body, actor, guided=null) {
     }
     verifyPayments.push(p);
     if (prior && same(payment,prior,p)) continue;
-    period(p.receivedAt);
+    period(p.receivedAt,p.orderId);
     if (prior) {
-      period(prior.receivedAt);
+      period(prior.receivedAt,p.orderId);
       check(same("orderId,amountCents,method,externalRef,kind",prior,p), "Conflicting payment on "+p.orderId);
       // Late fees, corrected dates and failed refunds stay on the original processor row.
       const updates = "receivedAt,feeCents,voidedAt,voidReason,shippingCents,note,reference";
@@ -740,7 +753,7 @@ export async function receive(env, pair, body, actor, guided=null) {
       check(same("amountCents,transferDate",prior,t) && (prior.fromAccountId===stripe.id)===!!t.outgoing &&
         (!prior.deletedAt || t.deletedAt), "Conflicting payout "+t.externalRef);
       if (!t.deletedAt || prior.deletedAt) continue;
-      period(t.transferDate);
+      period(t.transferDate,t.externalRef);
       const protectedSql=`SELECT 1 FROM statement_matches WHERE src IN ('transfer_in','transfer_out') AND srcId=?
         UNION ALL SELECT 1 FROM reconciliations WHERE accountId IN (?,?) AND month=?`;
       const args=[prior.id,prior.fromAccountId,prior.toAccountId,t.transferDate.slice(0,7)];
@@ -751,7 +764,7 @@ export async function receive(env, pair, body, actor, guided=null) {
       continue;
     }
     if (t.deletedAt) continue;
-    period(t.transferDate);
+    period(t.transferDate,t.externalRef);
     const bank = (await getMoneyDefaults(db)).payoutAccountId;
     check(bank!==stripe.id && !!await db.prepare("SELECT 1 FROM accounts WHERE id=? AND active=1").bind(bank).first(), "Choose an active payout account.");
     add("INSERT INTO account_transfers(transferDate,fromAccountId,toAccountId,amountCents,note,externalRef,createdAt,updatedAt) VALUES(?,?,?,?,?,?,?,?)",
@@ -783,6 +796,13 @@ export async function receive(env, pair, body, actor, guided=null) {
       warnings.push("Gift card review needed on "+r.orderId);
     }
   }
+  if(blocked) {
+    if(body.op==="sync" || body.confirm===d.packageId) await notePeriod(db,pair,blocked);
+    check(false,"Sync stopped at "+blocked.ref+" in closed period "+blocked.month+". "+
+      blocked.pending+" changes on this page are waiting. Review Website connection. No records were imported.");
+  }
+  if(active) add(`UPDATE exchange_pair SET applying=-1 WHERE EXISTS(
+    SELECT 1 FROM exchange_links WHERE kind='periodReview' AND remote='current' AND revision=?)`,pair.cursor);
   report.accountMappings = [...destinations];
   report.warnings = warnings;
   if (body.op==="preview") return { summary:report };
@@ -843,9 +863,12 @@ export async function exchange(env,body,actor) {
     const receipts = desktop ? await rows(db,"SELECT * FROM exchange_receipts ORDER BY throughSeq DESC LIMIT 10") : [];
     const requests=desktop ? await rows(db,"SELECT * FROM exchange_requests WHERE reviewedAt IS NULL ORDER BY createdAt LIMIT 50") : [];
     const {acknowledged,remoteUrl,minutes,lastSync,revoked}=pair;
-    return { side, paired:true, deferred, health:await hybridHealth(db,pair), guided:!!pair.guided, expectedReopen:pair.expectedReopen, historyWarning:pair.historyWarning, stockRecovery:pair.stockRecovery, migrating:!!migration?.n&&!migration.complete,verified:!!migration?.complete, staged:!!pair.staged, exported:!!pair.exported, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
+    const pendingContacts=desktop && (await db.prepare("SELECT COUNT(*) n FROM exchange_links WHERE kind='customerFollowUp' AND json_extract(local,'$.disposition')='open'").first()).n;
+    return { side, paired:true, deferred, pendingContacts, health:await hybridHealth(db,pair), guided:!!pair.guided, expectedReopen:pair.expectedReopen, historyWarning:pair.historyWarning, stockRecovery:pair.stockRecovery, migrating:!!migration?.n&&!migration.complete,verified:!!migration?.complete, staged:!!pair.staged, exported:!!pair.exported, acknowledged,remoteUrl,minutes,lastSync,revoked,requests,request, code:await fingerprint(pair.publicKey), pinned:!!pair.peer, cursor:pair.cursor, receipts };
   }
   check(pair,"Pair these installations first.");
+  if(desktop && body.op==="reviewPeriod") return reviewPeriod(db,pair,body,actor);
+  if(desktop && ["followUps","updateFollowUp"].includes(body.op)) return followUps(db,body,actor);
   if (desktop && body.op==="resumeAfterRestore") {
     check(body.confirm===true,"Review this restored workspace first.");
     await clearRestoreReview(db,body.restoredAt);

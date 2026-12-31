@@ -1,6 +1,6 @@
 // Desktop only. The saved server phase is the authority after every restart
 // or lost reply. The renderer never remembers an approval or a cutover.
-async function renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,compareRecords,openManual}) {
+async function renderHybridGuide_({node,button,field,ask,page,app,state,status,metrics,archiveReport,compareRecords,openManual}) {
   const native=window.oddDesktop?.hybridWorkspace;
   if(!native) return false;
   const info=state.paired ? await ask("guideStatus") : {};
@@ -266,6 +266,7 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
     const minutes=Math.max(1,Math.ceil(r.estimatedPauseMs/60000));
     node("p","Backups and records checked. This computer will manage production, inventory and payments.");
     node("p","Online ordering will pause for about "+count(minutes,"minute")+" and reopen after verification.");
+    archiveReport?.(r.archive,panel);
     if(r.links?.length) node("strong",count(r.links.length,"quote or proof link")+" will expire. Contact those customers directly.");
     const details=node("details");
     node("summary","View details",details);

@@ -1,6 +1,7 @@
 // Version 4 cutover. Only allow-listed fields travel. Never import credentials,
 // customer-facing proof / quote tokens, or SQL supplied by the other installation.
 import {balanceReceivedSql_,monthOf,getTerms, termsZone_, getMoneyDefaults} from "./db.js";
+import {archiveInventory,affectedLinks,addFollowUps} from "./hybridReview.js";
 const check=(ok,message)=>{ if(!ok) throw Object.assign(new Error(message),{exchange:true}); };
 const rows=async(db,q,...args)=>(await db.prepare(q).bind(...args).all()).results;
 const list="SELECT value FROM json_each(?)";
@@ -166,6 +167,8 @@ export async function migrationPage(db,refs,ids) {
   }
   if(refs("manifest").length) {
     m.audit=await assessment(db);
+    m.audit.archive=await archiveInventory(db);
+    m.audit.followUps=await rows(db,affectedLinks);
     const a=m.audit;
     a.customers=await rows(db,`SELECT id,name,company,email FROM customers WHERE email<>'' AND id IN (${customerScope})`);
     a.ids=(await rows(db,"SELECT orderId FROM orders WHERE isTest=0")).map(o=>o.orderId);
@@ -247,6 +250,8 @@ export async function importMigration(ctx) {
   const {db,m,add,insert,link,mapped,report,warnings,body,period}=ctx;
   const a=m.audit;
   if(a) {
+    report.archive=a.archive;
+    if(add && !ctx.practice) addFollowUps(add,a.followUps);
     const conflicts=[...(a.conflicts || [])];
     const mismatches=await rows(db,`SELECT json_extract(j.value,'$.id') id FROM json_each(?) j
       JOIN customers c ON c.email=json_extract(j.value,'$.email') AND c.mergedIntoId IS NULL

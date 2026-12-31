@@ -341,7 +341,7 @@ keeps everything.
 
 ## Backups
 
-There is no cloud copy. **File → Back up…** asks for a folder (a USB drive, a synced folder) and
+There is no cloud copy. **File → Back up…** asks for a private folder outside the data folder and
 copies everything into `OpenDecoDesk backup <date and time>` there: the database, pictures, receipts
 and design files. The program closes the database for the few seconds this takes. If the copy
 can't finish (the disk is full, the drive was pulled out), it says the backup was not made and
@@ -373,9 +373,7 @@ letters and digits, the same for every backup until the program gets another key
 - On the other computer, choose **File → Restore a backup…**. It asks for the key, and you then sign in
   with your usual password. Vendor logins come back too. The Shippo key, the mailbox and No login
   required don't: set them again in Global settings.
-- The key you typed is that program's recovery key from then on. The backups it made earlier still
-  open on that computer without a key. On another computer they need the key it had until then: the
-  restore window shows it, so write it down.
+- The key you typed is that program's recovery key from then on. Keep the previous key for earlier encrypted backups. The restore window shows it so you can write it down.
 - **New key…**, in the same window as the key, makes another one, for when somebody has the key who
   shouldn't. Backups made from then on need the new key. The ones already made keep the old one, so
   whoever has that key and one of those backups can still open it.
@@ -386,9 +384,22 @@ letters and digits, the same for every backup until the program gets another key
   Make a new one.
 - If `recovery.json` in a backup is damaged, the program refuses that backup and says what you can do.
 
-Each backup carries those secrets in `recovery.json`, locked with the key (AES-256-GCM, with the key
-stretched by scrypt). The rest of a backup is not encrypted: anyone who has it can read the orders and
-customers in it with the right tools, so keep it somewhere safe.
+The sign-in secrets are locked with the key (AES-256-GCM).
+New manual and daily backups encrypt the database and all files with AES-256-GCM using a
+key derived with scrypt. The encrypted inventory in `recovery.json` records file names, lengths
+and SHA-256 digests. Keep the entire directory. The app verifies every file before publishing
+a backup and before replacing live data during restore. The folder date, number of files and
+their lengths remain visible. Someone with the recovery key and backup can read all the data.
+
+Older copies and internal rollback folders in the data directory contain readable business
+data. The restore window warns you when the complete attachment history cannot be proved.
+Use disk encryption and private storage. Make an encrypted backup before moving data off the
+computer. Test it on a spare computer offline with the key. Keep that copy disconnected until
+you have checked the latest sync receipts.
+
+If you lose a copy, rotate the recovery key and make a fresh backup. If the old key or device
+might also be lost, retire the paired device on the website before reconnecting a replacement.
+Rotate supplier credentials and review access. Changing the key cannot erase existing copies.
 
 A newer version of the program updates the database on its first start (the same migrations as a
 cloud install, `desktop/migrate.js`), and copies it to `backups/before-update-…` first. Each of

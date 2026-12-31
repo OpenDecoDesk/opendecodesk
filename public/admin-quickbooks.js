@@ -172,9 +172,26 @@
       try {
         const d = await adminApi_({ action: "getQuickBooksExport", dateFrom: view.from, dateTo: view.to, format: view.format, parts });
         if (!stillOn(root)) return;
+        const prior = d?.receipt?.previous;
+        if (prior) {
+          const exact = prior.exportId === d.receipt.exportId;
+          const question = exact ? "These files were already generated." :
+            "Another export covers some of these records (" + prior.dateFrom + " to " + prior.dateTo + ").";
+          const proceed = await askConfirm_(question + "\n\nCheck QuickBooks first. Importing the same transactions again can duplicate entries.",
+            { confirmLabel:"Save another copy" });
+          if (!stillOn(root)) return;
+          if (!proceed) { $("#qbDownloadNote").textContent = "Download cancelled."; return; }
+        }
         lastFiles = (d && Array.isArray(d.files) ? d.files : []).filter(f => f && f.filename);
         if (d && d.summary) { summary = d.summary; drawSummary(); }
         drawFiles(lastFiles);
+        if (lastFiles.length && d?.receipt?.exportId) {
+          const note = document.createElement("p");
+          note.className = "cust-note";
+          note.textContent = "Export ID " + d.receipt.exportId.slice(0,16) + " · Record this ID when you import. Only import once.";
+          note.title = d.receipt.exportId;
+          $("#qbFiles").appendChild(note);
+        }
         // One after another: a browser saves only the first of several downloads started in the same moment.
         lastFiles.forEach((f, i) => setTimeout(() => downloadText_(f.filename, f.text, f.mime), i * 400));
         $("#qbDownloadNote").textContent = "";

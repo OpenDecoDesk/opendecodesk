@@ -3738,6 +3738,16 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     }
     const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
+    if (body.dataset != null) {
+      let page;
+      try { page = await accountantPage_(env.DB, { ...body, dateFrom, dateTo }, fromIso, toIso); }
+      catch (e) {
+        if (!/^(Choose sales lines|The reporting period|The From date)/.test(e.message)) throw e;
+        return jsonResponse({ status:"error",message:e.message },400);
+      }
+      if (!body.cursor) audit({ orgId:null,orderId:null,action:"report.accountant_export",detail:{dateFrom,dateTo,dataset:body.dataset} });
+      return jsonResponse({ status:"ok", dateFrom, dateTo, ...page });
+    }
     const data = await getAccountantExport(env.DB, fromIso, toIso);
     audit({ orgId: null, orderId: null, action: "report.accountant_export", detail: { dateFrom, dateTo } });
     return jsonResponse({ status: "ok", dateFrom, dateTo, ...data });
@@ -4023,8 +4033,10 @@ async function handleOrdersPost_(context, listBefore = null) {
       console.error("QuickBooks export failed:", e);
       return jsonResponse({ status: "error", message: String((e && e.message) || "The QuickBooks file couldn't be made.").slice(0, 300) }, 409);
     }
-    audit({ orgId: null, orderId: null, action: "report.quickbooks_export", detail: { format, parts, dateFrom: range.dateFrom, dateTo: range.dateTo } });
-    return jsonResponse({ status: "ok", dateFrom: range.dateFrom, dateTo: range.dateTo, format, parts, files: built.files, summary: built.summary });
+    const detail = { format, parts, dateFrom:range.dateFrom, dateTo:range.dateTo };
+    const receipt = await qbExportReceipt_(env.DB,built.files,detail);
+    audit({ orgId:null, orderId:null, action:"report.quickbooks_export", detail:{ ...detail,exportId:receipt.exportId,empty:!built.files.length } });
+    return jsonResponse({ status:"ok", ...detail, files:built.files, summary:built.summary, receipt });
   }
 
   // ---- setOrgFundraiser — a shop's fundraiser, or none (fundraiser: null) ----
@@ -13228,6 +13240,79 @@ async function handleOrdersPost_(context, listBefore = null) {
   return jsonResponse(placed.taxMode === "exclusive"
     ? { status: "ok", taxMode: "exclusive", salesTax: placed.salesTax, total: placed.total, checkoutToken, emailOn, ...withCode }
     : { status: "ok", checkoutToken, emailOn, ...withCode });
+}
+
+// The CSV viewer needs only one bounded dataset, not the full annual tax
+// packet. Freeze insertions by ID and stop on a changed closing boundary.
+// Existing records in open periods may still change until books are closed.
+export async function accountantPage_(db, body, fromIso, toIso) {
+  const sales = body.dataset === "sales", cursor = body.cursor;
+  if (!sales && body.dataset !== "ledger") throw Error("Choose sales lines or payments.");
+  const dates = [body.dateFrom,body.dateTo];
+  if (dates[0] > dates[1]) throw Error("The From date is after the To date.");
+  const periods = (await db.prepare("SELECT month,closedAt FROM closed_periods WHERE month BETWEEN ? AND ? ORDER BY month")
+    .bind(...dates.map(d=>d.slice(0,7))).all()).results;
+  const scope = JSON.stringify([body.dataset,fromIso,toIso,periods]);
+  if (cursor && (cursor.scope !== scope || !Number.isSafeInteger(cursor.end) || !Number.isSafeInteger(cursor.id) ||
+      typeof cursor.date !== "string" || cursor.date < fromIso || cursor.date > toIso ||
+      (sales && typeof cursor.order !== "string"))) throw Error("The reporting period changed. Start the export again.");
+  const end = cursor ? cursor.end : (await db.prepare("SELECT COALESCE(MAX(id),0) AS id FROM " +
+    (sales ? "order_items" : "order_payments")).first()).id;
+  const args = [cursor?.date || fromIso,toIso,end];
+  if (cursor) args.push(cursor.date,...(sales?[cursor.order]:[]),cursor.id);
+  const sql = sales ? `
+    SELECT o.placedAt AS date,o.orderId,o.orgId,o.customerName AS customer,o.paymentMethod,
+      i.id AS rowKey,i.name AS product,i.productId,i.size,i.qty,
+      (i.lineTotalCents+CASE WHEN o.taxMode='exclusive' THEN i.taxCents ELSE 0 END)/100.0 AS gross,
+      i.taxCents/100.0 AS tax,(i.lineTotalCents-CASE WHEN o.taxMode='exclusive' THEN 0 ELSE i.taxCents END)/100.0 AS net,
+      o.taxMode,i.taxRateBps/100.0 AS taxRate,o.taxExempt,COALESCE(o.shipState,'') AS shipState,
+      i.cogsCents/100.0 AS cogs,COALESCE(i.cogsSource,'') AS cogsSource,COALESCE(substr(i.cancelDate,1,10),'') AS cancelled,
+      CASE WHEN o.voidedAt IS NOT NULL THEN 'void' WHEN o.isTest THEN 'test' ELSE '' END AS status
+    FROM orders o CROSS JOIN order_items i ON i.orderId=o.orderId
+    WHERE o.placedAt BETWEEN ? AND ? AND i.id<=? AND i.productId<>'__giftcard__'
+      ${cursor?"AND (o.placedAt,o.orderId,i.id)>(?,?,?)":""}
+    ORDER BY o.placedAt,o.orderId,i.id LIMIT 501` : `
+    SELECT p.receivedAt AS date,p.orderId,o.orgId,p.kind,p.method,p.id AS rowKey,
+      p.reference,p.amountCents/100.0 AS amount,p.feeCents/100.0 AS fee,p.note,p.externalRef AS stripeRef,
+      CASE WHEN p.voidedAt IS NOT NULL THEN 'void' WHEN o.voidedAt IS NOT NULL THEN 'order void'
+        WHEN o.isTest THEN 'test' ELSE '' END AS status,p.giftCardId IS NOT NULL AS giftCard
+    FROM order_payments p CROSS JOIN orders o ON o.orderId=p.orderId
+    WHERE p.receivedAt BETWEEN ? AND ? AND p.id<=?
+      ${cursor?"AND (p.receivedAt,p.id)>(?,?)":""}
+    ORDER BY p.receivedAt,p.id LIMIT 501`;
+  const {results} = await db.prepare(sql).bind(...args).all();
+  const more = results.length > 500;
+  if (more) results.pop();
+  const last = results.at(-1);
+  const next = more ? {scope,end,id:last.rowKey,date:last.date,...(sales?{order:last.orderId}:{})} : null;
+  for (const r of results) {
+    delete r.rowKey;
+    if (sales) r.taxExempt = !!r.taxExempt;
+    else if (r.giftCard) r.giftCard = true;
+    else delete r.giftCard;
+  }
+  return { [body.dataset]:results, next };
+}
+
+// An export receipt identifies the exact generated files. Look for overlap
+// across formats and users, including receipts issued before IDs existed.
+// The log records file creation, never a claim that QuickBooks posted them.
+export async function qbExportReceipt_(db, files, detail) {
+  const digest = async text => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,"0")).join("");
+  const hashes = [];
+  for (const f of files) hashes.push([f.filename,await digest(f.text)]);
+  const exportId = await digest(JSON.stringify([detail.format,detail.parts,detail.dateFrom,detail.dateTo,hashes]));
+  if (!files.length) return { exportId, previous:null };
+  const previous = await db.prepare(`
+    SELECT createdAt,json_extract(detail,'$.dateFrom') AS dateFrom,json_extract(detail,'$.dateTo') AS dateTo,
+      json_extract(detail,'$.exportId') AS exportId
+    FROM audit_log
+    WHERE action='report.quickbooks_export' AND json_valid(detail) AND COALESCE(json_extract(detail,'$.empty'),0)=0
+      AND json_extract(detail,'$.dateFrom')<=? AND json_extract(detail,'$.dateTo')>=?
+      AND EXISTS (SELECT 1 FROM json_each(detail,'$.parts') WHERE value IN (SELECT value FROM json_each(?)))
+    ORDER BY createdAt DESC LIMIT 1`).bind(detail.dateTo,detail.dateFrom,JSON.stringify(detail.parts)).first();
+  return {exportId,previous};
 }
 
 export async function onRequestGet() {

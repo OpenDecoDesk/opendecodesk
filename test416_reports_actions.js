@@ -461,7 +461,7 @@ const WHO = { admin: "Admin", manager: "Manager", staff: "Back office", producti
     ok("…with the summary, and the range", r.body.dateFrom === "2026-03-01" && r.body.dateTo === "2026-03-31" && same(r.body.summary, L.qbSummary({ ...data, ...MARCH })));
     const a = audits(d1, "report.quickbooks_export").pop();
     ok("audited report.quickbooks_export with the format, parts and range, by Back office, for no shop and no order",
-      same(a.detail, { format: "online", parts: ["sales", "payments", "expenses", "deposits"], dateFrom: "2026-03-01", dateTo: "2026-03-31" }) &&
+      !!r.body.receipt && /^[0-9a-f]{64}$/.test(r.body.receipt.exportId) && same(a.detail, { format: "online", parts: ["sales", "payments", "expenses", "deposits"], dateFrom: "2026-03-01", dateTo: "2026-03-31", exportId:r.body.receipt.exportId, empty:false }) &&
       a.actor === "staff@example.test" && a.orgId === null && a.orderId === null);
 
     r = await call({ action: "getQuickBooksExport", ...MARCH, format: "desktop" });

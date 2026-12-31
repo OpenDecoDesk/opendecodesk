@@ -27854,6 +27854,7 @@ async function renderBooks(app){
         <button type="button" class="admin-btn" data-exp="reconciliations">Reconciliations</button>
         <button type="button" class="admin-btn" data-exp="inventoryGroups" title="Blanks for sale, blanks for testing / shop use, finished stock, transfer sheets and what is used on orders not sold yet — beginning and ending value">Inventory by group</button>
       </div>
+      <p class="cust-note">Sales and ledger files hold up to 5,000 rows each. Close months first for stable figures. Keep this page open for the next part.</p>
       <div id="expStatus" role="status" style="font-size:13px;color:#555;margin-top:10px;min-height:18px;"></div>
     </div>`;
 
@@ -27919,16 +27920,48 @@ async function renderBooks(app){
       ["vendorChargedTax","Sales tax charged"],["useTax","Use tax due"],["paidFrom","Paid from"],
       ["receipt","Receipt on file"],["status","Status"]],
   };
-  document.querySelectorAll("[data-exp]").forEach(b => b.onclick = async () => {
-    const kind = b.dataset.exp, from = document.getElementById("expFrom").value, to = document.getElementById("expTo").value;
+  let task = null, running = false;
+  async function part() {
+    if (running || !task) return;
     const status = document.getElementById("expStatus");
+    const {kind,from,to} = task;
+    const retry = (label) => {
+      const button = document.createElement("button");
+      button.type = "button"; button.className = "admin-btn"; button.textContent = label;
+      button.onclick = part; status.append(" ",button);
+    };
+    running = true;
     status.textContent = "Preparing…";
     try {
-      const d = await post({ action: "getAccountantExport", dateFrom: from, dateTo: to });
-      const rows = d[kind] || [];
-      downloadCsv_(`odd-${kind}-${from}-to-${to}.csv`, rows, COLUMNS[kind]);
-      status.textContent = `Downloaded ${rows.length} row${rows.length === 1 ? "" : "s"}.`;
-    } catch (e) { status.textContent = e.message; }
+      const paged = kind === "sales" || kind === "ledger";
+      let cursor = task.cursor;
+      const rows = [];
+      do {
+        const d = await post({ action:"getAccountantExport", dateFrom:from, dateTo:to, ...(paged ? {dataset:kind,cursor} : {}) });
+        if (!status.isConnected) return;
+        rows.push(...(d[kind] || []));
+        cursor = d.next;
+        status.textContent = "Preparing " + kind + " · " + (task.count + rows.length) + " rows";
+      } while (cursor && rows.length < 5000);
+      const suffix = task.part > 1 || cursor ? "-part-" + String(task.part).padStart(3,"0") : "";
+      downloadCsv_(`odd-${kind}-${from}-to-${to}${suffix}.csv`, rows, COLUMNS[kind]);
+      task.count += rows.length;
+      status.textContent = `Downloaded ${task.count} row${task.count === 1 ? "" : "s"}.`;
+      if (cursor) {
+        task.cursor = cursor;
+        task.part++;
+        retry("Download part " + task.part);
+      } else task = null;
+    } catch (e) {
+      status.textContent = e.message;
+      retry("Retry part " + task.part);
+    } finally { running = false; }
+  }
+  document.querySelectorAll("[data-exp]").forEach(b => b.onclick = () => {
+    if (running) return;
+    task = { kind:b.dataset.exp, from:document.getElementById("expFrom").value,
+      to:document.getElementById("expTo").value, part:1, count:0 };
+    return part();
   });
 }
 

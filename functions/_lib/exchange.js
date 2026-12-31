@@ -1,3 +1,4 @@
+import {checkCapacity,capacityGuard} from "./hybridCapacity.js";
 // One workspace, all shops, one currency (USD). This is an application-level
 // transfer. Never import executable SQL, sessions or integration credentials.
 import { stageReadinessGuard } from "./hybridReadiness.js";
@@ -7,7 +8,8 @@ import { WEB_VERSION } from "./version.js";
 import { requireHistory, outgoingHistory, verifyHistory, recordHistory } from "./exchangeHistory.js";
 import { isDesktopEdition } from "./hostConfig.js";
 import {assessment,sourceConflicts,guardStage,reconcile,beforeSales,afterSales,migrationPage,deferPracticeOrders,importMigration,importProofs,termsFields,stockFields} from "./exchangeMigration.js";
-import { soldGiftCard_, giftCardTakeBackStmts_, getTerms, reserveHybridStock, getFinishedSetAside, redeemGiftCard, isMonthClosed, orderMonth, orderAmounts, accountIdForMethod, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
+import {accountKey,methodType,methodLabel} from "./exchangeMigration.js";
+import { soldGiftCard_, giftCardTakeBackStmts_, getTerms, reserveHybridStock, getFinishedSetAside, redeemGiftCard, isMonthClosed, orderMonth, orderAmounts, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
 
 // Older readers would silently discard the checkpoints. Keep the existing
 // pairing keys and the independent gift-request format across this upgrade.
@@ -62,7 +64,7 @@ const liveGrant=`EXISTS(SELECT 1 FROM exchange_links WHERE kind='guidedApproval'
 function grantGuard(db,id) {
   return db.prepare(`UPDATE exchange_stage SET exported=NULL WHERE id=1 AND NOT ${liveGrant}`).bind(id,Date.now());
 }
-export async function setupPair(db, desktop, body, guided=null) {
+export async function setupPair(db, desktop, body, guided=null, env=null) {
   check(body.confirm === true, "Back up both installations and confirm the ownership change.");
   const planning=!desktop && body.op==="plan";
   const stage=!desktop && (body.op==="stage" || planning);
@@ -73,6 +75,7 @@ export async function setupPair(db, desktop, body, guided=null) {
     check(/^[0-9a-f-]{36}$/.test(workspace) &&
       body.code === await fingerprint(request.publicKey), "Check the desktop pairing file and compare its code on the desktop.");
     await load(request.publicKey, wrap, "encrypt");
+    await checkCapacity(db,env,!stage);
     if(stage) {
       check(request.migration===4,"Update desktop and prepare a new migration file.");
       check(planning || body.followUp===true,"Confirm manual follow-up for open quotes and proofs.");
@@ -121,6 +124,7 @@ export async function setupPair(db, desktop, body, guided=null) {
     .bind(JSON.stringify({...guided,workspace,side:"web",privateKey:secret,publicKey,peer:request.publicKey,channel:channelKey,
       cursor:0,acknowledged:0,stock:!!body.stock,gifts:!!body.gifts}),now())] : [db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,?,?,?,?,?,?)")
     .bind(desktop ? "desktop" : "web", workspace, secret, publicKey, desktop ? null : request.publicKey, channelKey)];
+  if(!desktop) statements.unshift(...capacityGuard(db,env,!stage));
   if(stage) statements.push(guardStage(db));
   if(guided) statements.push(grantGuard(db,guided.guided),stageReadinessGuard(db,body.expected));
   if(!desktop) statements.push(db.prepare("INSERT OR IGNORE INTO exchange_links(kind,remote,local,revision) VALUES('hybridHealth','paired',?,0)").bind(now()));
@@ -149,11 +153,46 @@ export async function setupPair(db, desktop, body, guided=null) {
     "SELECT 'shop',orgId FROM orgs",
     "SELECT 'product',json_array(orgId,productId) FROM products",
     "SELECT 'artwork',CAST(fileId AS TEXT) FROM exchange_extra_files",
-    "SELECT 'order',orderId FROM orders WHERE isTest=0",
+    stage ? seedOrderPacks(db) : "SELECT 'order',orderId FROM orders WHERE isTest=0",
     "SELECT 'payout',externalRef FROM account_transfers WHERE externalRef<>''",
     ...(stage?afterSales:[])
-  ]) statements.push(db.prepare("INSERT INTO exchange_feed(kind,ref) " + select));
-  await db.batch(statements);
+  ]) statements.push(typeof select==="string" ? db.prepare("INSERT INTO exchange_feed(kind,ref) " + select) : select);
+  try { await db.batch(statements); }
+  catch(error) {
+    // Surface the same actionable explanation after a capacity race.
+    if(!desktop && /NOT NULL constraint failed: exchange_links.local/.test(error.message))
+      await checkCapacity(db,env,!stage);
+    throw error;
+  }
+}
+
+// Staged sales are frozen. Persist their exact IDs in groups of 64, reserving
+// one sequence per order. The last sequence indexes the pack so an interrupted
+// desktop can resume even mid-pack with a different page size. Live triggers
+// and quick pairing continue to use individual mutable rows.
+export function seedOrderPacks(db) {
+  return db.prepare(`INSERT INTO exchange_feed(seq,kind,ref)
+    SELECT (SELECT COALESCE(MAX(seq),0) FROM exchange_feed)+MAX(n),'orderPack',json_group_array(orderId)
+    FROM (SELECT orderId,ROW_NUMBER() OVER (ORDER BY rowid) n FROM orders WHERE isTest=0)
+    GROUP BY (n-1)/64`);
+}
+export async function feedPage(db,after,limit) {
+  const page=await rows(db,"SELECT * FROM exchange_feed WHERE seq>? ORDER BY seq LIMIT ?",after,limit);
+  if(page[0]?.kind!=="orderPack") return page;
+  const result=[];
+  for(const row of page) {
+    if(row.kind!=="orderPack") {
+      result.push(row);
+      break;
+    }
+    const ids=JSON.parse(row.ref);
+    let seq=row.seq-ids.length;
+    for(const ref of ids) {
+      if(++seq>after) result.push({seq,kind:"order",ref});
+      if(result.length===limit) return result;
+    }
+  }
+  return result;
 }
 
 async function seal(pair, data, attachment) {
@@ -221,7 +260,7 @@ const links = "SELECT value FROM json_each(?)";
 export async function makePackage(env, pair, body) {
   const db = env.DB, after = body.after, size = body.size ?? 25;
   check(Number.isSafeInteger(after) && after >= 0 && Number.isInteger(size) && size >= 1 && size <= 50, "Check the desktop position and choose 1–50 records.");
-  const changes = pair.trial ? pair.changes.slice(0,size+1) : await rows(db, "SELECT * FROM exchange_feed WHERE seq>? ORDER BY seq LIMIT ?", after, size + 1);
+  const changes = pair.trial ? pair.changes.slice(0,size+1) : await feedPage(db,after,size+1);
   if (!changes.length && after) await outgoingHistory(db,pair,after,after);
   check(changes.length, "No newer records at this position.");
   // Group consecutive artwork records within the same size budget. Keep
@@ -241,12 +280,15 @@ export async function makePackage(env, pair, body) {
   const byOrder = " WHERE orderId IN (" + links + ")";
   data.requests = await rows(db,"SELECT requestId,orderId,message,createdAt FROM exchange_requests WHERE requestId IN ("+links+")", JSON.stringify(refs("request")));
   const extended=pair.staged || !!await db.prepare("SELECT 1 FROM exchange_links WHERE kind='migration' AND remote='web'").first();
-  data.orders = await rows(db, "SELECT " + termsFields + "," + (extended ? "customerId," : "") + order + "," + initial + "," + (pair.trial ? trialCollection : collectionColumn) + " FROM orders" + byOrder + " AND isTest=0", ids);
+  data.orders = await rows(db, "SELECT " + termsFields + "," + (extended ? "customerId," : "") + order + "," + initial + "," + (pair.trial ? trialCollection : collectionColumn) + " FROM orders" + byOrder + " AND +isTest=0", ids);
   // Quick pairs also need the PO and pending hold.
   if (extended || data.orders.some(o => o.paymentMethod === "Net 30" && o.desktopCollection)) data.v4=true;
   else for (const o of data.orders) for (const field of fields(termsFields)) delete o[field];
   // Filter dependent rows through the exported non-test headers as well.
   ids = JSON.stringify(data.orders.map(o=>o.orderId));
+  // Identify pre-existing invoiced orders without exporting the customer token.
+  if(!pair.staged && data.orders.length) data.invoiced=(await rows(db,
+    "SELECT orderId FROM order_invoices"+byOrder,ids)).map(row=>row.orderId);
   if(extended && !pair.staged) data.giftRequests=await rows(db,
     `SELECT remote AS orderId,local AS sealed FROM exchange_links WHERE kind='giftRequest' AND remote IN (${links})`,ids);
   if(pair.staged) {
@@ -325,7 +367,9 @@ export async function makePackage(env, pair, body) {
     delete f.fileKey;
   }
   // If a selected row moved during the reads, do not issue a torn order.
-  const again = pair.trial ? changes : await rows(db, "SELECT seq FROM exchange_feed WHERE seq>? AND seq<=? ORDER BY seq", after, through);
+  const again = pair.trial ? changes : pair.staged && changes[0].kind==="order"
+    ? (await feedPage(db,after,changes.length)).filter((c,i)=>c.seq===changes[i].seq && c.ref===changes[i].ref && c.kind==="order")
+    : await rows(db, "SELECT seq FROM exchange_feed WHERE seq>? AND seq<=? ORDER BY seq", after, through);
   check(again.length === changes.length, "Records changed during export. Try again.");
   data.history=pair.trial ? {start:pair.start,end:crypto.randomUUID(),seen:null,cursor:0,overlap:[]} : await outgoingHistory(db,pair,after,through);
   data.totals = totals(data);
@@ -433,7 +477,7 @@ export async function receive(env, pair, body, actor, guided=null) {
     add(`INSERT INTO products(${productCols}) VALUES(${placeholders(productCols)}) ON CONFLICT(orgId,productId) DO UPDATE SET ${fields(mutable).map(k=>k+"=excluded."+k).join(",")}`,
       ...values(productCols,{...p,orgId:shops.get(p.orgId),globalSource,globalFamily:p.globalFamily ?? null}));
   }
-  const existing = new Map();
+  const existing = new Map(), invoiceCorrections = new Set();
   report.newOrders = 0;
   report.newPayments = 0;
   report.newPayouts = 0;
@@ -467,8 +511,31 @@ export async function receive(env, pair, body, actor, guided=null) {
       if (!d.migration && o.desktopCollection && historicalOrders.has(o.orderId) && !o.voidedAt) refreshCollections.add(o.orderId);
       report.newOrders++;
     } else {
-      check(await mapped("order",o.orderId) === o.orderId && prior.orgId===local &&
-        same(fixedOrder,prior,{...o,orgId:local}), "Order conflict on " + o.orderId + ". Review the original sale.");
+      const conflict="Order conflict on " + o.orderId + ". Review the original sale.";
+      check(await mapped("order",o.orderId) === o.orderId && prior.orgId===local,conflict);
+      const cancelled=d.items.some(i=>i.orderId===o.orderId && i.cancelDate);
+      // An invoice could change before both installations were updated.
+      // Only accept reviewed corrections from a newly signed web export,
+      // with identical customer, line identities and collection authority.
+      const invoiced=!d.migration && !o.desktopCollection && !prior.desktopCollection &&
+        Array.isArray(d.invoiced) && d.invoiced.includes(o.orderId);
+      if(!same(fixedOrder,prior,{...o,orgId:local}) ||
+          (!same(recalculated,o,prior) && !cancelled) ||
+          (invoiced && prior.shippingMethod!==o.shippingMethod)) {
+        const stable="orderId,customerName,contact,paymentMethod,placedAt,taxExempt,taxMode,rushFeeCents,subtotalCents";
+        check(invoiced && same(stable,prior,o),conflict);
+        check(body.op==="preview" || (body.op==="import" && body.reviewInvoice===d.packageId),
+          "Invoice changed on "+o.orderId+". Pause sync and preview a fresh web package in Manual file exchange. Compare the invoice and confirm before resuming.");
+        period(o.placedAt);
+        for(const date of [prior.shippedAt,prior.completedAt]) if(date) period(date);
+        invoiceCorrections.add(o.orderId);
+        report.invoiceCorrections=[...invoiceCorrections];
+        warnings.push("Review invoice "+o.orderId+" — "+(prior.shippingMethod||"no delivery method")+" → "+
+          (o.shippingMethod||"no delivery method")+", total $"+(prior.totalCents/100).toFixed(2)+" → $"+(o.totalCents/100).toFixed(2)+
+          (prior.shippingAddress!==o.shippingAddress?". Delivery address changed.":""));
+        const cols="shippingCostCents,shippingAddress,shippingMethod,totalWeightOz,taxRateBps,rushFeeTaxCents,discountNote,"+recalculated;
+        add("UPDATE orders SET "+assignments(cols)+" WHERE orderId=?",...values(cols,o),o.orderId);
+      }
       if (!!o.desktopCollection !== !!prior.desktopCollection) {
         // Repair only a missing link on the same signed sale, never reassign an
         // existing ledger or let an older snapshot take collection back.
@@ -478,7 +545,7 @@ export async function receive(env, pair, body, actor, guided=null) {
         link("collection",o.orderId,o.orderId);
         warnings.push("Restored desktop payment collection for " + o.orderId);
       }
-      if (!same(recalculated,o,prior)) {
+      if (!invoiceCorrections.has(o.orderId) && !same(recalculated,o,prior)) {
         check(d.items.some(i=>i.orderId===o.orderId && i.cancelDate),"Order conflict on "+o.orderId+". Review the original sale.");
         period(o.placedAt);
         if (o.desktopCollection && !o.voidedAt) refreshCollections.add(o.orderId);
@@ -502,7 +569,10 @@ export async function receive(env, pair, body, actor, guided=null) {
     const row = {...i, orgId:shops.get(i.orgId)};
     if (existing.has(i.orderId)) {
       const prior = await db.prepare("SELECT * FROM order_items WHERE id=?").bind(await mapped("item",i.id) || -1).first();
-      check(prior && same(item,prior,row), "Line conflict on " + i.orderId + ". No import was made.");
+      const correction=invoiceCorrections.has(i.orderId);
+      check(prior && same(correction ? item.replace(",taxRateBps,taxCents","") : item,prior,row), "Line conflict on " + i.orderId + ". No import was made.");
+      if(correction && !same("taxRateBps,taxCents",prior,row))
+        add("UPDATE order_items SET taxRateBps=?,taxCents=? WHERE id=?",row.taxRateBps,row.taxCents,prior.id);
       if (prior.cancelDate!==i.cancelDate) {
         check(!prior.cancelDate && i.cancelDate, "Cannot undo a cancellation on "+i.orderId);
         period(existing.get(i.orderId).placedAt);
@@ -563,10 +633,32 @@ export async function receive(env, pair, body, actor, guided=null) {
         if (!warnings.includes(warning)) warnings.push(warning);
       }
     } else {
-      if (!defaults.has(p.method)) defaults.set(p.method,await accountIdForMethod(db,p.method));
+      if (!defaults.has(p.method)) {
+        const kind="methodAccount:"+p.method;
+        const saved=await mapped(kind,p.method);
+        const choices=accounts.filter(a=>a.type===methodType(p.method));
+        const name=accountKey(p);
+        const chosen=saved ?? (Object.hasOwn(body.accounts||{},name) ? body.accounts[name] : undefined);
+        const selected=chosen==null && choices.length===1 ? choices[0] : choices.find(a=>a.id===Number(chosen));
+        if(!saved && choices.length>1) {
+          // Legacy and quick pairing have no manifest. Ask on the first page
+          // that uses each method, then persist the choice with that receipt.
+          const entries=d.payments.filter(x=>x.historical && x.method===p.method && !x.accountType && x.giftCardId==null);
+          const amountCents=entries.reduce((sum,x)=>sum+(x.voidedAt?0:x.amountCents),0);
+          const src={method:p.method,entries:entries.length,amountCents};
+          (report.assignments??=[]).push({...src,name,label:methodLabel(src),choices,selected:selected?.id});
+          if(!selected && body.op==="preview") {
+            defaults.set(p.method,null);
+            return null;
+          }
+        }
+        if(!saved && selected) link(kind,p.method,selected.id);
+        defaults.set(p.method,selected?.id);
+      }
+      if(defaults.get(p.method)===null && body.op==="preview") return null;
       account = accounts.find(a=>a.id===defaults.get(p.method));
       if (account) {
-        const warning = "No source account for " + p.method + ". Review the default account " + account.name + ".";
+        const warning = "No source account for " + p.method + ". Review the receiving account " + account.name + ".";
         if (!warnings.includes(warning)) warnings.push(warning);
       }
     }
@@ -612,6 +704,7 @@ export async function receive(env, pair, body, actor, guided=null) {
       check(!id && (!p.externalRef || (p.giftCardId && /^gcpay:/.test(p.externalRef)) || !await db.prepare("SELECT 1 FROM order_payments WHERE externalRef=?").bind(p.externalRef).first()),
         "Payment already recorded outside this exchange on " + p.orderId);
       const accountId = p.giftCardId ? null : p.historical ? await historyAccount(p) : stripe.id;
+      if(p.historical && !p.giftCardId) p.expectedAccount=accountId;
       const ref=p.giftCardId && /^gcpay:(\d+)(.*)$/.exec(p.externalRef);
       if(ref) {
         // Parent payment is inserted earlier in this same atomic batch.
@@ -702,6 +795,7 @@ export async function receive(env, pair, body, actor, guided=null) {
     SELECT 1 FROM json_each(?) j LEFT JOIN exchange_links l ON l.kind='payment' AND l.remote=CAST(json_extract(j.value,'$.id') AS TEXT)
     LEFT JOIN order_payments p ON p.id=l.local WHERE p.id IS NULL OR p.orderId<>json_extract(j.value,'$.orderId')
     OR p.amountCents<>json_extract(j.value,'$.amountCents') OR p.feeCents<>json_extract(j.value,'$.feeCents')
+    OR (json_extract(j.value,'$.expectedAccount') IS NOT NULL AND p.accountId IS NOT json_extract(j.value,'$.expectedAccount'))
     OR p.voidedAt IS NOT json_extract(j.value,'$.voidedAt')) THEN -1 ELSE 1 END WHERE id=1`,JSON.stringify(verifyPayments));
   add("INSERT INTO exchange_receipts(packageId,throughSeq,importedAt,actor,summary) VALUES(?,?,?,?,?)",d.packageId,d.through,now(),actor,JSON.stringify(report));
   add(`UPDATE exchange_pair SET applying=0, peer=?, channel=?, cursor=CASE WHEN EXISTS(SELECT 1 FROM closed_periods WHERE month IN (${links})) THEN -1 ELSE ? END WHERE id=1`,
@@ -716,8 +810,11 @@ export async function receive(env, pair, body, actor, guided=null) {
 export async function exchange(env,body,actor) {
   const db = env.DB, desktop = isDesktopEdition(env);
   let pair = await pairOf(db);
-  if(body.op==="assess") return assessment(db);
-  if(!pair && !desktop && body.op==="plan") return setupPair(db,false,body);
+  if(body.op==="assess") {
+    if(!desktop) await checkCapacity(db,env);
+    return assessment(db);
+  }
+  if(!pair && !desktop && body.op==="plan") return setupPair(db,false,body,null,env);
   if(!pair && !desktop && body.op==="inspectFiles") {
     const after=Number(body.after || 0);
     check(Number.isSafeInteger(after)&&after>=0,"Invalid attachment position.");
@@ -731,7 +828,7 @@ export async function exchange(env,body,actor) {
     return {issues,more:files.length>25,after:files[24]?.id};
   }
   if (!pair && (body.op==="pair" || (!desktop && body.op==="stage"))) {
-    await setupPair(db,desktop,body);
+    await setupPair(db,desktop,body,null,env);
     pair = await pairOf(db);
   }
   const side = desktop ? "desktop":"web";
@@ -968,6 +1065,7 @@ async function acceptReturn(db,pair,data,connected=false) {
       db.prepare("INSERT INTO exchange_pair(id,side,workspace,privateMaterial,publicMaterial,peer,channel) VALUES(1,'web',?,?,?,?,?)")
         .bind(pair.workspace,pair.privateKey,pair.publicKey,pair.peer,pair.channel),
       db.prepare("UPDATE exchange_pair SET cursor=CASE WHEN EXISTS(SELECT 1 FROM exchange_stage WHERE json_extract(material,'$.channel')=?) THEN 0 ELSE -1 END").bind(pair.channel),
+      db.prepare("DELETE FROM exchange_feed WHERE kind='orderPack'"),
       db.prepare("DELETE FROM exchange_stage"),
       db.prepare("DELETE FROM exchange_links WHERE kind IN ('guidedApproval','guidedNonce','guided')"),
       db.prepare(linkSql).bind("migration","web",JSON.stringify({stock:pair.stock,gifts:pair.gifts}),receipt),

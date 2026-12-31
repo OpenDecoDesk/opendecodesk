@@ -16,7 +16,7 @@ const storage = {
 const root = fs.mkdtempSync(path.join(os.tmpdir(),"odd-vault-"));
 const settings = () => ["desktop.json","desktop-copy.json"].map(n=>fs.readFileSync(path.join(root,n),"utf8"));
 async function start(opts) {
-  const s = await startServer({ dataDir:root,...opts });
+  const s = await startServer({ dataDir:root, mailTransport:{ sendMail:async()=>assert.fail("Unexpected mail during vault migration") }, ...opts });
   await s.stop();
 }
 async function test() {

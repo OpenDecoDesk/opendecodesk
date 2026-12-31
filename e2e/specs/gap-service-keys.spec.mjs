@@ -271,7 +271,7 @@ test("Connect your Cloudflare account: the key panel, the token link, the passwo
     await expect(cf).toHaveAttribute("aria-label", "Your Cloudflare key");
     await expect(cf.locator("h3")).toHaveText("Your Cloudflare key");
     await expect(cf.locator("[data-key-state]")).toHaveText("Not set.");
-    await expect(cf).toContainText("Lets this site save your other keys for you, and set up the bot check and file storage.");
+    await expect(cf).toContainText("This key can edit Workers and secrets, routes, DNS, R2 storage, Turnstile and D1 databases, and read domain details. Review the account and zones before granting access.");
     const box = cf.locator("[data-key-input]");
     await expect(box).toHaveAttribute("type", "password");
     await expect(box).toHaveAttribute("placeholder", "The key from Cloudflare");

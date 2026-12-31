@@ -72,7 +72,9 @@ function countQueries(d1) {
   ok("one row per list, plus the database's own Cache API namespace", ["blanks", "threads", "hoops", "locations", "machines", "orgs", "_ns"].every(n => d1.q("SELECT 1 FROM list_cache_versions WHERE name = ?", n).length === 1));
   ok("schema.sql (fresh installs) has the same table and the same 42 triggers", await (async () => {
     const f = await createD1(); f._raw.exec(read("schema.sql"));
-    return f.q("SELECT count(*) n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'lcv_%'")[0].n === 42 && f.q("SELECT count(*) n FROM list_cache_versions")[0].n === 7;
+    const names = db => db.q("SELECT name FROM list_cache_versions ORDER BY name").map(r => r.name);
+    return f.q("SELECT count(*) n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'lcv_%'")[0].n === 42 &&
+      JSON.stringify(names(f)) === JSON.stringify(names(d1));
   })());
 
   console.log("\n=== Each list: a version, then 'unchanged' while it is current ===");

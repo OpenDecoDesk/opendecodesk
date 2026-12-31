@@ -174,7 +174,11 @@ async function migratedDb() {
   console.log("\n=== Migration 0114 re-works the stored flags with the same statement ===");
   const mig = read("migrations/0114_line_refund_balance.sql");
   const stmt = mig.split("\n").filter(l => !/^--/.test(l)).join("\n").trim();
-  const parts = lib.paidRefreshSql_("taxMode").split("?");
+  // 0114 predates the order-scoped latest-payment lookup. Normalize just
+  // this equivalent aggregate before checking the rest of the SQL verbatim.
+  const parts = lib.paidRefreshSql_("taxMode").replace(
+    "(SELECT MAX(CASE WHEN kind = 'payment' AND voidedAt IS NULL THEN receivedAt END) FROM order_payments WHERE orderId = orders.orderId)",
+    "(SELECT MAX(receivedAt) FROM order_payments WHERE orderId = orders.orderId AND kind = 'payment' AND voidedAt IS NULL)").split("?");
   ok("its UPDATE is paidRefreshSql_'s, for the orders with a cancelled, refunded line", stmt === parts[0] + "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')" +
     parts[1].replace(/WHERE orderId = $/, "WHERE orderId IN (SELECT orderId FROM order_items WHERE cancelDate IS NOT NULL AND refundCents > 0)") + ";");
   ok("it changes no table (schema.sql needs nothing)", !/\b(CREATE|ALTER|DROP)\b/i.test(stmt));

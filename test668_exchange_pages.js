@@ -68,10 +68,10 @@ async function install(desktop) {
   const code=local.code();
   online.input("text").value="bad code";
   online.env.STRIPE_WEBHOOK_SECRET=online.env.STRIPE_SECRET_KEY="";
-  await online.click("Enable hybrid exchange");
+  await online.click("Pair using file");
   const alert=online.app.querySelector('[role="alert"]');
   assert.equal(alert.hidden,false);
-  assert.equal(alert.previousElementSibling.textContent,"Enable hybrid exchange");
+  assert.equal(alert.previousElementSibling.textContent,"Pair using file");
   assert.equal(alert.previousElementSibling.disabled,false);
   assert.equal(alert.ownerDocument.activeElement,alert);
   assert.match(alert.textContent,/compare its code/);
@@ -79,7 +79,7 @@ async function install(desktop) {
   assert.equal(online.input("text").value,"bad code");
   assert.equal(online.db.q("SELECT * FROM exchange_pair").length,0);
   online.input("text").value=code;
-  await online.click("Enable hybrid exchange");
+  await online.click("Pair using file");
   assert.equal(alert.isConnected,false);
   assert.equal((await online.api({action:"listOrgs"})).splitSide,"web");
   for(const action of ["getAccountantExport","recordRefund","createLocalSale","bulkSetFulfillmentStage","buyGiftCard"]) {

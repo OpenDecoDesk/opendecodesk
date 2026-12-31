@@ -52,7 +52,7 @@ test("the shop page lists its categories and products with prices, and offers no
   await expect(card(page, "Sample Cap")).toContainText("$15.00");
   // A product priced by size: "from" the lowest price, with a size list.
   await expect(card(page, "Sample Hoodie")).toContainText("from $30.00");
-  await expect(page.getByLabel("Size for Sample Hoodie").locator("option")).toHaveText(["S", "M", "XL"]);
+  await expect(page.getByLabel("Size for Sample Hoodie").locator("option")).toHaveText(["Choose size", "S", "M", "XL"]);
   // Jumping to a category.
   await jump.getByRole("link", { name: "Caps" }).click();
   await expect(page).toHaveURL(/#cat-cap$/);
@@ -85,6 +85,11 @@ test("the cart adds, counts and removes items and keeps the total", async ({ as 
   await page.setViewportSize({ width: 360, height: 740 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   await page.setViewportSize(size);
+  // A sized product requires an explicit choice before the cart can change.
+  await card(page, "Sample Hoodie").getByRole("button", { name: "Add to cart" }).click();
+  await expect(card(page, "Sample Hoodie")).toContainText("Choose a size before adding this item.");
+  await expect(page.getByLabel("Size for Sample Hoodie")).toBeFocused();
+  await expect(cartTotal(page)).toHaveText("$20.00");
   // A sized product: the XL price.
   await page.getByLabel("Size for Sample Hoodie").selectOption("XL");
   await card(page, "Sample Hoodie").getByRole("button", { name: "Add to cart" }).click();

@@ -527,7 +527,7 @@ const wait = async (cond, n = 400) => { for (let i = 0; i < n && !cond(); i++) a
   const record = saleForm().querySelector(".admin-pass-submit");
   ok("choosing cash alone does not record a payment", record.textContent === "Record sale without payment");
   d.getElementById("lsPaid").click();
-  ok("explicit confirmation records a payment", record.textContent === "Record paid sale");
+  ok("explicit confirmation records a payment", record.textContent === "Record sale as paid");
   d.getElementById("lsPaid").click();
   record.click();
   await wait(() => of("createLocalSale").length === 1 && of("getCustomer").length >= 1 && tableIds().length === 3);

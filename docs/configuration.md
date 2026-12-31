@@ -65,6 +65,7 @@ To switch it off, remove the `[ai]` block from `wrangler.toml`.
 | `DIGEST_HOUR` | no | `6` | The local hour (0–23) the morning roll-up goes out. |
 | `HYBRID_MIGRATION_PLAN` | no | — | Optional migration override for `WORKERS_PLAN`. Local snapshots are limited to 2 MiB by default and 8 MiB for `paid`. Both settings ignore case and surrounding spaces. |
 | `WORKERS_PLAN` | no | — | Set to `paid` if your Cloudflare account is on the Workers Paid plan: scheduled runs, order imports and tracking checks then do more at a time (campaign emails go up to five times faster with their page closed). Left out, every run keeps to the Free plan's limits. Can be set in the Cloudflare dashboard. |
+| `IMAGE_CLEANUP_DAILY_WRITES` | no | — | Daily scratch write allowance per website for image cleanup. Defaults to 40,000 and accepts positive integers up to 60,000. |
 | `R2_PUBLIC_BASE` | for picture uploads | — | The public address of the `IMAGES` bucket (`https://…`). Without it, uploads are refused. |
 | `EMAIL_FROM` | no | `orders@<root domain>` | The address emails are sent from. Must be on a domain verified with your email provider. |
 | `EMAIL_BCC` | no | — | An inbox that gets a hidden copy of every email. Overrides the "Receipts inbox" in the business profile. |

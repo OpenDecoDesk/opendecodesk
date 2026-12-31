@@ -1,3 +1,4 @@
+import {checkCapacity} from "./hybridCapacity.js";
 // Guided migration runs in a disposable desktop installation. The browser never
 // receives a private key, grant secret, import package or financial export.
 import {forecast,reserveBackup} from "./hybridWindow.js";
@@ -26,7 +27,7 @@ const activeWorkspace=env=>JSON.parse(env.HYBRID_WORKSPACE || "null")?.active===
 const trialFeed=[...beforeSales,"SELECT 'shop',orgId FROM orgs",
   "SELECT 'product',json_array(orgId,productId) FROM products",
   "SELECT 'artwork',CAST(fileId AS TEXT) FROM exchange_extra_files",
-  "SELECT 'order',orderId FROM orders WHERE isTest=0",
+  "SELECT 'order',orderId FROM orders WHERE +isTest=0",
   "SELECT 'payout',externalRef FROM account_transfers WHERE externalRef<>''",...afterSales];
 // D1 limits the number of compound SELECT terms. Walk one source table
 // at a time, resuming from the last committed row instead of rescanning
@@ -121,7 +122,7 @@ export async function guidedWeb(env,op,f,id) {
     return {rows:await comparisonPage(db,false,f.position,true)};
   }
   if(op==="plan" && !current) {
-    const trial=await setupPair(db,false,settings(id,f),{trial:true});
+    const trial=await setupPair(db,false,settings(id,f),{trial:true},env);
     await flag(db,"practice",{...trial,id:id.id}).run();
     return {started:true};
   }
@@ -145,7 +146,7 @@ export async function guidedWeb(env,op,f,id) {
         (fresh.backup.coverage==="database+files" || f.recoveryPlan===true),"Verify backup coverage before cutover.");
       check(!fresh.counts.activeCheckouts && !fresh.conflicts.length,"Review active checkouts and web conflicts before pausing sales.");
       await setupPair(db,false,{...settings(id,f),expected:f.expected},{guided:id.id,webVersion:WEB_VERSION,
-        lastProgress:iso(),expectedReopen:new Date(Date.now()+twoHours).toISOString()});
+        lastProgress:iso(),expectedReopen:new Date(Date.now()+twoHours).toISOString()},env);
     }
     return {started:true,id:id.id};
   }
@@ -154,6 +155,7 @@ export async function guidedWeb(env,op,f,id) {
   check(Number.isSafeInteger(after) && after>=0 && Number.isInteger(size) && size>0 && size<=25,"Invalid transfer position.");
   let pair=current;
   if(f.trial) {
+    if(!after) await checkCapacity(db,env);
     pair=practice;
     pair.changes=await trialChanges(db,after,size,f.position);
     pair.start=f.start;
@@ -173,7 +175,7 @@ async function webCode(key) {
 }
 
 function applyAccounts(s,assignments) {
-  s.destinations=assignments.map(a=>({source:a.name,name:a.choices.find(c=>c.id===a.selected)?.name}));
+  s.destinations=assignments.map(a=>({source:a.label||a.name,name:a.choices.find(c=>c.id===a.selected)?.name}));
   s.accounts=Object.fromEntries(assignments.map(a=>[a.name,a.selected]));
   s.assignments=[];
 }
@@ -474,6 +476,7 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
         return {state:s};
       }
       if(s.automatic && (s.conflicts.length || !report.ready ||
+        JSON.stringify(s.report.expected.accounts)!==JSON.stringify(report.expected.accounts) ||
         JSON.stringify(s.report.expected.links)!==JSON.stringify(report.expected.links))) {
         s.finishApproved=false;
         s.report=report;

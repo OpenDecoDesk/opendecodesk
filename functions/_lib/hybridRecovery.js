@@ -1,3 +1,4 @@
+import {checkCapacity} from "./hybridCapacity.js";
 // A per-approval archive. The desktop receives only password-encrypted
 // records, never the web password, Cloudflare credentials or raw web database.
 // The web keeps a wrapped working key only until the archive is acknowledged.
@@ -220,6 +221,7 @@ export async function recoveryStep(env,grant,ack,{cursor,allowLarge}={}) {
     check(result.results.length,"Backup changed. Retry from the approved desktop.");
   };
   let s=grant.recovery;
+  if(!s.done && !s.checked && !s.start && !s.after) await checkCapacity(db,env);
   // A failed run is terminal. Forget its handle before returning the safe
   // Cloudflare error so the next request can start a different run.
   async function cloudCopy(required) {
@@ -265,7 +267,7 @@ export async function recoveryStep(env,grant,ack,{cursor,allowLarge}={}) {
     return found;
   }
   const pending={ready:false,progress:"Backing up website"};
-  if(s.done && Date.now()-Date.parse(s.done.at)<BACKUP_MAX_AGE_MS-(s.database?3600000:0))
+  if(s.done && !s.database && Date.now()-Date.parse(s.done.at)<BACKUP_MAX_AGE_MS)
     return {ready:true,backup:s.done,renewal:s.renewal};
   if(!s.done) {
     if(cursor && !s.finished) {

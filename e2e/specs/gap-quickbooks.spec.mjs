@@ -89,6 +89,10 @@ async function download(page) {
   const res = await ans;
   const answer = await res.json();
   expect(answer.status).toBe("ok");
+  if (answer.receipt?.previous) {
+    await expect(page.getByText(/Importing the same transactions again can duplicate entries/)).toBeVisible();
+    await page.getByRole("button", { name: "Save another copy", exact: true }).click();
+  }
   // The toast comes as the answer is drawn (before the last of several files is saved, one every 400 ms).
   if (answer.files.length) await expect(toast(page)).toContainText(answer.files.length === 1 ? "QuickBooks file saved." : answer.files.length + " QuickBooks files saved.");
   await expect.poll(() => got.length, { timeout: answer.files.length * 500 + 10_000 }).toBe(answer.files.length);

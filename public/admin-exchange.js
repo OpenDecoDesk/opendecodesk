@@ -13,7 +13,26 @@ async function renderExchange_(app,view='home') {
   page.style.cssText = "max-width:650px;margin:24px auto;box-sizing:border-box;padding:clamp(16px,3vw,28px);background:white;color:var(--ink,#232323);border:1px solid var(--line,#ddd);border-radius:12px;line-height:1.5;overflow-wrap:anywhere";
   app.replaceChildren(page);
   if(goesOn) page.focus({preventScroll:true});
-  const ask = (op, fields={}) => adminApi_({action:"hybridExchange",op,...fields});
+  let device2fa=false;
+  const ask = async (op, fields={}) => {
+    const body={action:"hybridExchange",op,...fields};
+    if(device2fa && ["approvalGrant","approvalResume","approvalEmergency","approvalReplaceGrant","pair","plan","stage"].includes(op)) {
+      const data=JSON.stringify([op,body.id,body.token,body.scope,body.code,body.request,body.stock,body.gifts]);
+      const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(data));
+      const confirmFor="device:"+Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,"0")).join("");
+      if(body.password) {
+        const totpCode=await promptTOTPCode();
+        if(!totpCode) throw new Error("Authorization cancelled.");
+        const result=await adminSessionPost_({verify:true,confirmFor,key:body.password,email:adminMe.email,totpCode});
+        if(!result?.confirm) throw new Error(result?.message || "Wait for a fresh two-step code and try again.");
+        body.deviceProof=result.confirm;
+      } else {
+        body.deviceProof=await adminConfirmIdentity_("Verify this desktop request",confirmFor);
+        if(typeof body.deviceProof!=="string") throw new Error("Verification required. Check your two-step settings.");
+      }
+    }
+    return adminApi_(body);
+  };
   function node(tag, text, parent=page) {
     const el=document.createElement(tag);
     if (text!=null) el.textContent=text;
@@ -143,6 +162,7 @@ async function renderExchange_(app,view='home') {
   }
   try {
     const state=await ask("status"), desktop=state.side==="desktop";
+    device2fa=!desktop && state.device2fa===true;
     if(!page.isConnected) return;
     const navigate=next=>renderExchange_(app,next);
     const openManual=()=>button("Manual file exchange",()=>navigate("manual"));

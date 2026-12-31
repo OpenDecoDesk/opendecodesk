@@ -73,6 +73,11 @@ async function post(origin,packet) {
     check(false,unavailable);
   } finally { clearTimeout(timer); }
 }
+// Match the browser digest exactly. The session proof also carries the
+// current administrator, cookie and a five-minute expiry.
+export async function devicePurpose(b) {
+  return "device:"+await digest(encode(JSON.stringify([b.op,b.id,b.token,b.scope,b.code,b.request,b.stock,b.gifts])));
+}
 async function verifyOwner(db,env,request,me,body) {
   const user=await getUserById(db,me.id);
   check(user?.status==="active" && user.role==="admin" && typeof body.password==="string" && body.password.length,"Enter your current administrator password.");

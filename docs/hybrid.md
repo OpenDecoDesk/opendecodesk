@@ -2,6 +2,12 @@
 
 Take orders online and manage production, inventory and the books on one computer. All shops connect together. Stripe is optional. This feature is experimental. Try it with a disposable business first.
 
+## Require a second factor for device changes
+
+First enroll the web administrators in two-step sign-in and store recovery codes offline. Set the website Worker variable `HYBRID_DEVICE_2FA` to `required` and redeploy. The default keeps existing approval behavior. This setting is independent of the site-wide sign-in rule. A browser session alone cannot turn it off.
+
+Approving, replacing, resuming or performing emergency recovery on a computer now needs a fresh code. Manual pairing, planning and starting a transfer also require verification. Review the business and computer before entering a code. The verification expires in five minutes and is tied to this browser session and action. An unused recovery code works once and leaves an audit entry. Revocation, ordinary cancellation and ongoing sync need no extra prompt.
+
 ## Connect from the desktop app
 
 1. In **Settings → Website connection**, enter the shop or admin address and select **Connect website**.

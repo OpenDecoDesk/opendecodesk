@@ -187,8 +187,15 @@ async function checkAndSignIn_(context, body, held){
     if(!user || user.id !== current) return refuse("passphrase");
     // For a step the server itself checks (voidOrder), the proof it will ask for (adminAuth.js signActionConfirm).
     const confirmFor = String(body.confirmFor || "");
+    const device=/^device:[0-9a-f]{64}$/.test(confirmFor);
+    if(device) {
+      if(viaPassphrase || user.role!=="admin" || !user.totpSecret || !code)
+        return jsonResponse({status:"error",message:"Set up two-step sign-in before authorizing a computer."},403);
+      if(usedRecoveryCode) await insertAuditLog(env.DB, {orgId:null, orderId:null, action:"security.recovery_code_used",
+        detail:{purpose:"device"}, actor:user.email || user.name, ip, actorUserId:user.id, targetUserId:user.id});
+    }
     const res = jsonResponse({status:"ok", verified:true,
-      ...(CONFIRM_FOR_RE.test(confirmFor) ? { confirm: await signActionConfirm(env, current, readSessionCookie(request, env), confirmFor) } : {})});
+      ...(device || CONFIRM_FOR_RE.test(confirmFor) ? { confirm: await signActionConfirm(env, current, readSessionCookie(request, env), confirmFor) } : {})});
     res.headers.set("Cache-Control", "no-store");
     return res;
   }

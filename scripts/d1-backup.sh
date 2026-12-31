@@ -7,8 +7,8 @@
 # (docs/operations.md, "Backups"). The monthly ones have no rule and are kept.
 # Run nightly by .github/workflows/d1-backup.yml, or by hand: npm run db:backup:now
 #
-# Needs CLOUDFLARE_ACCOUNT_ID and credentials (CLOUDFLARE_API_TOKEN in CI; your
-# `wrangler login` locally) with D1 read + R2 write. The export contains
+# Needs CLOUDFLARE_ACCOUNT_ID and credentials (CLOUDFLARE_API_TOKEN)
+# with D1 read + R2 write, including bucket domain checks. The export contains
 # customer names, emails and addresses: the bucket must never be made public.
 # D1's own point-in-time restore only reaches back a limited time (how far depends on
 # the plan); tax records need years, so these files are the long-term history.
@@ -21,14 +21,13 @@ export CLOUDFLARE_ACCOUNT_ID
 # D1 and R2, so it must never pick up a new release unreviewed.
 WRANGLER="${WRANGLER:-npx --yes wrangler@4.110.0}"
 
-# Source settings belong to the optional file step. Only a known public destination
-# stops the export. If the privacy check is unavailable, recheck before upload.
+# SQL is sensitive even without file backups. Refuse public destinations and
+# leave only a local copy when Cloudflare cannot verify the domain settings.
+FILES="$(dirname "$0")/file-backup.mjs"
+export BACKUP_BUCKET="$BUCKET"
 privacy=0
-if [[ -n "${R2_BACKUP_BUCKETS:-}" ]]; then
-  FILES="$(dirname "$0")/file-backup.mjs"
-  node "$FILES" destination || privacy=$?
-  if [[ "$privacy" == 2 ]]; then exit 1; fi
-fi
+node "$FILES" destination || privacy=$?
+if [[ "$privacy" == 2 ]]; then exit 1; fi
 STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -41,13 +40,12 @@ grep -q "CREATE TABLE" "$OUT" || { echo "Export has no CREATE TABLE statements �
 grep -q "INSERT INTO" "$OUT"  || { echo "Export has no data — refusing to upload." >&2; exit 1; }
 
 gzip -9 "$OUT"
-if [[ "$privacy" != 0 ]] && ! node "$FILES" destination; then
-  # Never send customer data to an unverified destination.
-  trap - EXIT
-  echo "Cannot confirm bucket privacy. SQL export kept at $OUT.gz on this machine only. Retry the backup." >&2
-  exit 1
-fi
 put() {
+  if ! node "$FILES" destination; then
+    trap - EXIT
+    echo "Cannot confirm bucket privacy. SQL export kept at $OUT.gz on this machine only. Check R2 permissions and retry." >&2
+    exit 1
+  fi
   $WRANGLER r2 object put "$BUCKET/$1" --file "$OUT.gz" --remote \
     --content-type application/gzip </dev/null
   echo "Backed up $DB → r2://$BUCKET/$1 ($(wc -c < "$OUT.gz" | tr -d ' ') bytes)"

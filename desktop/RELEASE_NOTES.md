@@ -1,6 +1,14 @@
 OpenDecoDesk keeps orders, production, inventory and the books on your computer. You can run it on its own or pair it with a web shop.
 
-**Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
+**Back up before updating** with File → Back up…. If you use Website connection, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
+
+## Changes since 2026.12.29.02
+
+- **Home** reuses financial totals from earlier months. When an older order or payment changes, Home recalculates the affected history on the next refresh.
+- **Payments** now look up payment status and the date paid for just the order you're working on.
+- **Checkout** finds email addresses from merged customer records faster, especially in larger customer lists.
+
+Finish or cancel any website migration before updating. Desktop applies database updates 0154 and 0156 when you open the new version.
 
 ## Changes since 2026.12.29.01
 

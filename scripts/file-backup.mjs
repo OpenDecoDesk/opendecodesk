@@ -1,6 +1,7 @@
 // Incremental companion to d1-backup.sh. Only the final inventory marks a complete snapshot.
 // Restore to a new local directory. Remote object names are data, never local paths.
 import { inventoryTime, retention } from "./file-retention.mjs";
+import { verifyBackupDestination } from "../functions/_lib/backupPrivacy.js";
 import { createHash, randomUUID } from "node:crypto";
 import { get } from "node:https";
 import { mkdir, writeFile, readFile, lstat, rename, unlink } from "node:fs/promises";
@@ -113,11 +114,7 @@ export function storage(env, send = fetch, sleep = pause) {
     }
   }
   async function destination() {
-    const managed = (await api(dest, "domains/managed")).result;
-    if (managed?.enabled === true) throw Object.assign(new Error("Disable r2.dev on the backup bucket"), { code: "PUBLIC_BUCKET" });
-    const custom = (await api(dest, "domains/custom")).result;
-    if (custom?.domains?.length) throw Object.assign(new Error("Remove custom domains from the backup bucket"), { code: "PUBLIC_BUCKET" });
-    check(managed?.enabled === false && Array.isArray(custom?.domains), "Cannot verify backup bucket privacy");
+    await verifyBackupDestination(async path => (await api(dest, path)).result);
   }
   async function preflight() {
     await destination();

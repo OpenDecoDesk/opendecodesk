@@ -34,6 +34,8 @@ function cloudflare(db) {
     assert.equal(init.headers.Authorization, "Bearer cf-key");
     if (p === "/workers/scripts/desk/settings") return ok({ bindings: [{ name: "DB", type: "d1", id: cf.dbId }] });
     if (p === "/d1/database/" + cf.dbId + "/query") { const { sql, params } = JSON.parse(init.body); return ok([{ success: true, results: cf.otherDb ? [] : db.q(sql, ...params) }]); }
+    if (p.endsWith("/domains/managed")) return ok(cf.unknown ? {} : { enabled: !!cf.exposed });
+    if (p.endsWith("/domains/custom")) return ok({ domains: cf.custom ? [{domain:"example.test"}] : [] });
     if (p === "/r2/buckets") {
       if (!cf.r2On) return no(403, 10042, "Please enable R2 through the Cloudflare Dashboard.");
       if (cf.bucket) return no(409, 10004, "The bucket you tried to create already exists.");
@@ -96,7 +98,14 @@ async function run() {
   assert.equal(cf.calls.length, 0, "nothing recorded: Cloudflare isn't asked");
   const b = updated();
   assert.deepEqual(await look(), { backup: { at: b.at, bytes: 1395895 }, canMake: true, problem: null });
-  assert.equal(cf.calls.length, 3);
+  assert.equal(cf.calls.length, 5);
+  for (const flag of ["exposed","custom","unknown"]) {
+    cf[flag]=true;
+    const found=await look();
+    assert.equal(found.backup,null);
+    assert.match(found.problem,/R2 permissions/);
+    cf[flag]=false;
+  }
   assert.equal(w.DB.q("SELECT 1 FROM global_settings WHERE key LIKE 'webBackupCheck%'").length, 0, "the mark is taken away again");
   cf.otherDb = true;   // the Worker name points at the site this database was copied from
   assert.match((await look()).problem, /different database/);
@@ -178,6 +187,15 @@ async function run() {
     assert.doesNotMatch(x.error, /Update now|GitHub|new update|opendecodesk-db|db-1/);
     assert.equal((await look()).backup.bytes, cf.sql.length);
   };
+  for(const flag of ["exposed","custom","unknown"]) {
+    await fails(/R2 permissions/, {[flag]:true}, {[flag]:false});
+    const id=await start(); await step(id);
+    cf[flag]=true; cf.polls=0;
+    const puts=cf.calls.filter(c=>c.startsWith("PUT")).length;
+    assert.match((await step(id)).error,/R2 permissions/);
+    assert.equal(cf.calls.filter(c=>c.startsWith("PUT")).length,puts);
+    cf[flag]=false;
+  }
   await fails(/R2/, { r2On: false }, { r2On: true });
   await fails(/different database/, { otherDb: true }, { otherDb: false });
   await fails(/didn't answer in time/, { down: true }, { down: false });

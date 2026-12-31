@@ -65,6 +65,7 @@ export const PERMISSION_AREAS = [
     { hash: "abortreasons", label: "Abort reasons", fns: [["production.abortreasons", "Abort reasons"]] },
     { hash: "digitizing", label: "Outside digitizing", fns: [["production.digitizing", "Designs sent to an outside digitizer, and their cost"]] },
     // Phase 9 (migrations/0122): people and machine hours per weekday, days off, and the open work placed on them.
+    { hash: "branchjobs", label: "Branch jobs", fns: [["production.branchJobs", "Read assigned branch jobs"]] },
     { hash: "capacity", label: "Capacity calendar", fns: [["scheduling.plan", "Capacity calendar: people and machine hours, and the plan"]] } ] },
   { key: "inventory", label: "Inventory", items: [
     { hash: "inventory", label: "Blanks", fns: [["inventory.blanks", "Blank stock"]] },
@@ -251,6 +252,7 @@ const BY_FN = {
   // Capacity calendar (phase 9): the plan is worked out on every read, never stored. Setting who and what is available
   // (people, machines, a day's hours) is Edit; removing a person or machine only switches it off, so Edit too. The
   // Scheduling settings themselves are Global settings' (updateCapacitySettings, below).
+  "production.branchJobs": { read: ["getBranchJobs"] },
   "scheduling.plan": {
     read: ["getCapacityPlan", "listCapacityResources", "getCapacitySettings"],
     edit: ["saveCapacityResource", "deleteCapacityResource", "setCapacityException"] },
@@ -402,6 +404,7 @@ const ALSO = {
 
 // action → [[fn, level], ...] (any one is enough), or "*" (anyone signed in).
 export const ACTION_PERM = Object.create(null);
+ACTION_PERM.saveBranchScope = "admin";
 ACTION_PERM.hybridExchange = "admin"; // installation pairing and financial exports
 for (const [fn, byLevel] of Object.entries(BY_FN)) for (const lvl of ["read", "edit", "full"]) for (const a of byLevel[lvl] || []) ACTION_PERM[a] = [[fn, lvl]];
 for (const [a, alt] of Object.entries(ALSO)) ACTION_PERM[a] = alt === "*" ? "*" : (ACTION_PERM[a] || []).concat(alt);

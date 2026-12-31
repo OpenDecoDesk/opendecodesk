@@ -16,15 +16,15 @@ const dbSrc = strip(read("functions/_lib/db.js")), hostSrc = strip(read("functio
 const lib = new Function(dbSrc + `\nreturn { createProduct, getOrderById, getOrderCheckoutState, addOrderPayment, refreshPaidStatus, settleOrderBalance,
   cleanRushRule, rushFeeFor, resolveRushRule, rushRuleView, getRushSettings, setRushSettings, getOrgById, getPublicCatalogData, stagePrereqError,
   getPaidUnrunOrders, getSalesTaxReturn, getSalesTaxReport, getRevenueData, getRushFeesToSet, setOrderRushFee, setOrdersCompleted, orderAmounts };`)();
-const received = [];
-const api = new Function("__received", hostSrc + "\n" + httpSrc + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" +
+const received = [], ownerCopies = [];
+const api = new Function("__received", "__ownerCopies", hostSrc + "\n" + httpSrc + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" +
   "const requireAdmin = async () => null; const adminActor = () => 'test'; const adminUser = () => null;\n" +
   "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null;\n" +
   "const verifyQuote = async () => ({ ok: false }); const canonicalItems = () => ''; const verifyTurnstile = async () => ({ ok: true });\n" +
   "const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: { acme: 'acme', northside: 'northside' }, orgs: {} });\n" +
-  "const sendOrderReceivedEmail = async (env, o) => { __received.push(o); return false; }, sendPaymentConfirmedEmail = async () => false, sendCancellationEmail = async () => false, sendDesignVerificationEmail = async () => false, sendShippingPaymentEmail = async () => false, sendShippedEmail = async () => false, sendInvoiceEmail = async () => false;\n" +
+  "const sendOrderReceivedEmail = async (env, o) => { __received.push(o); return false; }, sendOwnerNewOrderEmail = async (env, o) => { __ownerCopies.push(o); return true; }, sendPaymentConfirmedEmail = async () => false, sendCancellationEmail = async () => false, sendDesignVerificationEmail = async () => false, sendShippingPaymentEmail = async () => false, sendShippedEmail = async () => false, sendInvoiceEmail = async () => false;\n" +
   "const ensureOrgDomain = async () => ({}), getOrgDomainStatus = async () => ({ configured: false });\n" +
-  dbSrc + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")(received);
+  dbSrc + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")(received, ownerCopies);
 const email = new Function(dbSrc + "\nconst send_ = async (env, m) => { (globalThis.__mails = globalThis.__mails || []).push(m); return true; };\n" +
   strip(read("functions/_lib/email.js")).replace(/async function send_\(/, "async function send_unused_(") + "\nreturn { sendOrderReceivedEmail, sendDailyDigestEmail, sendDigestHeartbeatEmail };")();
 let pass = 0, fail = 0;
@@ -55,8 +55,10 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
     await lib.createProduct(d1, org, { productId: "cap", type: "cap", name: "Club Cap", pricingMode: "flat", flatPrice: 25, visible: true, noDesignNeeded: true });
     await lib.createProduct(d1, org, { productId: "tee", type: "shirt", name: "Club Tee", pricingMode: "sized", sizePricing: { M: 20 }, visible: true, taxable: false, noDesignNeeded: true });
   }
-  const post = async (url, body) => { const res = await api({ env: { DB: d1 }, waitUntil: (p) => Promise.resolve(p).catch(() => {}),
+  const post = async (url, body) => { const waits = [];
+    const res = await api({ env: { DB: d1 }, waitUntil: (p) => waits.push(Promise.resolve(p)),
     request: { url, json: async () => body, headers: { get: () => null } } });
+    for (const pending of waits) await pending;
     return { status: res.status, body: JSON.parse(await res.text()) }; };
   const admin = (body) => post(ADMIN_ORIGIN + "/api/orders", Object.assign({ key: "x" }, body));
   const shop = (org, body) => post(shopOrigin(org) + "/api/orders", Object.assign({ orgId: org, customerName: "Alex Sample", contact: "alex@example.com", paymentMethod: "Venmo", deliveryOptionId: "pickup" }, body));
@@ -110,6 +112,8 @@ const migrations = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}
   ok("the fee is the shop's rule ($20), not the browser's", o.r.status === 200 && ord.rushRequested && ord.rushFee === 20 && !ord.rushFeePending && ord.effectiveTotal === 70);
   ok("…the stored total includes it", d1.q(`SELECT totalCents FROM orders WHERE orderId='${o.orderId}'`)[0].totalCents === 7000);
   ok("…the order-received email is given the rush fee", received.some(x => x.orderId === o.orderId && x.rushRequested && x.rushFee === 20));
+  const copies = ownerCopies.filter(x => x.orderId === o.orderId);
+  ok("the owner gets one copy with the same rush fee", copies.length === 1 && copies[0].rushRequested && copies[0].rushFee === 20);
   o = await order("acme", caps(1));
   ok("no rush asked → no fee", !(await lib.getOrderById(d1, o.orderId)).rushRequested && (await lib.getOrderById(d1, o.orderId)).effectiveTotal === 25);
   await orgUpdate("acme", { rushFee: { use: "off" } });

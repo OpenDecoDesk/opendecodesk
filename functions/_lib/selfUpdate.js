@@ -17,6 +17,7 @@
 // 50), and the run's state is kept in global_settings ("webUpdateRun"); two tabs can't run a step at the same time.
 // Nothing here runs on the desktop program (it has its own updater) or on a dev build. Keys never leave the server
 // and are never logged; the GitHub token is a Worker secret (GITHUB_UPDATE_TOKEN), saved with the Cloudflare key.
+import { verifyBackupDestination } from "./backupPrivacy.js";
 import { WEB_VERSION } from "./version.js";
 import { isDesktopEdition } from "./hostConfig.js";
 import { parseWebVersion, webVersionText, compareWebVersions, getLastUpdateCheck, getUpdateCheckSetting, UPDATE_TAG_PREFIX } from "./updateCheck.js";
@@ -452,7 +453,10 @@ export async function stepSelfUpdate(env, req = {}, opts = {}) {
       if (next.backedUpAgain) throw suHeldUp_();
       next.phase = "backup"; next.backedUpAgain = true; delete next.backup; delete next.bookmark; delete next.exportBookmark;
     }
-    else if (run.phase === "commit") next = await suStepCommit_(f, token, next);
+    else if (run.phase === "commit") {
+      await suPrivateBackup_(f, cfg);
+      next = await suStepCommit_(f, token, next);
+    }
   } catch (err) {
     const e = err && err.code === "github_limit" && now() - Date.parse(run.startedAt || "") > LIMITED_RUN_MS ? suHeldUp_() : err;
     const retries = run.cfRetries || 0;
@@ -553,6 +557,19 @@ export async function suDatabase_(f, cfg, run, runKey = SELF_UPDATE_RUN_KEY) {
   return dbId;
 }
 
+export async function suPrivateBackup_(f, cfg) {
+  try {
+    await verifyBackupDestination(async path => {
+      const r = await suCf_(f, cfg.token, "GET", `/accounts/${cfg.accountId}/r2/buckets/${BACKUP_BUCKET}/${path}`);
+      if (!r.ok || r.data?.success !== true) throw new Error("Cannot verify R2 privacy");
+      return r.data.result;
+    });
+  } catch (e) {
+    throw suErr_(e.code === "PUBLIC_BUCKET" ? e.message + " before continuing."
+      : "Cannot verify backup bucket privacy. Check the Cloudflare token's R2 permissions and retry.", "backup_privacy");
+  }
+}
+
 // 1. The database, the bucket (R2 switched on) and a Time Travel restore point.
 export async function suStepBackup_(f, cfg, run, opts) {
   const dbId = await suDatabase_(f, cfg, run, opts.runKey);
@@ -561,6 +578,7 @@ export async function suStepBackup_(f, cfg, run, opts) {
     if (e && e.code === "r2_off") throw suErr_("The backup is saved on R2 (Cloudflare's file storage), and R2 isn't switched on for this Cloudflare account yet. In Cloudflare, open R2 in the menu and switch it on (it asks for a payment method; small backups stay within the free allowance), then press Update now again. Nothing has changed yet.", "r2_off");
     throw e;
   }
+  await suPrivateBackup_(f, cfg);
   const bm = await suCf_(f, cfg.token, "GET", `/accounts/${cfg.accountId}/d1/database/${dbId}/time_travel/bookmark`);
   const bookmark = bm.ok && bm.data.result ? String(bm.data.result.bookmark || "") : "";
   if (!bookmark) throw suCfRefusedD1_(bm, "give a restore point");
@@ -581,6 +599,7 @@ export async function suStepExport_(f, cfg, run, opts, now) {
     if (res.status === "error") throw suErr_("D1 couldn't export the database: " + String(res.error || "no reason given").slice(0, 200) + ". Nothing has changed. Try again.", "export_failed");
     const url = res.status === "complete" && res.result ? String(res.result.signed_url || "") : "";
     if (url) {
+      await suPrivateBackup_(f, cfg);
       const big = suTimed_(opts.fetch, Math.max(EXPORT_MOVE_MS, Number(opts.timeoutMs) || 0));   // a big database takes a while to move
       const file = await big(url, { method: "GET" });
       if (!file.ok || !file.body) throw suErr_("The database export couldn't be downloaded (HTTP " + file.status + "). Try again.", "export_failed");

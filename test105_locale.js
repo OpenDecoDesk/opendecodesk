@@ -37,7 +37,10 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   let emails = [];
   global.fetch = async (url, init) => captureMail(url, init, emails) ? MAIL_OK : { ok: true, json: async () => ({}) };
   const post = async (host, body, e = env) => {
-    const res = await api.post({ env: e, waitUntil: (p) => Promise.resolve(p).catch(() => {}), request: { url: `https://${host}.example.com/api/orders`, json: async () => body, headers: { get: () => null } } });
+    // Complete asynchronous receipts before the next test replaces fetch with its carrier mock.
+    const pending = [];
+    const res = await api.post({ env: e, waitUntil: p => pending.push(p), request: { url: `https://${host}.example.com/api/orders`, json: async () => body, headers: { get: () => null } } });
+    await Promise.all(pending);
     return { status: res.status, body: JSON.parse(await res.text()) };
   };
   const admin = (body, e) => post("admin", Object.assign({ key: "x" }, body), e);

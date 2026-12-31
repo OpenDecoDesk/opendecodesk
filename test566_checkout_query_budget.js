@@ -44,7 +44,13 @@ const { budgetShop, MAX_CART, BUDGET } = require("./testlib/budget-shop.js");
   ok("…it's paid, and its lines in stock are taken from it", d1.q("SELECT paid FROM orders WHERE orderId = ?", whole.orderId)[0].paid === 1 && d1.q("SELECT count(*) n FROM order_items WHERE fromStock = 1 AND orderId = ?", whole.orderId)[0].n > 0);
   within("a card payment", await S.shop(S.order(MAX_CART, { paymentMethod: "Card" })));
   const all = (n) => S.order(n, { deliveryDate, neededBy, rush: true, discountCodes: codes, giftCards: cards.splice(0, 3), marketingOptIn: true, contact: "net@example.com", paymentMethod: "Net 30", poNumber: "PO-" + n });
-  const full = all(MAX_CART), done = await S.shop(full);
+  const full = all(MAX_CART);
+  let done;
+  // Exercise the worst case deterministically, including every expiry sweep.
+  const random = Math.random;
+  try { Math.random = () => 0; done = await S.shop(full); }
+  finally { Math.random = random; }
+  ok("the largest order exercised expiry cleanup", done.log.some(sql => sql.includes("DELETE FROM rate_limits")));
   within("all of it at once, on Net 30, from the largest cart", done);
   const row = d1.q("SELECT * FROM orders WHERE orderId = ?", full.orderId)[0];
   ok("…and all of it was done", !!row && !!row.net30HeldAt && row.deliveryDate === deliveryDate && row.rushFeeCents > 0 && row.discountCents > 0 && done.body.giftCards.every(c => c.ok) &&

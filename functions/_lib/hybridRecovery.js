@@ -257,7 +257,7 @@ export async function recoveryStep(env,grant,ack,{cursor,allowLarge}={}) {
     return found;
   }
   const pending={ready:false,progress:"Backing up website"};
-  if(s.done && Date.now()-Date.parse(s.done.at)<BACKUP_MAX_AGE_MS-(s.database?3600000:0))
+  if(s.done && !s.database && Date.now()-Date.parse(s.done.at)<BACKUP_MAX_AGE_MS)
     return {ready:true,backup:s.done,renewal:s.renewal};
   if(!s.done) {
     if(cursor && !s.finished) {

@@ -136,6 +136,7 @@ export async function webApproval(env,body,request,emergency) {
   if (body.siteBackup!==undefined) {
     const {backup,problem}=await siteBackup(env,hostname,{at:body.siteBackup});
     check(backup,problem ? problem+" Try again, or enter a backup yourself." : "That web backup is no longer available. Open the approval link again to review the current one.");
+    r.cloudBackup=backup;
     proof={backup:{...backup,coverage:"database",verified:true}};
   }
   if (body.backup===undefined && body.siteBackup===undefined)
@@ -222,6 +223,14 @@ export async function approvalTransport(env,m,origin,dispatch) {
   if (m.verb==="confirm") return {approved:true,expires:r.expires};
   if (["read","plan","stage"].includes(m.verb) || (m.verb==="page" && m.fields?.trial)) check(r.identity.scope===(await webContext(db)).scope,
     "The business or shops changed. Review a new approval before pausing sales.");
+  // A bucket can be exposed between approval and the pause. Reconfirm the
+  // exact cloud receipt before relying on it, without locking out a resume.
+  const cloud=r.cloudBackup || (r.recovery?.database?.source==="cloudflare" && r.recovery.database);
+  if(cloud && (m.verb==="stage" || (r.cloudBackup && m.verb==="backup")) &&
+     !await db.prepare("SELECT 1 FROM exchange_stage WHERE id=1").first()) {
+    const found=await siteBackup(env,new URL(origin).hostname,{at:cloud.at});
+    check(found.backup?.bytes===cloud.bytes,found.problem || "Verify a fresh private website backup before continuing.");
+  }
   if(m.verb==="backup") return recoveryStep(env,r,m.fields?.ack,m.fields);
   if(r.recovery && !r.recovery.done && ["plan","stage","page"].includes(m.verb))
     check(false,"Finish the website backup before moving records.");

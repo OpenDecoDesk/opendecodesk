@@ -20077,7 +20077,28 @@ export async function getRecurringExpensesForDigest(env, throughDay) {
 // Only payments marked depositOpen (migrations/0099, kept by triggers) are worked through, so the cost follows the
 // few still open, not every payment ever recorded; the two conditions are still checked here. `ids` go as one
 // JSON list (D1 binds at most 100 parameters).
-export async function getDepositPayments(db, ids = null) {
+export async function getDepositPayments(db, ids = null, page = null) {
+  // One small page per method so a backlog of card payments cannot hide cash.
+  // Direct ID revalidation below deliberately bypasses these pages.
+  if (!ids && page && !page.single) {
+    const methods = ["venmo","cash","check","zelle","card"];
+    const more = {}, rows = await Promise.all(methods.map(async method => {
+      if (page.method && method !== page.method) return [];
+      const before = page.method && page.before;
+      const group = await getDepositPayments(db, null, { single: true, method, before });
+      if (group.length > 60) {
+        group.pop();
+        const {receivedAt,id} = group.at(-1);
+        more[method] = {receivedAt,id};
+      }
+      return group;
+    }));
+    const payments = rows.flat().sort((a,b) => a.receivedAt === b.receivedAt ? b.id-a.id : a.receivedAt < b.receivedAt ? 1 : -1);
+    return {payments, more};
+  }
+  const filter = !ids && page?.single;
+  const before = filter && typeof page.before?.receivedAt === "string" && Number.isSafeInteger(page.before.id);
+  const seek = filter ? " AND p.method = ?" + (before ? " AND (p.receivedAt,p.id) < (?,?)" : "") : "";
   const idFilter = ids ? " AND p.id IN (SELECT value FROM json_each(?))" : "";
   const { results } = await db.prepare(
     `SELECT * FROM (
@@ -20087,8 +20108,10 @@ export async function getDepositPayments(db, ids = null) {
          EXISTS (SELECT 1 FROM statement_matches m WHERE m.src = 'payment' AND m.srcId = p.id) AS matched
          FROM order_payments p JOIN orders o ON o.orderId = p.orderId LEFT JOIN accounts a ON a.id = p.accountId
         WHERE p.depositOpen = 1 AND p.method IN ('venmo', 'cash', 'check', 'zelle', 'card') AND p.kind = 'payment' AND p.voidedAt IS NULL AND p.accountId IS NOT NULL
-          AND o.voidedAt IS NULL AND o.isTest = 0${idFilter}
-     ) WHERE allocatedCents < amountCents AND matched = 0 ORDER BY receivedAt DESC, id DESC LIMIT ${ids ? 500 : 300}`).bind(...(ids ? [JSON.stringify(ids.map(Number))] : [])).all();
+          AND o.voidedAt IS NULL AND o.isTest = 0${idFilter}${seek}
+     ) WHERE allocatedCents < amountCents AND matched = 0 ORDER BY receivedAt DESC, id DESC LIMIT ${ids ? 500 : filter ? 61 : 300}`).bind(
+       ...(ids ? [JSON.stringify(ids.map(Number))] : filter ? [page.method] : []),
+       ...(before ? [page.before.receivedAt,page.before.id] : [])).all();
   return results.map(r => ({ id: Number(r.id), orderId: r.orderId, orgId: r.orgId, customerName: r.customerName, method: r.method, amountCents: Number(r.amountCents),
     feeCents: Number(r.feeCents || 0), receivedAt: r.receivedAt, accountId: Number(r.accountId), accountName: r.accountName || "",
     allocatedCents: Number(r.allocatedCents), remainingCents: Number(r.amountCents) - Number(r.allocatedCents) }));
@@ -20208,24 +20231,29 @@ export async function expenseMonth(db, id) {
 // ---- Expense CSV import helpers ----------------------------------------------
 const normDesc_ = (d) => String(d || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
 // For each candidate row {date, description, amountCents}: is an expense with
-// the same date and amount (and similar description) already recorded, and
+// the same date and amount already recorded, and
 // which category did you use last time for this description? Suggestion =
 // the most recent expense with the same description, else one whose
 // description starts with the same first word (4+ letters).
 export async function previewExpenseRows(db, rows) {
   const { results: recent } = await db.prepare(
     "SELECT expenseDate, description, amountCents, categoryId FROM expenses WHERE deletedAt IS NULL ORDER BY expenseDate DESC, id DESC LIMIT 2000").all();
-  const byDesc = new Map(), byWord = new Map(), existing = new Set();
+  // Category suggestions are recent. Duplicate warnings must cover all history.
+  const candidates = rows.map(r => [r.date, Math.round(r.amountCents)]);
+  const {results: matches} = await db.prepare(`SELECT CAST(k.key AS INTEGER) AS i
+    FROM json_each(?) k WHERE EXISTS (SELECT 1 FROM expenses e
+      WHERE e.deletedAt IS NULL AND e.expenseDate=json_extract(k.value,'$[0]')
+      AND e.amountCents=json_extract(k.value,'$[1]'))`).bind(JSON.stringify(candidates)).all();
+  const byDesc = new Map(), byWord = new Map(), existing = new Set(matches.map(m=>m.i));
   for (const e of recent) {
     const n = normDesc_(e.description);
     if (!byDesc.has(n)) byDesc.set(n, Number(e.categoryId));
     const w = n.split(" ")[0];
     if (w && w.length >= 4 && !byWord.has(w)) byWord.set(w, Number(e.categoryId));
-    existing.add(`${e.expenseDate}|${Number(e.amountCents)}`);
   }
-  return rows.map(r => {
+  return rows.map((r,i) => {
     const n = normDesc_(r.description), w = n.split(" ")[0];
-    return { duplicate: existing.has(`${r.date}|${Math.round(r.amountCents)}`),
+    return { duplicate: existing.has(i),
       suggestedCategoryId: byDesc.get(n) || (w && w.length >= 4 ? byWord.get(w) : null) || null };
   });
 }

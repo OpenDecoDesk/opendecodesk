@@ -2841,8 +2841,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // and can be deposited in parts.
     if (body.action === "listCashoutPayments") {
       const lineAcct = Number(body.accountId) || 0;
-      const rows = await getDepositPayments(env.DB);
-      return jsonResponse({ status: "ok", payments: rows.map(p => ({ id: p.id, orderId: p.orderId, orgId: p.orgId, customerName: p.customerName, method: p.method,
+      const {payments: rows, more} = await getDepositPayments(env.DB, null, {method: body.method, before: body.before});
+      return jsonResponse({ status: "ok", more, payments: rows.map(p => ({ id: p.id, orderId: p.orderId, orgId: p.orgId, customerName: p.customerName, method: p.method,
         accountId: p.accountId, accountName: p.accountName, direct: p.accountId === lineAcct,
         whole: p.accountId === lineAcct || p.method === "card",   // can't be deposited in parts: a check, or a Stripe charge (paid out whole)
         receivedAt: p.receivedAt,
@@ -2990,7 +2990,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         const wanted = Array.isArray(body.allocations) ? body.allocations.map(a => ({ id: Number(a && a.paymentId), cents: Math.round(Number(a && a.amount) * 100) }))
           : (Array.isArray(body.paymentIds) ? body.paymentIds.map(id => ({ id: Number(id), cents: null })) : []);
         const seen = new Set();
-        const asks = wanted.filter(a => Number.isInteger(a.id) && a.id > 0 && !seen.has(a.id) && seen.add(a.id)).slice(0, 200);
+        const asks = wanted.filter(a => Number.isInteger(a.id) && a.id > 0 && !seen.has(a.id) && seen.add(a.id));
+        if (asks.length > 200) return bad("One deposit can cover up to 200 payments. No payments were matched.");
         if (!asks.length) return bad("Tick the payments this deposit covers.");
         const pays = await getDepositPayments(env.DB, asks.map(a => a.id));
         if (pays.length !== asks.length) return bad("One or more of those payments isn't available any more (already deposited, matched, voided, or not a Venmo/cash/check payment) — reload and pick again.");

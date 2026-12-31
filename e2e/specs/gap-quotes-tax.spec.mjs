@@ -214,7 +214,7 @@ test("A quote in prices-include-tax mode: tax on the taxable lines only, kept on
   // list, to the server and on the customer's page.
   expect((await taxNow(api)).ratePercent).toBe(0);
   await openQuote(page, q.id);
-  await expect(page.locator("#qtPage .cust-name")).toContainText("Sent");
+  await expect(page.locator("#qtPage .cust-name")).toContainText("Email not sent");
   await expectSums(page, { mode: "inclusive", tax: "$4.87", total: "$107.00" });
   await expect(page.locator("#qtTotals")).not.toContainText("Prices follow the catalog");
   expect((await api("getEstimate", { id: q.id })).totals).toEqual({ subtotal: 107, tax: 4.87, total: 107, taxMode: "inclusive", taxRateBps: 725 });

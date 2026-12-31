@@ -15715,7 +15715,7 @@ export async function listEstimates(db, { orgId = null, customerId = null, statu
       const e = parseEstimate_(r, zone);
       return { id: e.id, number: e.number, orgId: e.orgId, customerId: e.customerId, customerName: r.customerName_ || r.customerCompany_ || "",
         title: e.title, status: e.status, total: estimateTotals_(linesBy.get(e.id) || [], tax.taxMode, tax.taxRateBps, discountCodeList_(e.discountCodes).map(c => codeByName.get(c)).filter(Boolean)).total,
-        expiresOn: e.expiresOn, expired: e.expired, sentAt: e.sentAt, updatedAt: e.updatedAt, orderId: e.orderId };
+        expiresOn: e.expiresOn, expired: e.expired, sentAt: e.sentAt, emailAccepted: e.emailAccepted, updatedAt: e.updatedAt, orderId: e.orderId };
     }),
     total: Number(totalRow && totalRow.n) || 0,
   };

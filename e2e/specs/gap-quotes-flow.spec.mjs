@@ -76,7 +76,7 @@ async function sendThroughPage(page, { title, email }) {
   const answer = await (await req.response()).json();
   expect(answer.status).toBe("ok");
   expect(answer.emailSent).toBe(false);
-  await expect(dlg.locator("#qtSendLinkNote")).toHaveText("The quote is marked sent, but the email couldn't be sent. Copy this link and send it to the customer yourself.");
+  await expect(dlg.locator("#qtSendLinkNote")).toHaveText("Email not sent. Copy this link and send it to the customer yourself.");
   await expect(dlg.locator("#qtSendLink")).toHaveValue(answer.link);
   await expect(dlg.locator("#qtSendLink")).toBeFocused();
   await expect(dlg.locator("#qtSendGo")).toHaveText("Done");
@@ -321,7 +321,7 @@ test("A quote end to end: the owner builds it with a quantity break, a custom li
   // ---- Send… -----------------------------------------------------------------------------------------------
   await page.locator("#qtSend").click();
   let send = page.getByRole("dialog", { name: "Send " + number });
-  await expect(send.locator(".cust-note").first()).toHaveText("The customer gets a link to see the quote, and to accept it or ask for changes. From now on its prices are fixed.");
+  await expect(send.locator(".cust-note").first()).toHaveText("Email isn't set up. This will create a link for you to copy and share. Prices will be fixed.");
   await expect(send.locator("#qtSendEmail")).toHaveValue(c.email);
   await expect(send.locator("#qtSendEmail")).toBeFocused();
   await expect(send.locator("#qtSendMsg")).toHaveValue("Thanks for asking, " + c.name + ".");
@@ -337,11 +337,12 @@ test("A quote end to end: the owner builds it with a quantity break, a custom li
   expect(s1.answer.sentTo).toBe(c.email);
 
   // Sent: its lines are fixed, its fields (but the internal note) only through the server's rules.
-  await expect(head(page).locator(".qt-st-sent")).toHaveText("Sent");
+  await expect(head(page).locator(".qt-st-sent")).toHaveText("Email not sent");
   await expect(page.locator("#qtSend")).toHaveText("Send again…");
-  await expect(page.locator("#qtPage .cust-sub").nth(1)).toContainText("to " + c.email);
+  await expect(page.locator("#qtPage .cust-sub").nth(1)).toContainText("Email not sent");
+  await expect(page.locator("#qtPage .cust-sub").nth(1)).not.toContainText("to " + c.email);
   await expect(page.locator("#qtPage .cust-sub").nth(1)).not.toContainText("times");
-  await expect(page.locator("#qtPage .cust-note").first()).toHaveText("This quote has been sent, so it is fixed as the customer has it: its lines, prices, title, note to the customer and expiry. Only the internal note can change. The rest can change again if the customer asks for changes.");
+  await expect(page.locator("#qtPage .cust-note").first()).toHaveText("Creating a share link fixed these details: its lines, prices, title, note to the customer and expiry. Only the internal note can change. The rest can change again if the customer asks for changes.");
   await expect(page.locator("#qtAddProduct")).toHaveCount(0);
   await expect(page.locator("#qtLines input[data-qt-qty]")).toHaveCount(0);
   await expect(page.locator("#qtLines").getByRole("button", { name: /^Change / })).toHaveCount(0);
@@ -352,7 +353,7 @@ test("A quote end to end: the owner builds it with a quantity break, a custom li
   // Send again… keeps the same link.
   await page.locator("#qtSend").click();
   send = page.getByRole("dialog", { name: "Send again: " + number });
-  await expect(send.locator(".cust-note").first()).toHaveText("The customer gets the same link again.");
+  await expect(send.locator(".cust-note").first()).toHaveText("Email isn't set up. This will create a link for you to copy and share. Prices will be fixed.");
   await expect(send.locator("#qtSendGo")).toHaveText("Send again");
   await send.locator("#qtSendCancel").click();
   await expect(send).toHaveCount(0);
@@ -501,10 +502,14 @@ test("The customer asks for changes; Back office revises the quote, sends it aga
   const s1 = await sendThroughPage(page, { title: "Send " + number, email: sendTo });
   expect(s1.answer.sentTo).toBe(sendTo);
 
-  // The customer's page lists it on their record.
+  // Both list views show that the link exists but email did not go out.
+  await workingShop(page, "all");
+  await openAdmin(page, "quotes");
+  await page.locator("#qtQ").fill(number);
+  await expect(page.locator(`#qtBody tr[data-qt-id="${id}"] .qt-st-sent`)).toHaveText("Email not sent");
   await openAdmin(page, "customers/" + c.id);
   const qrow = page.locator("#custPage table.cust-quotes tbody tr").filter({ hasText: number });
-  await expect(qrow).toContainText("Sent");
+  await expect(qrow).toContainText("Email not sent");
   await expect(qrow).toContainText("$120.00");
 
   // ---- the customer asks for changes ----------------------------------------------------------------------
@@ -567,7 +572,7 @@ test("The customer asks for changes; Back office revises the quote, sends it aga
   // Sent again: the same link.
   const s2 = await sendThroughPage(sp, { title: "Send " + number });
   expect(s2.token).toBe(s1.token);
-  await expect(head(sp).locator(".qt-st-sent")).toHaveText("Sent");
+  await expect(head(sp).locator(".qt-st-sent")).toHaveText("Email not sent");
   await expect(sp.locator("#qtPage .cust-sub").nth(1)).toContainText("(2 times)");
 
   // The customer sees the revised prices and may accept again.
@@ -687,7 +692,7 @@ test("Cancelling a quote: it asks first, the customer's link stops accepting it,
   await expect(ask).toContainText(`Cancel quote ${q.number}?`);
   await expect(ask).toContainText("The customer can no longer accept it, and it can't be sent again. This can't be undone.");
   await ask.getByRole("button", { name: "Keep it" }).click();
-  await expect(head(page).locator(".qt-st-sent")).toHaveText("Sent");
+  await expect(head(page).locator(".qt-st-sent")).toHaveText("Email not sent");
   // Yes, cancel it.
   await page.locator("#qtCancel").click();
   await confirmDialog(page, "Yes, cancel it");

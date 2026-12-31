@@ -1249,10 +1249,12 @@ async function adminRoute() {
   } finally {
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => {
       if (location.hash !== destination || adminRoute.lastPage === destination) return;
+      const initialPage = adminRoute.lastPage === undefined;
       adminRoute.lastPage = destination;
       const heading = app.querySelector("h1,h2,[role=heading]");
       if (heading && document.title === before) document.title = adminTitle_(heading.textContent.trim());
-      if (document.querySelector('[aria-modal="true"]') || document.activeElement?.matches?.("input,textarea,select,[contenteditable]")) return;
+      // Keep the skip link and menu reachable on first load. Focus content on subsequent route changes.
+      if (initialPage || document.querySelector('[aria-modal="true"]') || document.activeElement?.matches?.("input,textarea,select,[contenteditable]")) return;
       const target = heading || app;
       target.tabIndex = -1;
       target.focus();

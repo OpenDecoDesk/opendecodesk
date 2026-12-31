@@ -33,7 +33,7 @@ const at = (iso) => { NOW = RealDate.parse(iso); };
 
 const lib = new Function("Date", strip(read("functions/_lib/db.js")) +
   "\nreturn { nextEstimateNumber_, createEstimate, getEstimate, getEstimateByToken, listEstimates, setEstimateFields, saveEstimateItems," +
-  " markEstimateSent, markEstimateViewed, respondToEstimate, setEstimateConverted, cancelEstimate, estimateExpired, setSalesTaxSettings," +
+  " markEstimateSent, recordQuoteEmail, markEstimateViewed, respondToEstimate, setEstimateConverted, cancelEstimate, estimateExpired, setSalesTaxSettings," +
   " setLocaleSettings, ESTIMATE_STATUSES, ESTIMATE_FEE_KINDS, ESTIMATE_LINES_MAX, ESTIMATE_QTY_MAX };")(FakeDate);
 
 const MIGRATIONS = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}_/.test(f) && f >= "0006").sort();
@@ -789,7 +789,8 @@ const TOKEN_A = "a".repeat(32), TOKEN_B = "b".repeat(32);
   const ln = (unitPrice, taxable = true) => [{ kind: "custom", name: "Patch", qty: 1, unitPrice, taxable }];
   const e1 = await lm("2027-03-01T10:00:00.000Z", { customerId: lp, title: "Spring shirts", expiresOn: "2027-03-05" }, ln(100));
   const e2 = await lm("2027-03-02T10:00:00.000Z", { customerId: ls, title: "Caps 100% cotton" }, ln(50), async (id) => {
-    await lib.markEstimateSent(L2, id, { sentTo: "orders@sample.example" }); });
+    const attempt = await lib.markEstimateSent(L2, id, { sentTo: "orders@sample.example" });
+    await lib.recordQuoteEmail(L2, id, attempt, false); });
   const e3 = await lm("2027-03-03T10:00:00.000Z", { orgId: "beta", customerId: lp, title: "Hoodies" }, ln(200, false));
   const e4 = await lm("2027-03-04T10:00:00.000Z", { customerId: lx, title: "Bags" }, ln(30));
   const e5 = await lm("2027-03-04T10:00:00.000Z", { customerId: lp, title: "Same moment" }, ln(10), async (id) => { await lib.cancelEstimate(L2, id); });
@@ -800,9 +801,12 @@ const TOKEN_A = "a".repeat(32), TOKEN_B = "b".repeat(32);
   ok("most recently changed first, and the later id first when two changed at the same moment", same(li.estimates.map(e => e.id), [e5, e4, e3, e2, e1]));
   const one = li.estimates.find(e => e.id === e1);
   ok("an entry has its id, number, shop, customer, title, status, total, expiry, expired flag, sent and updated times and order",
-    keys(one) === "customerId,customerName,expired,expiresOn,id,number,orderId,orgId,sentAt,status,title,total,updatedAt");
+    keys(one) === "customerId,customerName,emailAccepted,expired,expiresOn,id,number,orderId,orgId,sentAt,status,title,total,updatedAt");
   ok("…as the quote has them", one.number === "Q-00001" && one.orgId === "acme" && one.customerId === lp && one.customerName === "Pat Example" && one.title === "Spring shirts" &&
     one.status === "draft" && one.expiresOn === "2027-03-05" && one.sentAt === "" && one.orderId === "" && one.updatedAt === "2027-03-01T10:00:00.000Z");
+  ok("the list distinguishes a failed email from no attempt, without exposing a recipient or token",
+    one.emailAccepted === null && li.estimates.find(e => e.id === e2).emailAccepted === false &&
+    li.estimates.every(e => !("sentTo" in e) && !("token" in e)));
   ok("a draft past its date is flagged expired; one with no date isn't", one.expired === true && li.estimates.find(e => e.id === e4).expired === false);
   ok("a customer with no name is listed by company", li.estimates.find(e => e.id === e2).customerName === "Sample Works");
   ok("a draft's total uses today's tax (20% added)", one.total === 120);

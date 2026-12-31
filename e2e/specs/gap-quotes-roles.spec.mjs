@@ -127,12 +127,12 @@ async function sendInPage(page, shop, email) {
   const f = page.locator("#qtSendForm");
   await f.locator("#qtSendEmail").fill(email);
   await f.locator("#qtSendGo").click();
-  await expect(f.locator("#qtSendLinkNote")).toContainText("The quote is marked sent, but the email couldn't be sent.");
+  await expect(f.locator("#qtSendLinkNote")).toContainText("Email not sent.");
   const link = await f.locator("#qtSendLink").inputValue();
   expect(link).toMatch(new RegExp("^https://" + shop.subdomain + "\\.localhost/\\?estimate=[0-9a-f]{32}$"));
   await f.locator("#qtSendGo").click();   // now "Done"
   await expect(f).toHaveCount(0);
-  await expect(statusTag(page)).toHaveText("Sent");
+  await expect(statusTag(page)).toHaveText("Email not sent");
   await expect(page.locator("#qtSend")).toHaveText("Send again…");
   return tokenOf(link);
 }

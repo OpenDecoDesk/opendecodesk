@@ -235,7 +235,7 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
     for(const a of s.assignments||[]) {
       if(!a.choices.length) continue;
       if(a.selected && !s.conflicts.some(c=>/separate destination/i.test(c))) { selected[a.name]=a.selected; continue; }
-      const select=node("select",null,node("label","Where should we record "+a.name+"? ",node("p",null,panel)));
+      const select=node("select",null,node("label","Where should we record "+(a.label||a.name)+"? ",node("p",null,panel)));
       node("option","Choose account",select).value="";
       for(const account of a.choices) node("option",account.name,select).value=account.id;
       mapping.push([a.name,select]);
@@ -273,7 +273,7 @@ async function renderHybridGuide_({node,button,field,ask,page,app,state,status,m
     for(const item of r.links||[]) node("p",item.customer+" · "+item.kind+" "+item.id,details);
     for(const b of [r.backup,r.webBackup]) if(b) node("p",(b===r.backup?"Desktop":"Website")+" backup · "+new Date(b.at).toLocaleString(),details);
     node("p","Stock sharing "+(s.stock?"on":"off")+" · gift card requests "+(s.gifts?"on":"off"),details);
-    for(const dest of s.destinations||[]) node("p",dest.source+" → "+dest.name,details);
+    for(const dest of s.destinations||[]) node("p",dest.source+" → "+dest.name,dest.source.startsWith("Unassigned ")?panel:details);
     for(const warning of [...(r.warnings||[]),...(s.warnings||[])]) node("p",warning,details);
     metrics(details,r.totals||s.totals||{});
     if(!s.automatic && phase==="rehearsed") {

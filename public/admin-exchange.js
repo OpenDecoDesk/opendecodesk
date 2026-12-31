@@ -433,7 +433,7 @@ async function renderExchange_(app,view='home') {
       const code=!desktop && field("Code shown on the desktop","text");
       const confirm=field("I have backups and approve the ownership change.","checkbox");
       if(!desktop) node("p","Quick pairing activates immediately. Use it only for a new shop with no records to migrate. For an existing business, continue to staged migration below.");
-      button(desktop?"Prepare pairing file":"Enable hybrid exchange",async()=>{
+      button(desktop?"Prepare pairing file":"Pair using file",async()=>{
         if(!confirm.checked) throw new Error("Confirm the ownership change first.");
         await ask("pair",desktop?{confirm:true}:{confirm:true,request:await read(request),code:code.value.trim()});
         await renderExchange_(app,"manual");
@@ -491,7 +491,7 @@ async function renderExchange_(app,view='home') {
         if(preview.summary.planning) return;
         const selections=[];
         for(const src of preview.summary.assignments || []) {
-          const select=node("select",null,node("label",src.name+" → ",node("p",null,box)));
+          const select=node("select",null,node("label",(src.label||src.name)+" → ",node("p",null,box)));
           node("option","Choose desktop account",select).value="";
           for(const dest of src.choices) node("option",dest.name,select).value=dest.id;
           select.value=src.selected || "";
@@ -499,6 +499,10 @@ async function renderExchange_(app,view='home') {
         }
         button("Import and record receipt",async()=>{
           const accounts=Object.fromEntries(selections.map(([name,input])=>[name,Number(input.value)]));
+          if(preview.summary.invoiceCorrections?.length) {
+            if(!window.confirm("I compared the affected invoices, amounts and shipping addresses with the website. Apply these corrections to the desktop orders?")) return;
+            data.reviewInvoice=preview.summary.packageId;
+          }
           const result=await ask("import",{...data,accounts,confirm:preview.summary.packageId});
           await renderExchange_(app,"manual");
           showToast(result.duplicate?"Already imported.":"Imported through position "+result.cursor+". Reload before opening the new shops.");

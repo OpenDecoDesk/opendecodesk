@@ -85,7 +85,7 @@ export async function contactWarning(db, now=Date.now()) {
 
 function migrationWarning(stage,now) {
   if(!stage.guided || !(now-Date.parse(stage.lastProgress)>=1800000)) return "";
-  return "Migration has made no progress since "+stage.lastProgress+". Web sales remain paused. Open Website connection to resume or review cancellation."+
+  return "Migration has made no progress since "+stage.lastProgress+". Web sales remain paused. Open Settings → Website connection on the approved computer to resume or review cancellation."+
     (stage.expectedReopen ? " Expected reopening: "+stage.expectedReopen+"." : "");
 }
 

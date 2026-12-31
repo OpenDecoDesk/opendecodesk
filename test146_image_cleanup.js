@@ -170,6 +170,11 @@ function bucket(objects){
     const paged = pagedScan.orphans.map(o => o.key).sort();
     ok("…read a page of rows at a time, the last page's reference still counts", JSON.stringify(paged) === JSON.stringify(await oldOrphans(env2, d1, now)) && !paged.includes("uploads/acme/paged6.jpg"));
     const many = Array.from({ length: 1003 }, (_, i) => "uploads/acme/many" + i + ".jpg");
+    let notRechecked=false;
+    try { await orphan.deleteOrphanImages(env2,d1,many,{now,scanId:pagedScan.scanId}); }
+    catch(error) { notRechecked=error.userFacing && error.message.includes("out of date"); }
+    ok("the server refuses deletion until the final reference check completes",notRechecked);
+    await recheck(orphan,env2,d1,pagedScan.scanId,now);
     const delMany = await orphan.deleteOrphanImages(env2, d1, many, { now, scanId: pagedScan.scanId });
     ok("deleting more than 1,000 at once: the rest are listed as kept, not silently dropped", delMany.kept.filter(k => /delete the rest next/.test(k.why)).length === 3 && delMany.kept.length === 1003);
     await orphan.deleteOrphanImages(env2, d1, ["uploads/acme/lonely.jpg", "uploads/acme/lonely-thumb.jpg", "uploads/acme/html1.jpg"], { now, scanId: pagedScan.scanId });

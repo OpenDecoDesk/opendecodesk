@@ -62,6 +62,20 @@ const setup="this is an isolated test instance";
     await w.prepare("INSERT INTO orgs(orgId,name,subdomain,createdAt,updatedAt) VALUES('shop','Tee','shop','t','t')").run();
     await w.prepare("INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,totalCents,subtotalCents) VALUES('A','shop','Buyer','','2026-12-01',100,100)").run();
     await w.prepare("INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('A','shop','Tee','shirt',1,100,100)").run();
+    const volume=Number(process.env.ODD_GUIDED_ORDERS||1);
+    const card=process.env.ODD_GUIDED_CARD==="1";
+    if(volume>1) {
+      assert.ok(Number.isSafeInteger(volume));
+      const series="WITH RECURSIVE s(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM s WHERE n<"+volume+") ";
+      await w.batch([
+        series+"INSERT INTO customers(id,name,createdAt,updatedAt) SELECT n,'Buyer'||n,'t','t' FROM s WHERE n=1 OR "+Number(card),
+        "UPDATE orders SET customerId=1,paid=1",
+        series+"INSERT INTO orders(orderId,orgId,customerName,contact,placedAt,totalCents,subtotalCents,customerId,paid) SELECT 'A'||n,'shop','Buyer','','2026-12-01',100,100,"+(card?"n":"1")+",1 FROM s WHERE n>1",
+        "INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) SELECT orderId,'shop','Tee','shirt',1,100,100 FROM orders WHERE orderId<>'A'",
+        "INSERT INTO order_payments(orderId,amountCents,method,receivedAt,externalRef,accountId) SELECT orderId,100,"+(card?"'card',placedAt,'pi_'||orderId,NULL":"'cash',placedAt,'',4")+" FROM orders",
+        ...(card?["INSERT INTO checkout_sessions SELECT orderId,'cs_'||orderId,100,'2026-01-01','2026-01-02' FROM orders"]:[])
+      ].map(sql=>w.prepare(sql)));
+    }
     async function request(admin,op,fields={}) {
       const url=admin?origin:"http://localhost";
       const result=await mf.dispatchFetch(url+"/api/orders",{method:"POST",headers:{
@@ -116,7 +130,7 @@ const setup="this is an isolated test instance";
     await desk.render();
     assert.ok(desk.button("Sync now"),desk.app.textContent);
     assert.equal((await request(true,"status")).staged,false);
-    assert.equal((await d.prepare("SELECT COUNT(*) n FROM orders").first()).n,1);
+    assert.equal((await d.prepare("SELECT COUNT(*) n FROM orders").first()).n,volume);
     assert.equal(desk.reloads(),3);
     assert.deepEqual(desk.calls.filter(c=>c.op==="guideFinish").map(c=>c.confirm),[true]);
     assert.equal(desk.calls.some(c=>JSON.stringify(c).includes(password)),false);
@@ -133,9 +147,9 @@ const setup="this is an isolated test instance";
     await w.prepare("INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('B','shop','Tee','shirt',1,100,100)").run();
     await request(false,"sync");
     const sale=total();
-    assert.equal((await d.prepare("SELECT COUNT(*) n FROM orders").first()).n,2);
+    assert.equal((await d.prepare("SELECT COUNT(*) n FROM orders").first()).n,volume+1);
     await request(false,"sync");
-    assert.equal((await d.prepare("SELECT COUNT(*) n FROM orders").first()).n,2);
+    assert.equal((await d.prepare("SELECT COUNT(*) n FROM orders").first()).n,volume+1);
     console.log("Local web D1 costs",JSON.stringify({onboarding,idle,sale}));
     console.log("3-button onboarding via DOM and worker with D1 and R2 passed");
   } finally { closeBrowsers(); await mf.dispose(); }

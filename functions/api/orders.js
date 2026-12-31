@@ -114,7 +114,7 @@ import {
   listCustomers, getCustomer, saveCustomer, setCustomerArchived, mergeCustomers, setOrderCustomer,
   normalizeQtyBreaks_, orderBreakQty_,
   normalizeMinQty_, cartMinQtyProblem_,
-  createEstimate, getEstimate, listEstimates, saveEstimateItems, setEstimateFields, markEstimateSent, setEstimateConverted, cancelEstimate,
+  createEstimate, getEstimate, listEstimates, saveEstimateItems, setEstimateFields, markEstimateSent, recordQuoteEmail, setEstimateConverted, cancelEstimate,
   listDiscountCodes, getDiscountCode, saveDiscountCode, createDiscountCodesForEmails, setDiscountCodeActive, deleteDiscountCode,
   checkDiscountCode, claimDiscountCode, releaseDiscountCodeUse,
   priceItem, CUSTOM_DESIGN_KINDS, CUSTOM_PLAIN_LOCATION, customFromConfig,
@@ -223,7 +223,16 @@ const p9Input_ = (body, name) => {
 };
 // The storefront's ship-date estimate (phase 9): the plan of the work already in, kept 60 seconds per database in this
 // isolate (it is the same for every cart), and the owner's note shown under the date.
-const SHIP_ESTIMATE_BASE_ = new WeakMap();
+// A fresh D1 binding wrapper may be handed to each request. Reuse the
+// database's random namespace, keeping plans inside this isolate only.
+const SHIP_ESTIMATE_BASE_ = new Map();
+async function shipPlanKey_(db,host) {
+  try {
+    const row=await db.prepare("SELECT version FROM list_cache_versions WHERE name='_ns'").first();
+    if(row?.version) return JSON.stringify([host,row.version]);
+  } catch(e) { /* Pre-cache installations use object identity. */ }
+  return db.requestBase || db;
+}
 const SHIP_ESTIMATE_BASE_MS_ = 60000;
 const SHIP_ESTIMATE_NOTE_ = "This is an estimate — you'll get a firmer date once we accept your order.";
 // The id a db.js save answered with: a number, or an object's id.
@@ -922,6 +931,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "listDigitizingJobs", "saveDigitizingJob", "deleteDigitizingJob",
   // Phase 9 (migrations/0122): the capacity calendar and its settings, supplies stock, staff time, scanning an order
   // and its job ticket.
+  "getBranchJobs", "saveBranchScope",
   "getCapacityPlan", "listCapacityResources", "saveCapacityResource", "deleteCapacityResource", "setCapacityException", "getCapacitySettings", "updateCapacitySettings",
   "listSupplies", "saveSupply", "receiveSupply", "countSupply", "adjustSupply", "listSupplyMovements", "voidSupplyMovement", "listSupplyUsage", "saveSupplyUsage",
   "clockIn", "clockOut", "myTimeStatus", "listTimeEntries", "getTimesheet", "saveTimeEntry", "voidTimeEntry",
@@ -1305,6 +1315,7 @@ const PRODUCT_COST_AUDIT_FIELDS_ = ["transferCost", "suppliesCost"];
 // map nor its own "always on" list.
 const FEATURE_ACTIONS = {
   production: [
+    "getBranchJobs", "saveBranchScope",
     "listThreads", "saveThread", "deleteThread", "importThreadChart",
     "listSpoolSizes", "saveSpoolSize", "deleteSpoolSize", "saveThreadInventory", "deleteThreadInventory",
     "getNeedleSettings", "saveNeedleSize", "deleteNeedleSize", "saveNeedleType", "deleteNeedleType",
@@ -2311,6 +2322,65 @@ async function handleOrdersPost_(context, listBefore = null) {
   const actionContext_ = () => ({ env, request, host, body, requireAdmin, ACTION_PERM_, jsonResponse, can_, audit, auditStrict, adminActor,
     adminUser: typeof adminUser === "function" ? adminUser : () => null });
 
+  // Branch jobs are a separate, read-only permission. Never reuse the full
+  // order or calendar endpoints here, even for a selected shop.
+  if (body.action === "getBranchJobs" || body.action === "saveBranchScope") {
+    const denied = await requireAdmin(env, host, body.key, request, "Not available here.", ACTION_PERM_[body.action]);
+    if (denied) return denied;
+    const me = adminUser(request), owner = !!(me?.roleInfo?.locked && me.roleInfo.key === "admin");
+    if (!owner && !Number.isSafeInteger(me?.id)) return forbidden_("Sign in with a named account.");
+    const db = env.DB, save = body.action === "saveBranchScope";
+    if (save && !owner) return forbidden_("Only an administrator can assign branch access.");
+    if (save) {
+      const {orgId, label, users, version, createdAt} = body;
+      if (typeof orgId !== "string" || !orgId || typeof label !== "string" || label.length>80 ||
+          typeof version !== "string" || typeof createdAt !== "string" || !Array.isArray(users) || users.length>200 ||
+          !users.every(id=>Number.isSafeInteger(id) && id>0) || new Set(users).size!==users.length ||
+          (users.length && !label.trim()))
+        return jsonResponse({status:"error",message:"Choose a shop and enter a location before assigning staff."},400);
+      // Compare the version and the shop creation timestamp inside the write.
+      const changed = await db.prepare(`INSERT OR REPLACE INTO global_settings(key,value)
+        SELECT 'productionBranch:'||g.orgId,json_object('label',?,'users',json(?),'created',g.createdAt,'version',?)
+        FROM orgs g LEFT JOIN global_settings s ON s.key='productionBranch:'||g.orgId
+        WHERE g.orgId=? AND g.createdAt=? AND COALESCE(json_extract(s.value,'$.version'),'')=?
+          AND (SELECT COUNT(*) FROM users WHERE status='active' AND role<>'admin' AND id IN
+            (SELECT value FROM json_each(?)))=? RETURNING key`)
+        .bind(label.trim(),JSON.stringify(users),crypto.randomUUID(),orgId,createdAt,version,JSON.stringify(users),users.length).first();
+      if (!changed) return jsonResponse({status:"error",message:"Shop or staff changed. Refresh before saving."},409);
+      audit({orgId,orderId:null,action:"branch.assignment",detail:{label:label.trim(),users}});
+      return jsonResponse({status:"ok"});
+    }
+    const allowed = `s.key='productionBranch:'||g.orgId AND json_extract(s.value,'$.created')=g.createdAt
+      AND EXISTS (SELECT 1 FROM json_each(s.value,'$.users') WHERE value=?)`;
+    const branches = (await db.prepare(owner ?
+      `SELECT g.orgId,g.name,s.value,g.createdAt FROM orgs g LEFT JOIN global_settings s
+        ON s.key='productionBranch:'||g.orgId ORDER BY g.name,g.orgId` :
+      `SELECT g.orgId,g.name,json_extract(s.value,'$.label') label FROM orgs g JOIN global_settings s
+        ON ${allowed} ORDER BY g.name,g.orgId`).bind(...(owner?[]:[me.id])).all()).results;
+    if (owner) for (const b of branches) {
+      const saved = JSON.parse(b.value || "{}");
+      b.version = saved.version || "";
+      b.users = saved.created===b.createdAt ? saved.users : [];
+      b.label = saved.created===b.createdAt ? saved.label : "";
+      delete b.value;
+    }
+    const orgId = body.orgId ?? branches[0]?.orgId;
+    if (orgId!=null && !branches.some(b=>b.orgId===orgId)) return forbidden_("Choose an assigned branch.");
+    if (body.after!=null && (!Number.isSafeInteger(body.after) || body.after<0))
+      return jsonResponse({status:"error",message:"Choose a valid page."},400);
+    const jobs = orgId==null ? [] : (await db.prepare(`
+      SELECT o.orderId,i.id,i.productId,i.size,i.qty,i.manufacturedQty,o.dueDate
+      FROM order_items i JOIN orders o ON o.orderId=i.orderId AND o.orgId=i.orgId
+      JOIN orgs g ON g.orgId=o.orgId ${owner?"":"JOIN global_settings s ON "+allowed}
+      WHERE i.orgId=? AND i.id>? AND o.isTest=0 AND o.voidedAt IS NULL AND o.completedAt IS NULL
+        AND o.manufacturedAt IS NULL AND i.cancelDate IS NULL AND i.productId<>'__giftcard__'
+      ORDER BY i.id LIMIT 101`).bind(...(owner?[]:[me.id]),orgId,body.after||0).all()).results;
+    const more=jobs.length>100;
+    if (more) jobs.pop();
+    const staff=owner ? (await db.prepare("SELECT id,name,email FROM users WHERE status='active' AND role<>'admin' ORDER BY name,id").all()).results : undefined;
+    return jsonResponse({status:"ok",branches,orgId,jobs,more,staff});
+  }
+
   // ---- listOrgs — admin org picker -------------------------------------------
   if (body.action === "listOrgs") {
     const denied = await requireAdmin(env, host, body.key, request, "Not available here.", ACTION_PERM_[body.action]);
@@ -2780,8 +2850,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     // and can be deposited in parts.
     if (body.action === "listCashoutPayments") {
       const lineAcct = Number(body.accountId) || 0;
-      const rows = await getDepositPayments(env.DB);
-      return jsonResponse({ status: "ok", payments: rows.map(p => ({ id: p.id, orderId: p.orderId, orgId: p.orgId, customerName: p.customerName, method: p.method,
+      const {payments: rows, more} = await getDepositPayments(env.DB, null, {method: body.method, before: body.before});
+      return jsonResponse({ status: "ok", more, payments: rows.map(p => ({ id: p.id, orderId: p.orderId, orgId: p.orgId, customerName: p.customerName, method: p.method,
         accountId: p.accountId, accountName: p.accountName, direct: p.accountId === lineAcct,
         whole: p.accountId === lineAcct || p.method === "card",   // can't be deposited in parts: a check, or a Stripe charge (paid out whole)
         receivedAt: p.receivedAt,
@@ -2929,7 +2999,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         const wanted = Array.isArray(body.allocations) ? body.allocations.map(a => ({ id: Number(a && a.paymentId), cents: Math.round(Number(a && a.amount) * 100) }))
           : (Array.isArray(body.paymentIds) ? body.paymentIds.map(id => ({ id: Number(id), cents: null })) : []);
         const seen = new Set();
-        const asks = wanted.filter(a => Number.isInteger(a.id) && a.id > 0 && !seen.has(a.id) && seen.add(a.id)).slice(0, 200);
+        const asks = wanted.filter(a => Number.isInteger(a.id) && a.id > 0 && !seen.has(a.id) && seen.add(a.id));
+        if (asks.length > 200) return bad("One deposit can cover up to 200 payments. No payments were matched.");
         if (!asks.length) return bad("Tick the payments this deposit covers.");
         const pays = await getDepositPayments(env.DB, asks.map(a => a.id));
         if (pays.length !== asks.length) return bad("One or more of those payments isn't available any more (already deposited, matched, voided, or not a Venmo/cash/check payment) — reload and pick again.");
@@ -5477,7 +5548,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     return { items };
   };
   // The link's token answers for the customer (accept, ask for changes), so only a role that can edit quotes gets it.
-  const estimateAnswer_ = ({ estimate: { token, ...est }, ...got }) => jsonResponse({ status: "ok", estimate: can_("quotes.estimates", "edit") ? { ...est, token } : est, items: got.items, customer: got.customer, totals: got.totals });
+  const estimateAnswer_ = async ({ estimate: { token, ...est }, ...got }) => jsonResponse({ status: "ok", emailReady: typeof emailCanSend === "function" ? await emailCanSend(env).catch(() => false) : undefined, estimate: can_("quotes.estimates", "edit") ? { ...est, token } : est, items: got.items, customer: got.customer, totals: got.totals });
 
   // ---- listEstimates — the Quotes list (and a customer's quotes on their page) ----
   if (body.action === "listEstimates") {
@@ -5660,12 +5731,22 @@ async function handleOrdersPost_(context, listBefore = null) {
       const r = await markEstimateSent(env.DB, id, { sentTo: email, token, taxMode, taxRateBps, newLink });
       if (r && r.error) return jsonResponse({ status: "error", message: r.error }, 409);
       const sent = await getEstimate(env.DB, id);
+      // A second editor may have reissued or cancelled the quote since this
+      // attempt. Never combine one attempt's link with another's recipient.
+      if (!sent?.estimate || sent.estimate.status !== "sent" || sent.estimate.sendCount !== r.sendCount ||
+          sent.estimate.token !== r.token || sent.estimate.sentTo !== email) {
+        return jsonResponse({ status: "error", message: "The quote changed during sending. Reload it before trying again." }, 409);
+      }
       const base = org.subdomain ? `https://${org.subdomain}.${rootDomain(env)}` : new URL(request.url).origin;
-      const link = `${base}/?estimate=${token}`;
+      const link = `${base}/?estimate=${r.token}`;
       const message = body.message !== undefined ? String(body.message == null ? "" : body.message).slice(0, 3000) : (sent.estimate.message || "");
       // The greeting names the customer on file (their company when the record has no person's name).
       const customerName = String((sent.customer && (sent.customer.name || sent.customer.company)) || "");
-      const emailSent = !!(await sendEstimateEmail(env, { estimate: sent.estimate, items: sent.items, totals: sent.totals, orgName: org.name || "", link, message, customerName }));
+      let emailSent = false;
+      try { emailSent = !!(await sendEstimateEmail(env, { to: email, estimate: sent.estimate, items: sent.items, totals: sent.totals, orgName: org.name || "", link, message, customerName })); }
+      catch { /* Keep the link available for manual sharing. */ }
+      try { await recordQuoteEmail(env.DB, id, r, emailSent); }
+      catch { /* Older databases show link creation only. */ }
       audit({ orgId: est.orgId, orderId: null, action: "estimate.sent",
         detail: { estimateId: id, number: est.number, to: email, emailSent, total: sent.totals ? sent.totals.total : null, sendCount: Number(sent.estimate.sendCount) || 1, ...(newLink ? { newLink: true } : {}) } });
       return jsonResponse({ status: "ok", sentTo: email, emailSent, link });
@@ -9142,7 +9223,11 @@ async function handleOrdersPost_(context, listBefore = null) {
         const r = await deleteOrphanImages(env, env.DB, body.keys, { scanId });
         if (r.deleted.length) audit({ orgId: null, orderId: null, action: "images.orphans_deleted", detail: { count: r.deleted.length, keys: r.deleted.slice(0, 500) } });
         return jsonResponse({ status: "ok", ...r });
-      } catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400); throw e; }
+      } catch (e) {
+        if(e?.userFacing && e.scanId) return jsonResponse({status:"ok",scanId:e.scanId,phase:e.phase,paused:e.message,done:false});
+        if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 400);
+        throw e;
+      }
     }
 
     // Blanks → Import from PDF, when the layout reader can't make sense of the PDF: its text, read by a
@@ -12429,9 +12514,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   // size?, config? }]. A cart with nothing to make (all from finished stock, say) is ready as soon as its blanks are.
   async function cartDeliveryPlan_(shopId, orgRow, items, lookups) {
     {
-      const baseOf = env.DB.requestBase || env.DB;   // kept for the binding, not for this one request's view of it
+      const baseOf = await shipPlanKey_(env.DB, new URL(request.url).host);
       let base = SHIP_ESTIMATE_BASE_.get(baseOf);
-      if (!base || Date.now() - base.at > SHIP_ESTIMATE_BASE_MS_) {
+      if (!base || Date.now() < base.at || Date.now() - base.at > SHIP_ESTIMATE_BASE_MS_) {
         const today = await localToday(env);
         const settings = normalizeCapacitySettings(await getCapacitySettings(env.DB));
         // The window covers the slowest vendor a cart could wait on (60 business days at most, migrations/0131).
@@ -12442,6 +12527,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         const plan = planCapacity({ jobs: jobs || [], resources: active, exceptions, settings, startDay: today, days: settings.planWeeks * 7, today });
         base = { at: Date.now(), today, settings, resources: active, exceptions, plan };
         SHIP_ESTIMATE_BASE_.set(baseOf, base);
+        if (SHIP_ESTIMATE_BASE_.size > 4) SHIP_ESTIMATE_BASE_.delete(SHIP_ESTIMATE_BASE_.keys().next().value);
       }
       const inputs = await getShipEstimateInputs(env.DB, shopId, items, { lookups });
       const cartJobs = (inputs && inputs.cartJobs) || [];

@@ -55,13 +55,14 @@ test.describe("signing in and out", () => {
     const owner = readCredentials().users.owner;
     await page.goto(ADMIN + "/");
     await signInThroughPage(page, { email: owner.email, password: owner.password + "-wrong" });
-    await expect(toast(page)).toContainText("That email and password don't match.");
-    await expect(page.locator("#adminPanel")).toContainText("Passphrase required.");
+    await expect(page.getByRole("dialog", { name: "Sign in" }).getByRole("alert")).toHaveText("That email and password don't match. Try again.");
+    await expect(page.locator("#adminEmailInput")).toHaveValue(owner.email);
+    await expect(page.locator("#adminPassInput")).toHaveValue("");
     await expect(menu(page)).toHaveCount(0);
 
     await tryAgain(page);
     await signInThroughPage(page, { email: "nobody-" + slug("x") + "@example.test", password: owner.password });
-    await expect(toast(page).last()).toContainText("That email and password don't match.");
+    await expect(page.getByRole("dialog", { name: "Sign in" }).getByRole("alert")).toHaveText("That email and password don't match. Try again.");
     await expect(menu(page)).toHaveCount(0);
 
     // The right password still works afterwards.
@@ -231,7 +232,7 @@ test.describe("a session that ends", () => {
     await expect(toast(page)).toContainText("Password changed. Sign in with the new one.");
 
     await signInThroughPage(page, { email: u.email, password: u.password });
-    await expect(toast(page).last()).toContainText("That email and password don't match.");
+    await expect(page.getByRole("dialog", { name: "Sign in" }).getByRole("alert")).toHaveText("That email and password don't match. Try again.");
     await tryAgain(page);
     await signInThroughPage(page, { email: u.email, password: next });
     await expect(menu(page)).toBeVisible();
@@ -364,7 +365,7 @@ test.describe("users and roles", () => {
     await theirPage.reload();
     await tryAgain(theirPage);
     await signInThroughPage(theirPage, u);
-    await expect(toast(theirPage).last()).toContainText("That email and password don't match.");
+    await expect(theirPage.getByRole("dialog", { name: "Sign in" }).getByRole("alert")).toHaveText("That email and password don't match. Try again.");
 
     await row().getByRole("button", { name: "Enable", exact: true }).click();
     await expect(toast(page)).toContainText("Enabled.");
@@ -384,7 +385,7 @@ test.describe("users and roles", () => {
     const theirPage = await as(null);
     await theirPage.goto(ADMIN + "/");
     await signInThroughPage(theirPage, { email: u.email, password: u.password });
-    await expect(toast(theirPage)).toContainText("That email and password don't match.");
+    await expect(theirPage.getByRole("dialog", { name: "Sign in" }).getByRole("alert")).toHaveText("That email and password don't match. Try again.");
     await tryAgain(theirPage);
     await signInThroughPage(theirPage, { email: u.email, password: temp });
     await expect(theirPage.getByRole("heading", { name: "Choose your password", level: 1 })).toBeVisible();

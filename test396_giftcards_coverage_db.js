@@ -90,6 +90,8 @@ const BOOM = "D1_ERROR: the network connection was lost";
     // Reconstruct the pre-tax schema without the later hybrid ownership trigger
     // that depends on these columns. Keep all current-schema fixtures intact.
     old._raw.exec("DROP TRIGGER IF EXISTS exchange_lock_orders_update");
+    // Migration 0151 indexes paidForWork. The legacy fixture predates both the column and its index.
+    old._raw.exec("DROP INDEX idx_board_open_priority");
     for (const c of ["taxMode", "rushFeeCents", "rushFeeTaxCents", "rushFeePending", "paidForWork", "shippingDiscountCents"]) old._raw.exec("ALTER TABLE orders DROP COLUMN " + c);
     const st = await lib.getOrderCheckoutState(old, "L1");
     ok("the order still reads as owing its $20 (every order inclusive, no rush fee, no shipping discount)", !!st && st.total === 20 && st.paid === false);

@@ -81,6 +81,8 @@ function fakeWorld() {
     }
     if (u.host === "api.cloudflare.com") {
       const p = u.pathname.replace("/client/v4", "");
+      if (p.endsWith("/domains/managed")) return cfOk({ enabled: false });
+      if (p.endsWith("/domains/custom")) return cfOk({ domains: [] });
       if (p === "/accounts/acct-1/r2/buckets" && method === "POST") {
         if (!cf.r2On) return json(403, { success: false, errors: [{ code: 10042, message: "Please enable R2 through the Cloudflare Dashboard." }] });
         const name = JSON.parse(body).name; if (cf.buckets.has(name)) return json(409, { success: false, errors: [{ code: 10004, message: "The bucket you tried to create already exists." }] });

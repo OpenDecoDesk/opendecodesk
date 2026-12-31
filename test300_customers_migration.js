@@ -303,8 +303,11 @@ function checkRules(d1, built) {
       db.q("PRAGMA index_list(orders)").filter(i => i.name === "idx_orders_customer")[0].unique === 0));
   const customerIndexes = (db) => JSON.stringify(db.q("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'customers' AND sql IS NOT NULL ORDER BY name").map(r => r.name));
   ok("0108 supplies only the unique email index", customerIndexes(empty) === '["idx_customers_email"]');
-  empty.execFile(read("migrations/0149_customer_directory.sql"));
-  ok("directory indexes match a fresh install", customerIndexes(fresh) === customerIndexes(empty) && JSON.parse(customerIndexes(empty)).length === 6);
+  const aliasIndex = "CREATE INDEX idx_customers_merged_email ON customers(email, id DESC, mergedIntoId) WHERE mergedIntoId IS NOT NULL";
+  ok("checkout alias lookup is indexed on both fresh and upgraded databases",
+    [fresh, latest].every(db => indexSql(db, "idx_customers_merged_email") === aliasIndex));
+  ok("all five directory indexes plus the email and alias indexes match a fresh install",
+    customerIndexes(fresh) === customerIndexes(latest) && JSON.parse(customerIndexes(latest)).length === 7);
   const customerTriggers = db => db.q("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='customers' ORDER BY name");
   ok("0108 alone adds no customer triggers", customerTriggers(empty).length === 0);
   const expected = ["delete","insert","update"].map(op=>"exchange_pause_customers_"+op);

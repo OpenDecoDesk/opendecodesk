@@ -126,7 +126,9 @@ function spying(d1) {
   const exists = steps(`SELECT oi.id FROM order_items oi WHERE EXISTS (SELECT 1 FROM product_blank_links bl WHERE bl.orgId = oi.orgId AND bl.productId = oi.productId AND bl.blankId IN (SELECT value FROM json_each(?)))`, "[1]");
   ok("…the open lines' check by blank can use it too", exists.some(t => /product_blank_links|bl\b/.test(t) && /USING (COVERING )?INDEX (idx_prod_blank_link_blank|idx_prod_blank_link|sqlite_autoindex)/.test(t)));
   const dbJs = read("functions/_lib/db.js");
-  ok("db.js still reads them that way (getBlankReservations)", dbJs.includes(`FROM product_blank_links\${only ? " WHERE blankId IN (SELECT value FROM json_each(?))" : ""}`));
+  const reservations=dbJs.slice(dbJs.indexOf("export async function getBlankReservations"),dbJs.indexOf("function holdFor_"));
+  ok("no links are read for an empty set of held lines", reservations.includes("!linkKeys.length ? []"));
+  ok("held lines use exact shop, product, colour and size keys", reservations.includes("CROSS JOIN product_blank_links") && reservations.includes("l.productSize = json_extract"));
   const line = /CREATE INDEX IF NOT EXISTS idx_prod_blank_link_blank ON product_blank_links\(blankId, blankColor, blankSize\);/;
   ok("migration 0112 and schema.sql both create the index", line.test(read("migrations/0112_growth_indexes.sql")) && line.test(read("schema.sql")));
 

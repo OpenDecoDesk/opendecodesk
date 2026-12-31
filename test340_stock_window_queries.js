@@ -112,7 +112,7 @@ function counting(d1) {
   await lib.getFinishedStock(small.db, "acme", "small");
   ok(`12 colors × 8 sizes takes the same queries as 2 × 2 (${big.log.length})`, big.log.length === small.log.length && big.log.length <= 11 || (console.log("   ", big.log.length, small.log.length), false));
   ok("…the links read once, for this product", big.log.filter(q => /FROM product_blank_links l/.test(q)).length === 1);
-  ok("…and only those blanks' reservations (not every link in the install)", big.log.some(q => /FROM product_blank_links WHERE blankId IN \(SELECT value FROM json_each/.test(q)) &&
+  ok("…and only those blanks' reservations (not every link in the install)", big.log.some(q => /FROM product_blank_links bl WHERE bl\.orgId = oi\.orgId AND bl\.productId = oi\.productId AND bl\.blankId IN \(SELECT value FROM json_each/.test(q)) &&
     !big.log.some(q => /FROM product_blank_links\s*$/.test(q.trim())));
 
   console.log("\n=== The Stock window's request ===");

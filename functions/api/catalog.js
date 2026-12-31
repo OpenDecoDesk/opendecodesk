@@ -207,6 +207,32 @@ const DISCOUNT_BOX_SQL_ = `SELECT 1 AS ok FROM discount_codes d
   WHERE d.active = 1 AND (d.orgId IS NULL OR d.orgId = ?) AND (d.expiresOn IS NULL OR d.expiresOn >= ?)
     AND (SELECT COUNT(*) FROM discount_code_uses u WHERE u.codeId = d.id AND u.releasedAt IS NULL) < d.maxUses
   LIMIT 1`;
+// Only a negative answer is reused. Each visit still checks the database
+// revision in the same statement as the fallback lookup. New codes, edits,
+// and released claims invalidate immediately. New claims cannot turn a
+// negative into a positive. No shopper or code data goes into this cache.
+const emptyDiscounts_ = new Map();
+async function discountBox_(db, orgId, now) {
+  const since=discountBoxSince_(now), previous=emptyDiscounts_.get(orgId);
+  const revision=previous && previous.since===since && now.getTime()-previous.at<30000 ? previous.revision : "";
+  try {
+    const row=await db.prepare(`WITH stamp AS (
+      SELECT (SELECT version FROM list_cache_versions WHERE name='_ns') || ':' ||
+        (SELECT version FROM list_cache_versions WHERE name='discountAvailability') || ':' ||
+        COALESCE((SELECT MAX(id) FROM discount_codes),0) AS rev)
+      SELECT rev, CASE WHEN rev=? THEN 0 ELSE EXISTS(${DISCOUNT_BOX_SQL_}) END AS ok FROM stamp`)
+      .bind(revision,orgId,since).first();
+    if (row?.ok) return true;
+    if (row?.rev && row.rev!==revision) {
+      emptyDiscounts_.set(orgId,{revision:row.rev,at:now.getTime(),since});
+      if(emptyDiscounts_.size>100) emptyDiscounts_.delete(emptyDiscounts_.keys().next().value);
+    }
+    return false;
+  } catch (e) {
+    if(!/no such table: (?:main\.)?list_cache_versions/i.test(String(e?.message))) throw e;
+    return !!await db.prepare(DISCOUNT_BOX_SQL_).bind(orgId,since).first();
+  }
+}
 function discountBoxSince_(now){ return new Date(now.getTime() - 86400000).toISOString().slice(0, 10); }
 
 // The two global rules the checkout needs (migrations/0120), read fresh with the discount box's yes/no so a change in
@@ -515,7 +541,7 @@ export async function onRequestGet(context){
     env.DB
       ? readShopStock_(env, orgId, { host: url.host, wantFiles, fresh: preview, waitUntil: context.waitUntil?.bind(context) })
       : { stockRead: null, filesRead: null, blankRead: null },
-    wantDiscounts ? settle(() => env.DB.prepare(DISCOUNT_BOX_SQL_).bind(orgId, discountBoxSince_(new Date())).first()) : null,
+    wantDiscounts ? settle(() => discountBox_(env.DB, orgId, new Date())) : null,
     wantRules ? settle(() => env.DB.prepare(CHECKOUT_RULES_SQL_).all()) : null,
   ]);
   const discountCodes = !!(discountRead && !discountRead.e && discountRead.v);

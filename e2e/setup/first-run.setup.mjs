@@ -40,7 +40,9 @@ test("a new install refuses a wrong setup passphrase", async ({ page }) => {
   await expect(dialog).toContainText("New install? Leave the email empty and type the setup password");
   await dialog.getByLabel("Password").fill("not-the-setup-passphrase-at-all");
   await dialog.getByRole("button", { name: "Submit" }).click();
-  await expect(toast(page)).toContainText("That email and password don't match.");
+  await expect(page.getByRole("dialog", { name: "Sign in" }).getByRole("alert")).toHaveText("That email and password don't match. Try again.");
+  await expect(dialog.getByLabel("Password")).toHaveValue("");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page.locator("#adminPanel")).toContainText("Passphrase required.");
   await expect(page.getByRole("navigation", { name: "Admin" })).toHaveCount(0);
 });
@@ -83,7 +85,7 @@ test("once the owner has a password, the setup passphrase stops working", async 
   await dialog.getByLabel("Email").fill("");
   await dialog.getByLabel("Password").fill(passphrase());
   await dialog.getByRole("button", { name: "Submit" }).click();
-  await expect(toast(page)).toContainText("That email and password don't match.");
+  await expect(page.getByRole("dialog", { name: "Sign in" }).getByRole("alert")).toHaveText("That email and password don't match. Try again.");
   await expect(page.getByRole("navigation", { name: "Admin" })).toHaveCount(0);
 });
 

@@ -233,7 +233,12 @@ test("paging: 55 customers are shown 50 at a time with Previous and Next, and a 
     await search(page, t);
     const prev = pager(page).getByRole("button", { name: "‹ Previous" }), next = pager(page).getByRole("button", { name: "Next ›" });
     await expect(rows(page)).toHaveCount(50);
+    await expect(count(page)).toHaveText("Showing 1–50");
+    // The first search fetches only one page and a look-ahead row. Counting is opt-in.
+    const exact = pager(page).getByRole("button", { name: "Count all matches" });
+    await exact.click();
     await expect(count(page)).toHaveText("Showing 1–50 of 55 customers");
+    await expect(exact).toHaveCount(0);
     await expect(prev).toBeDisabled();
     await expect(next).toBeEnabled();
     await expect(rows(page).first()).toHaveAttribute("data-cust-id", String(ids[0]));
@@ -247,11 +252,11 @@ test("paging: 55 customers are shown 50 at a time with Previous and Next, and a 
     await expect(next).toBeDisabled();
     await expect(rows(page).first()).toHaveAttribute("data-cust-id", String(ids[50]));
     await expect(rows(page).last()).toHaveAttribute("data-cust-id", String(ids[54]));
-    expect(sent[sent.length - 1]).toMatchObject({ q: t, limit: 50, offset: 50 });
+    expect(sent[sent.length - 1]).toMatchObject({ q: t, limit: 50, offset: 50, after: { id: ids[49] } });
 
     await prev.click();
     await expect(rows(page)).toHaveCount(50);
-    await expect(count(page)).toHaveText("Showing 1–50 of 55 customers");
+    await expect(count(page)).toHaveText("Showing 1–50");
     await expect(prev).toBeDisabled();
     expect(sent[sent.length - 1]).toMatchObject({ offset: 0 });
 
@@ -262,7 +267,7 @@ test("paging: 55 customers are shown 50 at a time with Previous and Next, and a 
     await expect(count(page)).toHaveText("6 customers");          // 50 to 55
     await expect(pager(page)).toBeEmpty();
     await search(page, t);
-    await expect(count(page)).toHaveText("Showing 1–50 of 55 customers");
+    await expect(count(page)).toHaveText("Showing 1–50");
 
     // The second page's customers are archived elsewhere while the first is on screen: Next finds nothing there,
     // so the list goes back to the first page, which is now the whole list (50, no paging).
@@ -273,7 +278,7 @@ test("paging: 55 customers are shown 50 at a time with Previous and Next, and a 
     await expect(pager(page)).toBeEmpty();
     // Show archived brings all 55 back, from the first page.
     await page.getByRole("checkbox", { name: "Show archived" }).check();
-    await expect(count(page)).toHaveText("Showing 1–50 of 55 customers");
+    await expect(count(page)).toHaveText("Showing 1–50");
   } finally {
     for (const id of ids) await api("setCustomerArchived", { id, archived: true }, { allowError: true });
   }

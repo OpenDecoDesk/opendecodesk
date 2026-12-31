@@ -2392,7 +2392,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const org = body.org;
     if (!org) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
     // Optional date window (the Orders page's filter) — see getOrdersByOrg.
-    const range = { from: body.dateFrom, to: body.dateTo }, ask = ordersPageAsk_(body);
+    const range = { from: body.dateFrom, to: body.dateTo, olderOpen: body.olderOpen === true }, ask = ordersPageAsk_(body);
     const [got, podRule, net30Rule] = await Promise.all([
       ask ? getOrdersPage(env.DB, org, range, ask) : getOrdersByOrg(env.DB, org, range, { limit: ORDERS_LIST_MAX + 1 }),
       // A harness that loads this file without db.js's rule gets "not allowed", as a failed read does.
@@ -2612,7 +2612,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const denied = await requireAdmin(env, host, body.key, request, "Admin access is only available from the admin subdomain.", ACTION_PERM_[body.action]);
     if (denied) return denied;
     const orgs = await getAllOrgs(env.DB);
-    const range = { from: body.dateFrom, to: body.dateTo }, orgIds = orgs.map(o => o.orgId), ask = ordersPageAsk_(body);
+    const range = { from: body.dateFrom, to: body.dateTo, olderOpen: body.olderOpen === true }, orgIds = orgs.map(o => o.orgId), ask = ordersPageAsk_(body);
     const page = ask && orgs.length ? await getOrdersPage(env.DB, orgIds, range, ask) : { orders: [], rest: [], more: false };
     const all = ask ? page.orders : orgs.length ? await getOrdersByOrg(env.DB, orgIds, range, { limit: ORDERS_LIST_MAX + 1 }) : [];
     const more = ask ? page.more : all.length > ORDERS_LIST_MAX;
@@ -11799,7 +11799,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     const orgId = String(body.org || "").trim();
     if (!orgId) return jsonResponse({ status: "error", message: "Pick a shop first." }, 400);
     // The orders getOrders returns for the same dates (the page sends both), not the shop's whole history.
-    const rows = await getLatestVerificationsByOrg(env.DB, orgId, { from: body.dateFrom, to: body.dateTo }, { limit: ORDERS_LIST_MAX + 1 });
+    const rows = await getLatestVerificationsByOrg(env.DB, orgId, { from: body.dateFrom, to: body.dateTo, olderOpen: body.olderOpen === true }, { limit: ORDERS_LIST_MAX + 1 });
     return jsonResponse({ status: "ok", verifications: proofsFor_(rows) });
   }
 

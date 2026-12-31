@@ -14850,6 +14850,14 @@ function orgOrdersWindow_(orgId, range = {}) {
   const where = [many ? "o.orgId IN (SELECT value FROM json_each(?))" : "o.orgId = ?"], params = [many ? JSON.stringify(orgId.map(String)) : orgId];
   if (valid(range && range.from)) { where.push("o.placedAt >= ?"); params.push(day(range.from, -1)); }
   if (valid(range && range.to))   { where.push("o.placedAt < ?");  params.push(day(range.to, 2)); }
+  // Keep each side independently indexable. The older branch only needs
+  // unfinished orders with at least one active line, from the same shops.
+  if (range?.olderOpen === true && valid(range.from)) {
+    const older = [where[0], "o.placedAt < ?", OPEN_ORDERS_SQL_];
+    return { where: `o.orderId IN (SELECT o.orderId FROM orders o WHERE ${where.join(" AND ")}
+      UNION ALL SELECT o.orderId FROM orders o INDEXED BY idx_orders_open WHERE ${older.join(" AND ")})`,
+      params: [...params, params[0], day(range.from, -1)] };
+  }
   return { where: where.join(" AND "), params };
 }
 
@@ -17541,6 +17549,13 @@ export async function setFulfillmentStages(db, orderIds, stage, extras = {}) {
     // Marking it ready again keeps the first time; an explicit `at` (the admin's chosen time) still sets it.
     await db.prepare(extras.at ? `UPDATE orders SET readyForPickupAt=? WHERE orderId ${IN}` : `UPDATE orders SET readyForPickupAt=COALESCE(readyForPickupAt, ?) WHERE orderId ${IN}`).bind(now, list).run();
     return same(id => ({ changed: before.has(id) && !before.get(id), at: extras.at || before.get(id) || now }));
+  } else if(stage==="designApproved" && extras.proofToken) {
+    // A newer request may have arrived since the customer's approval.
+    const result=await db.prepare(`UPDATE orders SET designApprovedAt=? WHERE orderId ${IN}
+      AND voidedAt IS NULL AND EXISTS(SELECT 1 FROM design_verifications
+        WHERE token=? AND orderId=orders.orderId AND status='approved' AND ${latestProof_})`)
+      .bind(now,list,extras.proofToken).run();
+    return same(()=>({changed:!!result.meta.changes,at:now}));
   } else {
     await db.prepare(`UPDATE orders SET ${col}=? WHERE orderId ${IN}`).bind(now, list).run();
   }
@@ -19030,20 +19045,26 @@ async function attachDecorations_(db, orgId, products, pre) {
 // ---- Design verifications ----------------------------------------------
 
 export async function createDesignVerification(db, proof) { await createDesignVerifications(db, [proof]); }
-// Several orders' proofs, saved by one statement. The message and pictures are the same on each, so they are sent once.
+// A group shares its message and images, so they are bound once.
 export async function createDesignVerifications(db, proofs) {
   if (!proofs.length) return;
   const { message, imagesJson, sentAt } = proofs[0];
-  await db.prepare(`INSERT INTO design_verifications (token,orgId,orderId,customerEmail,customerName,message,imagesJson,sentAt)
+  // A replacement and withdrawal of the earlier approval are one transaction.
+  // Keep the original answers for history. Only the newest request is actionable.
+  await db.batch([
+    db.prepare("UPDATE orders SET designApprovedAt=NULL WHERE designApprovedAt IS NOT NULL AND orderId IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(proofs.map(p=>p.orderId))),
+    db.prepare(`INSERT INTO design_verifications (token,orgId,orderId,customerEmail,customerName,message,imagesJson,sentAt)
     SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), ?2, ?3, ?4 FROM json_each(?1)`)
-    .bind(JSON.stringify(proofs.map(p => [p.token, p.orgId, p.orderId, p.customerEmail, p.customerName])), message, imagesJson, sentAt).run();
+    .bind(JSON.stringify(proofs.map(p => [p.token, p.orgId, p.orderId, p.customerEmail, p.customerName])), message, imagesJson, sentAt)
+  ]);
 }
 
 // The desktop program has no page for the customer's answer: they reply to the email, and marking the
 // order Design approved records it on the proofs still waiting (orders.js). Returns how many.
 export async function approvePendingDesignVerifications(db, orderId, respondedAt) {
   const result = await db.prepare(
-    "UPDATE design_verifications SET status='approved', customerNote='Approved by reply (recorded in the admin)', respondedAt=? WHERE orderId=? AND status='pending' RETURNING 1"
+    "UPDATE design_verifications SET status='approved', customerNote='Approved by reply (recorded in the admin)', respondedAt=? WHERE orderId=? AND status='pending' AND "+latestProof_+" RETURNING 1"
   ).bind(respondedAt, orderId).all();
   return result.results.length;
 }
@@ -19116,15 +19137,18 @@ async function invoicesByOrder_(db, sub, binds) {
   } catch (e) { if (/no such table/i.test(String(e && e.message))) return {}; throw e; }
 }
 
+// Use the same tie breaker as the Orders page, even for links issued before
+// this release. Check again in the write so an in-flight response cannot win.
+const latestProof_ = "token=(SELECT newer.token FROM design_verifications newer WHERE newer.orderId=design_verifications.orderId ORDER BY newer.sentAt DESC,newer.rowid DESC LIMIT 1)";
 export async function getDesignVerification(db, token) {
   // orderVoidedAt: the order was voided since, so there is nothing left to answer (functions/api/verify.js).
-  return await db.prepare("SELECT v.*, (SELECT o.voidedAt FROM orders o WHERE o.orderId = v.orderId) AS orderVoidedAt FROM design_verifications v WHERE v.token=?").bind(token).first();
+  return await db.prepare("SELECT design_verifications.*, NOT (" + latestProof_ + ") superseded, (SELECT o.voidedAt FROM orders o WHERE o.orderId = design_verifications.orderId) AS orderVoidedAt FROM design_verifications WHERE token=?").bind(token).first();
 }
 
 export async function respondToDesignVerification(db, token, { status, customerNote, customerImagesJson, respondedAt }) {
   const result = await db.prepare(
     `UPDATE design_verifications SET status=?,customerNote=?,customerImagesJson=?,respondedAt=?
-     WHERE token=? AND status='pending'`
+     WHERE token=? AND status='pending' AND ${latestProof_}`
   ).bind(status, customerNote, customerImagesJson, respondedAt, token).run();
   return result.meta && result.meta.changes > 0;
 }
@@ -19135,7 +19159,7 @@ export async function respondToDesignVerification(db, token, { status, customerN
 // uploads can't race past the cap.
 export async function reserveVerificationUpload(db, token, maxUploads) {
   const r = await db.prepare(
-    "UPDATE design_verifications SET uploadCount = uploadCount + 1 WHERE token=? AND status='pending' AND uploadCount < ?"
+    "UPDATE design_verifications SET uploadCount = uploadCount + 1 WHERE token=? AND status='pending' AND uploadCount < ? AND "+latestProof_
   ).bind(token, maxUploads).run();
   return r.meta.changes > 0;
 }
@@ -19148,7 +19172,7 @@ export async function releaseVerificationUpload(db, token) {
 
 export async function getVerificationsByOrder(db, orderId) {
   const { results } = await db.prepare(
-    "SELECT * FROM design_verifications WHERE orderId=? ORDER BY sentAt DESC"
+    "SELECT * FROM design_verifications WHERE orderId=? ORDER BY sentAt DESC, rowid DESC"
   ).bind(orderId).all();
   return results;
 }

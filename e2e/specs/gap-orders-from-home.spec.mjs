@@ -1,7 +1,7 @@
 // Orders from Home, and the Orders filters that need no reload (review #23, #62, #64; report rows 52.41, 52.39).
 //
-// - Home's step lists (#home/<step>) show open orders of any age, oldest first, while the Orders page shows only its
-//   date range (the last 30 days at first). "Open order …" on an older order widens the range back to the day it was
+// - Home's step lists (#home/<step>) show open orders of any age, oldest first, and the Orders page includes older open orders
+//   by default, even outside the last 30 days. "Open order …" on an older order widens the range back to the day it was
 //   placed (public/admin.js openOrderFromDashboard_), so the order is there when its shop's Orders open. orders.spec's
 //   "Home's New tile…" covers only today's order, which the default range already holds.
 // - Include completed and Include cancelled only filter the orders the page has already loaded (ordersSetInclude →
@@ -51,10 +51,17 @@ test("Home's New list: Open order on a 45-day-old order opens its shop's Orders 
   const order = await readOrder(api, shop.orgId, orderId);
   expect(order, "order " + orderId).toBeTruthy();
 
-  // The Orders page on its own (last 30 days) doesn't list it.
+  // Older work is visible by default. Switching to a strict date range hides it.
   await ordersPage(page, shop);
   await expect(page.locator("#ordFilterFrom")).toHaveValue(dayInDays(-30));
+  const older = page.getByRole("checkbox", { name: "Include older open orders" });
+  await expect(older).toBeChecked();
+  await expect(orderRow(page, orderId)).toBeVisible();
+  await older.uncheck();
+  await expect(older).not.toBeChecked();
   await expect(orderRow(page, orderId)).toHaveCount(0);
+  await older.check();
+  await expect(orderRow(page, orderId)).toBeVisible();
 
   // Home → New: the order is listed; its order number opens it.
   await openAdmin(page, "home/new");

@@ -25,6 +25,7 @@ export async function onRequestGet(context) {
   if (!token) return jsonResponse({ status: "error", message: "This link isn't complete." }, 400);
 
   const row = await getDesignVerification(env.DB, token);
+  if (row?.superseded) return jsonResponse({ status:"error", message:"A newer proof is available. Use the latest email or contact the shop." }, 410);
   if (!row) return jsonResponse({ status: "error", message: "That link wasn't found." }, 404);
   if (row.status === "pending" && verificationExpired(row)) {
     return jsonResponse({ status: "error", message: "This link has expired — contact us for a new one." }, 410);
@@ -76,6 +77,7 @@ export async function onRequestPost(context) {
   const note = [String(body.note || "").slice(0, 2000), ...links].filter(Boolean).join("\n");
 
   const row = await getDesignVerification(env.DB, token);
+  if (row?.superseded) return jsonResponse({ status:"error", message:"A newer proof is available. Use the latest email or contact the shop." }, 410);
   if (!row) return jsonResponse({ status: "error", message: "That link wasn't found." }, 404);
   if (row.status !== "pending") {
     return jsonResponse({ status: "error", message: "You've already answered this." }, 409);
@@ -93,13 +95,14 @@ export async function onRequestPost(context) {
     respondedAt,
   });
 
-  if (!updated) return jsonResponse({ status: "error", message: "Your answer wasn't recorded. Try again." }, 500);
+  if (!updated) return jsonResponse({ status: "error", message: "This proof is no longer pending. Check the latest email." }, 409);
 
   // When approved: set designApproved fulfillment stage on the order — non-fatal.
   // Written straight to D1.
   if (action === "approved") {
     try {
-      await setFulfillmentStage(env.DB, row.orderId, "designApproved");
+      const result=await setFulfillmentStage(env.DB, row.orderId, "designApproved", {proofToken:token});
+      if(result?.changed===false) return jsonResponse({status:"error",message:"This proof is no longer current. Contact the shop."},409);
     } catch (e) {
       console.error("verify: could not set designApproved for", row.orderId, e);
     }

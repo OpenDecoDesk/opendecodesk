@@ -64,6 +64,7 @@
       "recovery.js",
       "recovery-preload.js",
       "log.js",
+      "vault.js",
       "version.js",
       "network-folder.js",
       "menu-gate.js",

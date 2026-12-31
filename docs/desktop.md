@@ -324,8 +324,13 @@ Earlier test versions kept the files in Miniflare's own storage (`state/r2/`). T
 this version copies them into `state/files/` and moves the old folder to `backups/` for you to
 delete once you're happy.
 
-The secrets in `desktop.json` are encrypted with the system's keychain where there is one (Windows
-and Mac). The database and files themselves are not encrypted. Your password keeps people out of
+The installed app protects both settings files with your computer's keychain.
+If the keychain cannot be used on first setup, choose a separate local settings passphrase
+of at least 16 characters. Keep it in a password manager. Enter it on each launch until
+the keychain is available again. The app then moves both settings copies into keychain
+protection. **No login required** is disabled while using the passphrase.
+If existing settings already depend on a locked keychain, unlock it and restart the program.
+The settings passphrase cannot replace the backup recovery key. The database and files themselves are not encrypted. Your password keeps people out of
 the program, but anyone who can read your user folder can read the files. Use the computer's own
 account password and disk encryption (BitLocker, FileVault) for that.
 

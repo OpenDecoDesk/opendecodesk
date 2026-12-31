@@ -380,7 +380,7 @@ async function unlockWorkspace(db) {
 //   renderPdf     (html, pageSize) → a PDF Buffer, for invoices emailed with their PDF (main.js);
 //                 without it they go without one
 //   mailTransport  stands in for the mail server (an object with sendMail), for the tests only
-async function startServer({ dataDir, port, protect, unprotect, log = () => {}, onOutput, renderPdf, mailTransport } = {}) {
+async function startServer({ dataDir, port, protect, unprotect, migrateVault, noAutoSignIn, log = () => {}, onOutput, renderPdf, mailTransport } = {}) {
   const { Miniflare } = require("miniflare");
   const root = appRoot();
   fs.mkdirSync(dataDir, { recursive: true });
@@ -411,7 +411,13 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
   // Saved now: the copy made next is sealed with them, and a first start that is cut off leaves no data without them.
   const back = takeBackUnread_(cfg, secrets, { unprotect, log });
   if (back.took) ({ cfg, secrets } = back);
-  if (secrets !== had || fromCopy) saveConfig(dataDir, cfg, secrets, { protect });
+  if (noAutoSignIn) {
+    delete secrets.AUTO_SIGNIN_PASSWORD;
+    delete cfg.autoSignInEmail;
+    delete cfg.autoSignInSinceRestore;
+  }
+  if (secrets !== had || fromCopy || migrateVault || noAutoSignIn || (protect && cfg.secrets))
+    saveConfig(dataDir, cfg, secrets, { protect });
   const src = readSources(root);
   const latest = src.migrations[src.migrations.length - 1].name;
   // Before a newer program updates an existing database, keep a copy of it as it was. (No lastMigration: desktop.json was
@@ -793,7 +799,8 @@ function withoutMailbox_(secrets) {
 // window in with them when it opens (odd:auto-sign-in), through the normal sign-in, so a changed password, a
 // disabled account or two-step sign-in simply ends it and the sign-in screen shows. Never given to the page or the
 // Worker. null turns it off. Safe while the server runs: the server never reads these.
-function setAutoSignIn(dataDir, creds, { protect, unprotect } = {}) {
+function setAutoSignIn(dataDir, creds, { protect, unprotect, noAutoSignIn } = {}) {
+  if (creds && noAutoSignIn) throw Error("No login required needs the system keychain.");
   const { cfg, secrets } = loadConfig(dataDir, { unprotect });
   if (!secrets) throw new Error("The saved secrets couldn't be read, so the setting can't be saved with them.");
   const nextCfg = { ...cfg }, nextSecrets = { ...secrets };
@@ -807,7 +814,8 @@ function setAutoSignIn(dataDir, creds, { protect, unprotect } = {}) {
 // { email, password } when it's on and readable, else null. Never on restored data unless it was turned on after the
 // restore (autoSignInSinceRestore): a restore ends it (noteRestored), and an install restored by an older program,
 // which left it on, has it off until an Admin of the restored data turns it on again.
-function autoSignIn(dataDir, { unprotect } = {}) {
+function autoSignIn(dataDir, { unprotect, noAutoSignIn } = {}) {
+  if (noAutoSignIn) return null;
   const { cfg, secrets } = loadConfig(dataDir, { unprotect });
   if (cfg.restored && !cfg.autoSignInSinceRestore) return null;
   return cfg.autoSignInEmail && secrets && secrets.AUTO_SIGNIN_PASSWORD ? { email: cfg.autoSignInEmail, password: secrets.AUTO_SIGNIN_PASSWORD } : null;

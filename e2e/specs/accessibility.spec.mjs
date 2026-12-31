@@ -60,6 +60,16 @@ test.beforeAll(async ({ }, testInfo) => {
   await ctx.dispose();
 });
 
+test("a fresh admin page offers a keyboard shortcut past the menu", async ({ page }) => {
+  await openAdmin(page, "home");
+  const skip = page.getByRole("link", { name: "Skip to content" });
+  await tabTo(page, skip, 5);
+  await expect(skip).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#app")).toBeFocused();
+  expect(new URL(page.url()).hash).toBe("#home");
+});
+
 test("from the top of the page, Tab reaches the admin menu, with a visible focus ring", async ({ page }) => {
   await openAdmin(page, "home");
   await page.locator("body").focus();

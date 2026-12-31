@@ -15612,7 +15612,7 @@ function parseEstimate_(r, timeZone) {
   return {
     id: Number(r.id), number: r.number || "", orgId: r.orgId, customerId: customerId_(r.customerId), status,
     title: r.title || "", message: r.message || "", internalNote: r.internalNote || "", expiresOn: r.expiresOn || "",
-    token: r.token || "", sentAt: r.sentAt || "", sentTo: r.sentTo || "", sendCount: Number(r.sendCount) || 0,
+    token: r.token || "", sentAt: r.sentAt || "", sentTo: r.sentTo || "", emailAccepted: r.emailAccepted == null ? null : !!r.emailAccepted, sendCount: Number(r.sendCount) || 0,
     viewedAt: r.viewedAt || "", respondedAt: r.respondedAt || "", customerNote: r.customerNote || "", acceptedAt: r.acceptedAt || "",
     orderId: r.orderId || "", convertedAt: r.convertedAt || "", cancelledAt: r.cancelledAt || "",
     taxMode: taxMode_(r.taxMode), taxRateBps: Number(r.taxRateBps) || 0,
@@ -15785,7 +15785,7 @@ export async function listEstimates(db, { orgId = null, customerId = null, statu
       const e = parseEstimate_(r, zone);
       return { id: e.id, number: e.number, orgId: e.orgId, customerId: e.customerId, customerName: r.customerName_ || r.customerCompany_ || "",
         title: e.title, status: e.status, total: estimateTotals_(linesBy.get(e.id) || [], tax.taxMode, tax.taxRateBps, discountCodeList_(e.discountCodes).map(c => codeByName.get(c)).filter(Boolean)).total,
-        expiresOn: e.expiresOn, expired: e.expired, sentAt: e.sentAt, updatedAt: e.updatedAt, orderId: e.orderId };
+        expiresOn: e.expiresOn, expired: e.expired, sentAt: e.sentAt, emailAccepted: e.emailAccepted, updatedAt: e.updatedAt, orderId: e.orderId };
     }),
     total: Number(totalRow && totalRow.n) || 0,
   };
@@ -15991,12 +15991,17 @@ export async function markEstimateSent(db, id, { sentTo, token, taxMode, taxRate
   // 32 hex characters (122 random bits), as an invoice's: unguessable.
   const newToken = typeof token === "string" && ESTIMATE_LINK_RE_.test(token) ? token : crypto.randomUUID().replace(/-/g, "").toLowerCase();
   const now = new Date().toISOString();
-  const r = await db.prepare(`UPDATE estimates SET status = 'sent', token = ${newLink ? "?" : "COALESCE(token, ?)"}, sentAt = ?, sentTo = ?, sendCount = sendCount + 1,
-      taxMode = ?, taxRateBps = ?, updatedAt = ? WHERE id = ? AND status IN ('draft', 'sent', 'changes')`)
-    .bind(newToken, now, String(sentTo == null ? "" : sentTo).trim().slice(0, 200), tax.taxMode, tax.taxRateBps, now, row.id).run();
+  const r = await db.prepare(`UPDATE estimates SET status = 'sent', ${row.emailAccepted !== undefined ? "emailAccepted = NULL," : ""} token = ${newLink ? "?" : "COALESCE(token, ?)"}, sentAt = ?, sentTo = ?, sendCount = sendCount + 1,
+      taxMode = ?, taxRateBps = ?, updatedAt = ? WHERE id = ? AND sendCount = ? AND status IN ('draft', 'sent', 'changes')`)
+    .bind(newToken, now, String(sentTo == null ? "" : sentTo).trim().slice(0, 200), tax.taxMode, tax.taxRateBps, now, row.id, row.sendCount).run();
   if (!(r && r.meta && Number(r.meta.changes) > 0)) return { error: "This quote was answered or cancelled meanwhile. Reload it to see where it stands." };
-  const after = await db.prepare("SELECT token, sendCount FROM estimates WHERE id = ?").bind(row.id).first();
-  return { ok: true, token: after.token, sendCount: Number(after.sendCount) || 1, ...tax };
+  return { ok: true, token: newLink ? newToken : (row.token || newToken), sendCount: Number(row.sendCount) + 1, ...tax };
+}
+
+export async function recordQuoteEmail(db, id, attempt, accepted) {
+  // An older provider response must never overwrite a later resend.
+  return db.prepare("UPDATE estimates SET emailAccepted = ? WHERE id = ? AND token = ? AND sendCount = ?")
+    .bind(accepted ? 1 : 0, id, attempt.token, attempt.sendCount).run();
 }
 
 // The first time the customer opens the link.

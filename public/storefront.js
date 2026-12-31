@@ -611,9 +611,11 @@ function render(){
     currentOrgId = currentOrg.orgId;
     restoreCart_();
     shippingZip = ""; shippingRates = []; shippingQuote = null; shippingLoading = false; shippingManual = false; deliveryOptId = null; shippingManualPicked = false; shippingLost = null;
+    restoreCheckoutTab_();
     if(shippingDebounce){ clearTimeout(shippingDebounce); shippingDebounce = null; }
   }
   renderOrgPage(app, currentOrg.orgId, currentOrg);
+  paymentReminder_(app);
   if(unpaidCardNotice){ const hero = app.querySelector(".org-hero"); if(hero) hero.insertAdjacentHTML("afterend", unpaidCardBannerHtml_()); }
   // A draft preview says so, and can't take orders (it shows changes not yet published).
   if(currentOrg.preview) app.insertAdjacentHTML("afterbegin", `<div class="preview-bar" role="status">Preview of unpublished changes — this is what the shop will look like after Publish. Ordering is off here.</div>`);
@@ -2949,8 +2951,58 @@ function clearCart_(){ revokeCartPreviews_(cart); cart = []; }
 // only). A design preview is this page's own object URL, so a restored line keeps the file name, not the picture.
 // A line whose product is gone is dropped; the server prices every line again when the order is placed.
 function cartKey_(){ return currentOrg && !currentOrg.preview ? "cart:" + currentOrg.orgId : ""; }
+// Short-lived tab state. Never store gift numbers, payment credentials, prices
+// for checkout, or verification codes. A discount must be checked again.
+function shopTab_(kind, value){
+  const shop = cartKey_();
+  if(!shop) return {};
+  const key = kind + ":" + shop;
+  try {
+    if(value === null) sessionStorage.removeItem(key);
+    else if(value) sessionStorage.setItem(key, JSON.stringify({ ...value, until:Date.now()+1800000 }));
+    else {
+      const data = JSON.parse(sessionStorage.getItem(key));
+      if(data && Number.isFinite(data.until) && data.until > Date.now()) return data;
+      sessionStorage.removeItem(key);
+    }
+  } catch(_) {}
+  return {};
+}
+function saveCheckoutTab_(){
+  if(!cart.length || !currentOrg || currentOrgId !== currentOrg.orgId) return;
+  const name = document.getElementById("custName"), email = document.getElementById("custContact");
+  if(!name || !email) return;
+  shopTab_("draft", {name:name.value, email:email.value, option:deliveryOptId,
+    codes:[...new Set([discountInput_, ...(discountApplied_ || []).map(c=>c.code)].filter(Boolean))]});
+}
+window.addEventListener("pagehide", saveCheckoutTab_);
+function restoreCheckoutTab_(){
+  if(!cart.length) return;
+  const d = shopTab_("draft");
+  if(typeof d.option === "string") deliveryOptId = d.option;
+  if(discountBoxOn_(currentOrg) && Array.isArray(d.codes)){
+    const codes = d.codes.filter(c=>typeof c === "string" && c.length <= 100).slice(0,20);
+    if(codes.length){
+      discountInput_ = codes[0];
+      discountMsg_ = "Apply your codes again: " + codes.join(", ");
+    }
+  }
+}
+function paymentReminder_(app){
+  const last = shopTab_("receipt");
+  if(typeof last.text !== "string" || !last.text || cart.length) return;
+  const box = document.createElement("aside");
+  box.className = "payment-instructions";
+  box.textContent = "Last order in this tab • " + last.text;
+  const close = document.createElement("button");
+  close.textContent = "Dismiss";
+  close.onclick = () => { shopTab_("receipt",null); box.remove(); };
+  box.append(" ",close);
+  app.prepend(box);
+}
 function saveCart_(){
   const k = cartKey_(); if(!k) return;
+  if(!cart.length) shopTab_("draft",null);
   try{ sessionStorage.setItem(k, JSON.stringify(cart.map(c => c.cdPreviews ? Object.assign({}, c, { cdPreviews: c.cdPreviews.map(({ url, ...d }) => d) }) : c))); }catch(_){}
 }
 function restoreCart_(){
@@ -4684,8 +4736,9 @@ function renderTicket(org, orgId){
   const savedHybridCode=document.getElementById("hybridGiftCode")?.value;
   const nameEl = document.getElementById("custName");
   const contactEl = document.getElementById("custContact");
-  const savedName = nameEl ? nameEl.value : "";
-  const savedContact = contactEl ? contactEl.value : "";
+  const d = !nameEl && cart.length ? shopTab_("draft") : {};
+  const savedName = nameEl ? nameEl.value : typeof d.name === "string" ? d.name : "";
+  const savedContact = contactEl ? contactEl.value : typeof d.email === "string" ? d.email : "";
   const restoreFocus = keepFocus_(panel);
 
   panel.innerHTML = `
@@ -5053,6 +5106,7 @@ async function placeOrder(orgId){
         // The order exists now: remember it (so Cancel on Stripe offers to pay it, not to order again) and
         // empty the cart, then hand off to Stripe's hosted payment page.
         writePendingCard_(orgId, { orderId: order.orderId, token: (saved && saved.checkoutToken) || null, total: payDue_(order), emailOn: saved && saved.emailOn });
+        shopTab_("receipt",null);
         clearCart_(); saveCart_(); discountReset_();
         rushOn = false; rushNeededBy = "";   // the page may be shown again as it is (Back)
         goToCardPage_(data.url);
@@ -5239,6 +5293,9 @@ function showConfirmation(orgId, order){
       <button class="confirmation-back" data-action="go-org" data-org="${orgId}" style="background:none; border:none; margin-top:12px;">&larr; Back to ${escapeHtml(org.name)}</button>
     </div>
   `;
+  const instructions = app.querySelector(".payment-instructions");
+  shopTab_("receipt", !order.cardStartFailed && payDue_(order) > 0 && order.owed !== 0 ?
+    { text:[order.orderId, "At checkout: $" + payDue_(order).toFixed(2), "If already paid, do not pay again.", confirmationPaymentText_(order), instructions?.textContent.trim()].filter(Boolean).join(" • ") } : null);
   focusConfirmation_();
 }
 

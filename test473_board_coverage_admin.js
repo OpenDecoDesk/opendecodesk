@@ -333,7 +333,7 @@ const PLACED = "2026-11-02T06:10:00.000Z", LATE = "2026-11-03T05:50:00.000Z", ST
   trackItem.click();
   await waitFor(() => d.querySelector(".admin-pass-overlay .tracking-input"));
   const tov = d.querySelector(".admin-pass-overlay");
-  ok("…its window is for one order: \"Add tracking — 1 order\"", text(tov.querySelector("label")) === "Add tracking — 1 order");
+  ok("…its window is for one order: \"Add tracking — 1 order\"", text(tov.querySelector("[data-dialog-title]")) === "Add tracking — 1 order");
   tov.querySelector(".tracking-input").value = "1Z999AA10123456784";
   tov.querySelector("form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
   await waitFor(() => /Tracking saved/.test(lastToast()[0]));

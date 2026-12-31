@@ -1425,3 +1425,6 @@ body.shop-mgmt .gs-stepline{color:var(--ink-soft);}
 .comms-group-note{font-size:13px; color:#555; margin:0 0 4px;}
 @media (max-width:600px){ .comms-ticks .tick{width:72px;} }
 @media (max-width:380px){ .comms-ticks .tick{width:56px;} .comms-ticks :is(td, th){padding-left:4px; padding-right:4px; overflow-wrap:anywhere;} }
+
+.admin-skip { position:fixed; top:-12rem; left:1rem; z-index:9999; background:white; color:#163750; padding:1rem; }
+.admin-skip:focus { top:1rem; }

@@ -212,7 +212,7 @@
             <td class="stack-title"><a class="cust-link" href="#quotes/${encodeURIComponent(q.id)}">${escapeHtml(q.number || "Quote " + q.id)}</a></td>
             <td>${escapeHtml(q.title || "")}</td>
             <td>${escapeHtml(shopName(q.orgId))}</td>
-            <td><span class="cust-tag qt-st-${escapeHtml(QUOTE_STATUS[q.status] ? q.status : "draft")}">${escapeHtml(QUOTE_STATUS[q.status] || "Draft")}</span>${q.orderId ? " " + escapeHtml("Order " + q.orderId) : ""}</td>
+            <td><span class="cust-tag qt-st-${escapeHtml(QUOTE_STATUS[q.status] ? q.status : "draft")}">${escapeHtml(q.status === "sent" ? (q.emailAccepted === false ? "Email not sent" : q.emailAccepted ? "Email submitted" : "Link created") : QUOTE_STATUS[q.status] || "Draft")}</span>${q.orderId ? " " + escapeHtml("Order " + q.orderId) : ""}</td>
             <td class="cust-num">${adminMoneyOr_(q.total)}</td>
             <td>${escapeHtml(q.updatedAt ? adminDate_(q.updatedAt) : "")}</td>
           </tr>`).join("")}</tbody></table></div>

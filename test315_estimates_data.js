@@ -33,7 +33,7 @@ const at = (iso) => { NOW = RealDate.parse(iso); };
 
 const lib = new Function("Date", strip(read("functions/_lib/db.js")) +
   "\nreturn { nextEstimateNumber_, createEstimate, getEstimate, getEstimateByToken, listEstimates, setEstimateFields, saveEstimateItems," +
-  " markEstimateSent, markEstimateViewed, respondToEstimate, setEstimateConverted, cancelEstimate, estimateExpired, setSalesTaxSettings," +
+  " markEstimateSent, recordQuoteEmail, markEstimateViewed, respondToEstimate, setEstimateConverted, cancelEstimate, estimateExpired, setSalesTaxSettings," +
   " setLocaleSettings, ESTIMATE_STATUSES, ESTIMATE_FEE_KINDS, ESTIMATE_LINES_MAX, ESTIMATE_QTY_MAX };")(FakeDate);
 
 const MIGRATIONS = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}_/.test(f) && f >= "0006").sort();
@@ -89,7 +89,7 @@ const TOKEN_A = "a".repeat(32), TOKEN_B = "b".repeat(32);
     ["sendCount", "INTEGER", 1, "0", 0], ["viewedAt", "TEXT", 0, null, 0], ["respondedAt", "TEXT", 0, null, 0], ["customerNote", "TEXT", 1, "''", 0],
     ["acceptedAt", "TEXT", 0, null, 0], ["orderId", "TEXT", 0, null, 0], ["convertedAt", "TEXT", 0, null, 0], ["cancelledAt", "TEXT", 0, null, 0],
     ["taxMode", "TEXT", 1, "'inclusive'", 0], ["taxRateBps", "INTEGER", 1, "0", 0], ["createdAt", "TEXT", 1, null, 0], ["updatedAt", "TEXT", 1, null, 0],
-    ["createdBy", "TEXT", 1, "''", 0], ["discountCodes", "TEXT", 1, "'[]'", 0],   // migrations/0120: the codes typed on the quote
+    ["createdBy", "TEXT", 1, "''", 0], ["discountCodes", "TEXT", 1, "'[]'", 0], ["emailAccepted", "INTEGER", 0, null, 0],
   ];
   const wantItems = [
     ["id", "INTEGER", 0, null, 1], ["estimateId", "INTEGER", 1, null, 0], ["position", "INTEGER", 1, "0", 0], ["kind", "TEXT", 1, null, 0],
@@ -100,7 +100,7 @@ const TOKEN_A = "a".repeat(32), TOKEN_B = "b".repeat(32);
     ["customerOwned", "INTEGER", 1, "0", 0],   // migrations/0121: the line is on the customer's own garment
     ["surchargeCents", "INTEGER", 1, "0", 0],  // migrations/0132: the shipping surcharge in its price
   ];
-  ok("the migrated estimates table has the 26 columns, with their types and defaults, in order", cols(migrated, "estimates") === JSON.stringify(wantEstimates));
+  ok("the migrated estimates table has the 27 columns, with their types and defaults, in order", cols(migrated, "estimates") === JSON.stringify(wantEstimates));
   ok("schema.sql's estimates table has exactly the same columns", cols(fresh, "estimates") === cols(migrated, "estimates"));
   ok("the migrated estimate_items table has the 21 columns, with their types and defaults, in order", cols(migrated, "estimate_items") === JSON.stringify(wantItems));
   ok("schema.sql's estimate_items table has exactly the same columns", cols(fresh, "estimate_items") === cols(migrated, "estimate_items"));
@@ -263,7 +263,7 @@ const TOKEN_A = "a".repeat(32), TOKEN_B = "b".repeat(32);
   let g = await lib.getEstimate(d1, q1);
   ok("getEstimate answers the quote, its lines, its customer and its totals", keys(g) === "customer,estimate,items,totals");
   ok("the quote has every field people see, plus expired and the link's token", keys(g.estimate) === [
-    "acceptedAt", "cancelledAt", "convertedAt", "createdAt", "createdBy", "customerId", "customerNote", "discountCodes", "expired", "expiresOn", "id", "internalNote", "message", "number",
+    "acceptedAt", "cancelledAt", "convertedAt", "createdAt", "createdBy", "customerId", "customerNote", "discountCodes", "emailAccepted", "expired", "expiresOn", "id", "internalNote", "message", "number",
     "orderId", "orgId", "respondedAt", "sendCount", "sentAt", "sentTo", "status", "taxMode", "taxRateBps", "title", "token", "updatedAt", "viewedAt"].join(","));
   ok("what isn't set yet reads as empty text, not null", same([g.estimate.token, g.estimate.sentAt, g.estimate.viewedAt, g.estimate.respondedAt, g.estimate.acceptedAt,
     g.estimate.orderId, g.estimate.convertedAt, g.estimate.cancelledAt], ["", "", "", "", "", "", "", ""]));
@@ -789,7 +789,8 @@ const TOKEN_A = "a".repeat(32), TOKEN_B = "b".repeat(32);
   const ln = (unitPrice, taxable = true) => [{ kind: "custom", name: "Patch", qty: 1, unitPrice, taxable }];
   const e1 = await lm("2027-03-01T10:00:00.000Z", { customerId: lp, title: "Spring shirts", expiresOn: "2027-03-05" }, ln(100));
   const e2 = await lm("2027-03-02T10:00:00.000Z", { customerId: ls, title: "Caps 100% cotton" }, ln(50), async (id) => {
-    await lib.markEstimateSent(L2, id, { sentTo: "orders@sample.example" }); });
+    const attempt = await lib.markEstimateSent(L2, id, { sentTo: "orders@sample.example" });
+    await lib.recordQuoteEmail(L2, id, attempt, false); });
   const e3 = await lm("2027-03-03T10:00:00.000Z", { orgId: "beta", customerId: lp, title: "Hoodies" }, ln(200, false));
   const e4 = await lm("2027-03-04T10:00:00.000Z", { customerId: lx, title: "Bags" }, ln(30));
   const e5 = await lm("2027-03-04T10:00:00.000Z", { customerId: lp, title: "Same moment" }, ln(10), async (id) => { await lib.cancelEstimate(L2, id); });
@@ -800,9 +801,12 @@ const TOKEN_A = "a".repeat(32), TOKEN_B = "b".repeat(32);
   ok("most recently changed first, and the later id first when two changed at the same moment", same(li.estimates.map(e => e.id), [e5, e4, e3, e2, e1]));
   const one = li.estimates.find(e => e.id === e1);
   ok("an entry has its id, number, shop, customer, title, status, total, expiry, expired flag, sent and updated times and order",
-    keys(one) === "customerId,customerName,expired,expiresOn,id,number,orderId,orgId,sentAt,status,title,total,updatedAt");
+    keys(one) === "customerId,customerName,emailAccepted,expired,expiresOn,id,number,orderId,orgId,sentAt,status,title,total,updatedAt");
   ok("…as the quote has them", one.number === "Q-00001" && one.orgId === "acme" && one.customerId === lp && one.customerName === "Pat Example" && one.title === "Spring shirts" &&
     one.status === "draft" && one.expiresOn === "2027-03-05" && one.sentAt === "" && one.orderId === "" && one.updatedAt === "2027-03-01T10:00:00.000Z");
+  ok("the list distinguishes a failed email from no attempt, without exposing a recipient or token",
+    one.emailAccepted === null && li.estimates.find(e => e.id === e2).emailAccepted === false &&
+    li.estimates.every(e => !("sentTo" in e) && !("token" in e)));
   ok("a draft past its date is flagged expired; one with no date isn't", one.expired === true && li.estimates.find(e => e.id === e4).expired === false);
   ok("a customer with no name is listed by company", li.estimates.find(e => e.id === e2).customerName === "Sample Works");
   ok("a draft's total uses today's tax (20% added)", one.total === 120);

@@ -255,7 +255,7 @@ test("re-run from Settings: answers from the live settings; Quotes off shows onl
     await expect(quotesNavBtn(page)).toHaveCount(1);
     await openAdmin(page, "quotes/" + quote.id);
     await expect(page.locator("#qtTitle")).toHaveValue(quote.title);
-    await expect(page.locator("#qtPage h2.cust-name .qt-st")).toHaveText("Sent");
+    await expect(page.locator("#qtPage h2.cust-name .qt-st")).toHaveText("Email not sent");
 
     // A second re-run, from the Settings menu: Quotes reads Yes (live), not the No applied last time.
     await openAdmin(page, "home");

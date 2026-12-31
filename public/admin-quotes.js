@@ -43,7 +43,7 @@
   const isExpired = (e) => !!(e && e.expiresOn && ["draft", "sent", "changes"].includes(e.status) && e.expiresOn < localToday_());
   function statusTag(e) {
     const st = STATUS[e.status] ? e.status : "draft";
-    return `<span class="cust-tag qt-st qt-st-${st}">${escapeHtml(STATUS[st])}</span>${isExpired(e) ? ` <span class="cust-tag cust-tag-warn">Expired</span>` : ""}`;
+    return `<span class="cust-tag qt-st qt-st-${st}">${escapeHtml(st === "sent" ? (e.emailAccepted === false ? "Email not sent" : e.emailAccepted ? "Email submitted" : "Link created") : STATUS[st])}</span>${isExpired(e) ? ` <span class="cust-tag cust-tag-warn">Expired</span>` : ""}`;
   }
   // A whole number from a field, or NaN.
   const wholeNum = (v) => { const s = String(v == null ? "" : v).trim(); return /^\d+$/.test(s) ? Number(s) : NaN; };
@@ -320,7 +320,7 @@
     document.title = adminTitle_(number);
     const custLink = canOpenCustomers() && cust.id != null
       ? `<a class="cust-link" href="#customers/${encodeURIComponent(cust.id)}">${escapeHtml(custLabel(cust))}</a>` : escapeHtml(custLabel(cust));
-    const sentLine = e0.sentAt ? `Sent ${escapeHtml(adminDate_(e0.sentAt))}${e0.sentTo ? " to " + escapeHtml(e0.sentTo) : ""}${Number(e0.sendCount) > 1 ? ` (${plural(Number(e0.sendCount), "time")})` : ""}`
+    const sentLine = e0.sentAt ? `${e0.emailAccepted === false ? "Email not sent" : e0.emailAccepted ? "Email submitted" : "Link created"} ${escapeHtml(adminDate_(e0.sentAt))}${e0.emailAccepted && e0.sentTo ? " to " + escapeHtml(e0.sentTo) : ""}${Number(e0.sendCount) > 1 ? ` (${plural(Number(e0.sendCount), "time")})` : ""}`
       + (e0.viewedAt ? ` · Opened by the customer ${escapeHtml(adminDate_(e0.viewedAt))}` : "") : "";
 
     app.innerHTML = `${adminPageHead_(number, crumbs(number))}
@@ -343,7 +343,7 @@
           <b>The customer asked for changes${e0.respondedAt ? " on " + escapeHtml(adminDate_(e0.respondedAt)) : ""}.</b>
           ${e0.customerNote ? `<div class="qt-quote-text">${escapeHtml(e0.customerNote)}</div>` : ""}
           <div>Change the quote, press Revise, then send it again.</div></div>` : ""}
-        ${e0.status === "sent" ? `<div class="cust-note">This quote has been sent, so it is fixed as the customer has it: its lines, prices, title, note to the customer and expiry. Only the internal note can change. The rest can change again if the customer asks for changes.</div>` : ""}
+        ${e0.status === "sent" ? `<div class="cust-note">Creating a share link fixed these details: its lines, prices, title, note to the customer and expiry. Only the internal note can change. The rest can change again if the customer asks for changes.</div>` : ""}
         ${e0.orderId ? `<div class="qt-callout" role="note">${e0.status === "converted" ? "Converted to order" : "Order"} ${canOpenOrders()
           ? `<a class="cust-link" href="#orders/${encodeURIComponent(e0.orgId)}" id="qtOrderLink">${escapeHtml(e0.orderId)}</a>` : `<b>${escapeHtml(e0.orderId)}</b>`}${e0.convertedAt ? " on " + escapeHtml(adminDate_(e0.convertedAt)) : ""}.</div>` : ""}
         ${e0.status === "accepted" && !e0.orderId ? `<div class="qt-callout qt-callout-changes" role="note">The customer accepted this quote${e0.acceptedAt ? " on " + escapeHtml(adminDate_(e0.acceptedAt)) : ""}, but its order wasn't made. Use Convert to order.</div>` : ""}
@@ -1133,7 +1133,7 @@
     const again = e.status === "sent";
     const { ov, close } = inventoryModal_(escapeHtml((again ? "Send again: " : "Send ") + number), `
       <form id="qtSendForm" class="cust-form" novalidate>
-        <div class="cust-note">${again ? "The customer gets the same link again." : "The customer gets a link to see the quote, and to accept it or ask for changes. From now on its prices are fixed."}</div>
+        <div class="cust-note">${d.emailReady === false ? "Email isn't set up. This will create a link for you to copy and share. Prices will be fixed." : again ? "The customer gets the same link again." : "The customer gets a link to see the quote, and to accept it or ask for changes. From now on its prices are fixed."}</div>
         <label class="cust-field"><span>Email</span><input type="email" id="qtSendEmail" maxlength="200" autocomplete="off" value="${escapeHtml(e.sentTo || c.email || "")}" placeholder="pat@example.com"></label>
         <label class="cust-field"><span>Note to the customer (on the quote and in the email)</span><textarea id="qtSendMsg" rows="3" maxlength="3000">${escapeHtml(e.message || "")}</textarea></label>
         ${again ? `<label class="cust-note" style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" id="qtSendNewLink"> <span>Make a new link — the link sent before stops working. Use it if that link went to the wrong person.</span></label>` : ""}
@@ -1166,7 +1166,7 @@
       // Marked sent, but the email didn't go: the link is shown so it can be sent another way.
       sent = true;
       $("#qtSendLinkWrap").hidden = false;
-      $("#qtSendLinkNote").textContent = "The quote is marked sent, but the email couldn't be sent. Copy this link and send it to the customer yourself.";
+      $("#qtSendLinkNote").textContent = "Email not sent. Copy this link and send it to the customer yourself.";
       $("#qtSendLink").value = (a && a.link) || "";
       $("#qtSendGo").disabled = false; $("#qtSendGo").textContent = "Done";
       $("#qtSendCancel").hidden = true;

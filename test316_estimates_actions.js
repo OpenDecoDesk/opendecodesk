@@ -243,7 +243,7 @@ const ordersJs = read("functions/api/orders.js");
     ];
     const r = await logged({ action: "saveEstimate", id: A1, items, title: "Club order, spring" }, admin);
     const it = r.body.items || [];
-    ok("the answer is the quote as getEstimate gives it: { status, estimate, items, customer, totals }", r.status === 200 && keys(r.body) === "customer,estimate,items,status,totals" &&
+    ok("the answer is the quote as getEstimate gives it: { status, emailReady, estimate, items, customer, totals }", r.status === 200 && keys(r.body) === "customer,emailReady,estimate,items,status,totals" &&
       r.body.estimate.id === A1 && r.body.customer.id === pat && it.length === 6);
     ok("two polo lines of 6 make 12 pieces of it: each piece $18 ($20 less the 12-piece break of $2)", it[0].unitPrice === 18 && it[0].listUnitPrice === 20 && it[0].breakOff === 2 && it[0].lineTotal === 108 &&
       it[1].unitPrice === 18 && it[1].breakOff === 2);
@@ -355,7 +355,7 @@ const ordersJs = read("functions/api/orders.js");
     ok("a customer id that isn't one: 400 \"That customer isn't valid.\"", refused(await call({ action: "listEstimates", customerId: "abc" }, staff), 400, "That customer isn't valid."));
     ok("a status a quote doesn't have: 400 \"That status isn't one a quote has.\"", refused(await call({ action: "listEstimates", status: "lost" }, staff), 400, "That status isn't one a quote has."));
     r = await call({ action: "getEstimate", id: String(L2) }, staff);
-    ok("getEstimate answers { status, estimate, items, customer, totals } for an id sent as text", r.status === 200 && keys(r.body) === "customer,estimate,items,status,totals" &&
+    ok("getEstimate answers { status, emailReady, estimate, items, customer, totals } for an id sent as text", r.status === 200 && keys(r.body) === "customer,emailReady,estimate,items,status,totals" &&
       r.body.estimate.number === estRow(L2).number && r.body.items[0].productId === "tote" && r.body.customer.name === "Lee Example" && r.body.totals.subtotal === 24);
     ok("an id that isn't one: 400 \"That quote isn't valid.\"", refused(await call({ action: "getEstimate", id: "x" }, staff), 400, NOT_VALID) && refused(await call({ action: "getEstimate", id: -2 }, staff), 400, NOT_VALID) &&
       refused(await call({ action: "getEstimate" }, staff), 400, NOT_VALID));
@@ -419,6 +419,17 @@ const ordersJs = read("functions/api/orders.js");
     await save(old, [{ kind: "custom", name: "Late", qty: 1, unitPrice: 1 }]);
     ok("a quote whose last day has passed: 409 naming the day", refused(await call({ action: "sendEstimate", id: old }, staff), 409, "This quote's last day (2020-01-31) has passed. Set a later expiry date before sending it.") && estRow(old).status === "draft");
     ok("an id that isn't one: 400; one that doesn't exist: 404", refused(await call({ action: "sendEstimate", id: "x" }, staff), 400, NOT_VALID) && refused(await call({ action: "sendEstimate", id: 987654 }, staff), 404, NOT_FOUND));
+    // A second editor resends between this request's write and final read.
+    const resend = (await newQuote()).id, mailsBeforeRace = mails.length;
+    await save(resend, [{ kind: "custom", name: "Resend", qty: 1, unitPrice: 1 }]);
+    d1._raw.exec(`CREATE TRIGGER t316_resend AFTER UPDATE OF sendCount ON estimates
+      WHEN NEW.id = ${resend} AND NEW.sendCount = 1 BEGIN
+        UPDATE estimates SET sentTo='other@example.com', sendCount=2 WHERE id=NEW.id;
+      END;`);
+    r = await call({ action: "sendEstimate", id: resend, email: "first@example.com" }, staff);
+    d1._raw.exec("DROP TRIGGER t316_resend");
+    ok("a concurrent resend cannot redirect this email or return a stale link", r.status === 409 &&
+      !r.body.link && mails.length === mailsBeforeRace && estRow(resend).sentTo === "other@example.com");
     // The quote is cancelled while it is being sent (here: as its note is saved).
     const race = (await newQuote()).id;
     await save(race, [{ kind: "custom", name: "Raced", qty: 1, unitPrice: 1 }]);

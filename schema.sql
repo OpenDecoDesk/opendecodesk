@@ -484,7 +484,7 @@ CREATE TABLE IF NOT EXISTS estimates (
   createdAt      TEXT NOT NULL,
   updatedAt      TEXT NOT NULL,
   createdBy      TEXT NOT NULL DEFAULT ''
-  , discountCodes TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(discountCodes)));  -- migrations/0120: the codes typed on the quote
+  , discountCodes TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(discountCodes)), emailAccepted INTEGER);  -- migrations/0120, 0153
 CREATE INDEX IF NOT EXISTS idx_estimates_org_status ON estimates(orgId, status);
 CREATE INDEX IF NOT EXISTS idx_estimates_customer ON estimates(customerId);
 CREATE INDEX IF NOT EXISTS idx_estimates_order ON estimates(orderId) WHERE orderId IS NOT NULL;   -- migrations/0136

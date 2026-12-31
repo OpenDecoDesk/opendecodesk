@@ -462,6 +462,7 @@ async function passwordRecordFor_(env, password){
 export async function setUserPassword(env, userId, password, { mustChange = false } = {}){
   await updateUser(env.DB, userId, { password: await passwordRecordFor_(env, password), mustChangePassword: mustChange });
   await setSettingRaw(env.DB, SECRET_MARK_SETTING, await secretMark_(env));
+  await env.DB.prepare("DELETE FROM global_settings WHERE key='restoreAccessHold' AND value LIKE 'approved:%'").run();
 }
 
 // Why a new password is refused, or "" if it is fine. `current` is what it replaces, if anything.
@@ -519,6 +520,12 @@ export async function bootstrapState(env){
   const active = st.admins.filter(a => a.status === "active");
   let usable = false;
   for(const a of active) if(await usableRecord_(env, a.password)) usable = true;
+  if(!usable) {
+    const hold=await getSettingRaw(env.DB,"restoreAccessHold");
+    if(hold && (!hold.startsWith("approved:") || active.length!==1 ||
+      (hold.slice(9) && await markIsCurrent_(env,hold.slice(9)))))
+      return { open:false, admin:null, replaced:false, totp:false };
+  }
   const admin = active[0] || st.admins[0] || null;
   const mark = env.PROXY_ADMIN_PASSPHRASE ? await getSettingRaw(env.DB, SECRET_MARK_SETTING) : null;
   return { open: !usable, admin, replaced: !!mark && !(await markIsCurrent_(env, mark)), totp: !!(admin && admin.totpSecret) };
@@ -536,6 +543,7 @@ export function weakSetupPassword(env){
 // Remembers which secret was last used to get in (see `replaced` above).
 export async function rememberSecret(env){
   await setSettingRaw(env.DB, SECRET_MARK_SETTING, await secretMark_(env));
+  await env.DB.prepare("DELETE FROM global_settings WHERE key='restoreAccessHold' AND value LIKE 'approved:%'").run();
 }
 
 // ---- Two-step sign-in: the setting, and recovery codes ------------------------------------------

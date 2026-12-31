@@ -1,5 +1,6 @@
 // Offline only. Decode into a NEW private directory. Never execute recovered
 // SQL or use untrusted bucket keys as paths. See docs/website-recovery.md.
+import { quarantine } from "./restore-access.mjs";
 import { createHash, createDecipheriv, pbkdf2Sync } from "node:crypto";
 import { readFileSync, readdirSync, mkdirSync, writeFileSync, rmSync, renameSync,
   existsSync, mkdtempSync, appendFileSync } from "node:fs";
@@ -35,6 +36,7 @@ function writeDatabase(dir,snapshot) {
   lines.push("DELETE FROM sqlite_sequence;");
   rows("sqlite_sequence",sequence);
   for(const item of schema) if(item.type!=="table") lines.push(item.sql+";");
+  lines.push(quarantine(new Set(tables.map(t=>t.name))));
   writeFileSync(join(dir,"database.sql"),lines.join("\n")+"\n",{mode:0o600});
 }
 function decrypt(source,index,hash,key) {

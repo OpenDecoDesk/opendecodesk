@@ -13,6 +13,7 @@
 // Everything else is copied as it is, in its order. At the end, email campaigns that were scheduled or sending are paused
 // (functions/_lib/campaigns.js HELD_KEY): some of their emails may have gone out after the backup was made.
 // The backup itself isn't changed. The file is read as a stream (twice), whatever its size. Docs: docs/operations.md, "Restoring".
+import { quarantine } from "./restore-access.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -115,7 +116,7 @@ async function* statementsOf(input) {
 export async function prepareRestore(input, output) {
   const ids = { next: 0 };
   let long = 0;
-  const out = fs.createWriteStream(output, { flags: "wx" });   // never over a file that's there
+  const out = fs.createWriteStream(output, { flags: "wx", mode: 0o600 });   // never over a file that's there
   const failed = new Promise((_, no) => out.on("error", no));
   failed.catch(() => {});
   const write = (s) => out.write(s) ? null : Promise.race([new Promise(r => out.once("drain", r)), failed]);
@@ -131,6 +132,7 @@ export async function prepareRestore(input, output) {
     await write(`\nCREATE TABLE "${HELPER}" (id INTEGER, n INTEGER, t TEXT, PRIMARY KEY (id, n));`);
     for await (const st of statementsOf(input)) if (!isFirst(st)) await put(st);
     await write(`\nDROP TABLE "${HELPER}";\n`);
+    await write(quarantine(tables));
     if (tables.has("email_campaigns") && tables.has("global_settings")) await write(HOLD_CAMPAIGNS);
     await Promise.race([new Promise(r => out.end(r)), failed]);
   } catch (e) { out.destroy(); fs.rmSync(output, { force: true }); throw e; }
@@ -143,7 +145,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
   const output = given || path.join(path.dirname(input), path.basename(input).replace(/\.sql$/i, "") + ".restore.sql");
   try {
     const { long } = await prepareRestore(input, output);
-    console.log(`Wrote ${output}. Every table is made before the rows; rows that were too long for D1 and are now split: ${long}.`);
+    console.log(`Wrote ${output}. Every table is made before the rows; rows that were too long for D1 and are now split: ${long}. Web access has been quarantined. Follow docs/operations.md before switching databases.`);
   } catch (e) {
     console.error(e && e.code === "EEXIST" ? `${output} is already there. Delete it or give another name.` : String((e && e.message) || e));
     process.exit(1);

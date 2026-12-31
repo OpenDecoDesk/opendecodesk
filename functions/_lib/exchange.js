@@ -286,6 +286,9 @@ export async function makePackage(env, pair, body) {
   else for (const o of data.orders) for (const field of fields(termsFields)) delete o[field];
   // Filter dependent rows through the exported non-test headers as well.
   ids = JSON.stringify(data.orders.map(o=>o.orderId));
+  // Identify pre-existing invoiced orders without exporting the customer token.
+  if(!pair.staged && data.orders.length) data.invoiced=(await rows(db,
+    "SELECT orderId FROM order_invoices"+byOrder,ids)).map(row=>row.orderId);
   if(extended && !pair.staged) data.giftRequests=await rows(db,
     `SELECT remote AS orderId,local AS sealed FROM exchange_links WHERE kind='giftRequest' AND remote IN (${links})`,ids);
   if(pair.staged) {
@@ -474,7 +477,7 @@ export async function receive(env, pair, body, actor, guided=null) {
     add(`INSERT INTO products(${productCols}) VALUES(${placeholders(productCols)}) ON CONFLICT(orgId,productId) DO UPDATE SET ${fields(mutable).map(k=>k+"=excluded."+k).join(",")}`,
       ...values(productCols,{...p,orgId:shops.get(p.orgId),globalSource,globalFamily:p.globalFamily ?? null}));
   }
-  const existing = new Map();
+  const existing = new Map(), invoiceCorrections = new Set();
   report.newOrders = 0;
   report.newPayments = 0;
   report.newPayouts = 0;
@@ -508,8 +511,31 @@ export async function receive(env, pair, body, actor, guided=null) {
       if (!d.migration && o.desktopCollection && historicalOrders.has(o.orderId) && !o.voidedAt) refreshCollections.add(o.orderId);
       report.newOrders++;
     } else {
-      check(await mapped("order",o.orderId) === o.orderId && prior.orgId===local &&
-        same(fixedOrder,prior,{...o,orgId:local}), "Order conflict on " + o.orderId + ". Review the original sale.");
+      const conflict="Order conflict on " + o.orderId + ". Review the original sale.";
+      check(await mapped("order",o.orderId) === o.orderId && prior.orgId===local,conflict);
+      const cancelled=d.items.some(i=>i.orderId===o.orderId && i.cancelDate);
+      // An invoice could change before both installations were updated.
+      // Only accept reviewed corrections from a newly signed web export,
+      // with identical customer, line identities and collection authority.
+      const invoiced=!d.migration && !o.desktopCollection && !prior.desktopCollection &&
+        Array.isArray(d.invoiced) && d.invoiced.includes(o.orderId);
+      if(!same(fixedOrder,prior,{...o,orgId:local}) ||
+          (!same(recalculated,o,prior) && !cancelled) ||
+          (invoiced && prior.shippingMethod!==o.shippingMethod)) {
+        const stable="orderId,customerName,contact,paymentMethod,placedAt,taxExempt,taxMode,rushFeeCents,subtotalCents";
+        check(invoiced && same(stable,prior,o),conflict);
+        check(body.op==="preview" || (body.op==="import" && body.reviewInvoice===d.packageId),
+          "Invoice changed on "+o.orderId+". Pause sync and preview a fresh web package in Manual file exchange. Compare the invoice and confirm before resuming.");
+        period(o.placedAt);
+        for(const date of [prior.shippedAt,prior.completedAt]) if(date) period(date);
+        invoiceCorrections.add(o.orderId);
+        report.invoiceCorrections=[...invoiceCorrections];
+        warnings.push("Review invoice "+o.orderId+" — "+(prior.shippingMethod||"no delivery method")+" → "+
+          (o.shippingMethod||"no delivery method")+", total $"+(prior.totalCents/100).toFixed(2)+" → $"+(o.totalCents/100).toFixed(2)+
+          (prior.shippingAddress!==o.shippingAddress?". Delivery address changed.":""));
+        const cols="shippingCostCents,shippingAddress,shippingMethod,totalWeightOz,taxRateBps,rushFeeTaxCents,discountNote,"+recalculated;
+        add("UPDATE orders SET "+assignments(cols)+" WHERE orderId=?",...values(cols,o),o.orderId);
+      }
       if (!!o.desktopCollection !== !!prior.desktopCollection) {
         // Repair only a missing link on the same signed sale, never reassign an
         // existing ledger or let an older snapshot take collection back.
@@ -519,7 +545,7 @@ export async function receive(env, pair, body, actor, guided=null) {
         link("collection",o.orderId,o.orderId);
         warnings.push("Restored desktop payment collection for " + o.orderId);
       }
-      if (!same(recalculated,o,prior)) {
+      if (!invoiceCorrections.has(o.orderId) && !same(recalculated,o,prior)) {
         check(d.items.some(i=>i.orderId===o.orderId && i.cancelDate),"Order conflict on "+o.orderId+". Review the original sale.");
         period(o.placedAt);
         if (o.desktopCollection && !o.voidedAt) refreshCollections.add(o.orderId);
@@ -543,7 +569,10 @@ export async function receive(env, pair, body, actor, guided=null) {
     const row = {...i, orgId:shops.get(i.orgId)};
     if (existing.has(i.orderId)) {
       const prior = await db.prepare("SELECT * FROM order_items WHERE id=?").bind(await mapped("item",i.id) || -1).first();
-      check(prior && same(item,prior,row), "Line conflict on " + i.orderId + ". No import was made.");
+      const correction=invoiceCorrections.has(i.orderId);
+      check(prior && same(correction ? item.replace(",taxRateBps,taxCents","") : item,prior,row), "Line conflict on " + i.orderId + ". No import was made.");
+      if(correction && !same("taxRateBps,taxCents",prior,row))
+        add("UPDATE order_items SET taxRateBps=?,taxCents=? WHERE id=?",row.taxRateBps,row.taxCents,prior.id);
       if (prior.cancelDate!==i.cancelDate) {
         check(!prior.cancelDate && i.cancelDate, "Cannot undo a cancellation on "+i.orderId);
         period(existing.get(i.orderId).placedAt);

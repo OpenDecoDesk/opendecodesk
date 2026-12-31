@@ -1109,8 +1109,8 @@ async function adminRoute() {
   if (raw === "fundraising") { renderFundraisingReport(app); return; }
   // Phase 9 (migrations/0122): the Capacity calendar, Supplies and Timesheets, each its own script loaded the first time
   // (public/admin-capacity.js, admin-supplies.js, admin-timeclock.js).
-  if (raw === "capacity" || raw === "supplies" || raw === "timesheets") {
-    const title = { capacity: "Capacity calendar", supplies: "Supplies", timesheets: "Timesheets" }[raw];
+  if (raw === "branchjobs" || raw === "capacity" || raw === "supplies" || raw === "timesheets") {
+    const title = { branchjobs:"Branch jobs", capacity: "Capacity calendar", supplies: "Supplies", timesheets: "Timesheets" }[raw];
     try { await ensureFloorPage_(raw); }
     catch (e) {
       if (location.hash.replace(/^#\/?/, "") !== raw) return;   // left for another page meanwhile
@@ -1120,7 +1120,8 @@ async function adminRoute() {
       return;
     }
     if (location.hash.replace(/^#\/?/, "") !== raw) return;
-    if (raw === "capacity") await renderCapacity(app);
+    if (raw === "branchjobs") await renderBranchJobs(app);
+    else if (raw === "capacity") await renderCapacity(app);
     else if (raw === "supplies") await renderSupplies(app);
     else await renderTimesheets(app);
     return;
@@ -2960,7 +2961,7 @@ const ADMIN_NAV_GROUPS = [
   ]},
   { label: "Production", items: [
     ["machines", "Machines"], ["maintenance", "Machine maintenance"], ["machinefiles", "Machine files"], ["hoops", "Hoops"],
-    ["threads", "Threads"], ["abortreasons", "Abort reasons"], ["capacity", "Capacity calendar"],
+    ["threads", "Threads"], ["branchjobs", "Branch jobs"], ["abortreasons", "Abort reasons"], ["capacity", "Capacity calendar"],
   ]},
   { label: "Inventory", items: [ ["inventory", "Blanks"], ["blankorder", "Blanks to order"], ["transfers", "Transfers"], ["supplies", "Supplies"] ]},
   { label: "Finance", items: [ ["expenses", "Expenses"], ["money", "Accounts & money"], ["reconcile", "Reconcile"], ["accountviewer", "Account viewer"], ["shoprate", "Shop rate"] ]},
@@ -2994,14 +2995,14 @@ const ADMIN_PAGE_FEATURE = {
   // Phase 8: the QuickBooks export is Bookkeeping's; Gift card liability follows Gift cards.
   quickbooks: "bookkeeping", giftliability: "giftCards",
   // Phase 9 (migrations/0122): the shop floor's three pages.
-  capacity: "scheduling", supplies: "supplies", timesheets: "timeClock",
+  branchjobs: "production", capacity: "scheduling", supplies: "supplies", timesheets: "timeClock",
 };
 // Names for the "turned off" page; replaced by the server's own list once Global settings has loaded it.
 let FEATURE_LABELS_ = { storefront: "Storefront", production: "Run order and production", bookkeeping: "Bookkeeping", shipping: "Shipping", designVerification: "Design approval", digital: "Digital products", quotes: "Quotes", discounts: "Discount codes", giftCards: "Gift cards", emailCampaigns: "Email campaigns", ownGarments: "Customer-supplied garments", scheduling: "Scheduling and capacity", supplies: "Supplies stock", timeClock: "Time clock" };
 function adminFeatureOn_(key){ return typeof featureOn_ !== "function" || featureOn_(key); }
 function adminPageFeature_(hash){ return ADMIN_PAGE_FEATURE[String(hash || "").replace(/^#\/?/, "").split("/")[0]] || ""; }
 function desktopPage_(hash){
-  return typeof splitEdition_ !== "undefined" && splitEdition_ === "web" && /^(runorder|runtransfer|run|transfers|inventory|blankorder|supplies|machines|machinefiles|maintenance|hoops|threads|abortreasons|capacity|expenses|money|reconcile|accountviewer|shoprate|revenue|salestax|salesby|profit|giftliability|cogs|runreport|books|quickbooks|taxpacket|quotes|timesheets|giftcards|unpaidpos|fundraising)(\/|$)/.test(String(hash).replace(/^#/,""));
+  return typeof splitEdition_ !== "undefined" && splitEdition_ === "web" && /^(runorder|runtransfer|run|transfers|inventory|blankorder|supplies|machines|machinefiles|maintenance|hoops|threads|abortreasons|branchjobs|capacity|expenses|money|reconcile|accountviewer|shoprate|revenue|salestax|salesby|profit|giftliability|cogs|runreport|books|quickbooks|taxpacket|quotes|timesheets|giftcards|unpaidpos|fundraising)(\/|$)/.test(String(hash).replace(/^#/,""));
 }
 function adminPageOn_(hash){ if (desktopPage_(hash)) return false; const f = adminPageFeature_(hash); return !adminDesktopHides_(hash) && (!f || adminFeatureOn_(f)) && decorationPageOn_(hash); }
 
@@ -3813,6 +3814,7 @@ function adminCanOpenPage_(hash){
   if (page === "quickbooks") return adminCan_("reports.quickbooks", "read");
   // Phase 9 (migrations/0122), each asked for by name too: the Capacity calendar (scheduling.plan), Supplies
   // (supplies.stock) and Timesheets (time.manage).
+  if (page === "branchjobs") return adminCan_("production.branchJobs","read");
   if (page === "capacity") return adminCan_("scheduling.plan", "read");
   if (page === "supplies") return adminCan_("supplies.stock", "read");
   if (page === "timesheets") return adminCan_("time.manage", "read");
@@ -10466,6 +10468,7 @@ function ensureReceivablesPage_(){
 // (renderTimesheets(app)), each loaded the same way the first time its page is opened. The menu bar's Clock in button
 // (navClock_, below) is here, not there: it shows on every page.
 const FLOOR_PAGES_ = {
+  branchjobs: { src:"/admin-branch-jobs.js", fn:"renderBranchJobs", label:"Branch jobs" },
   capacity: { src: "/admin-capacity.js", fn: "renderCapacity", label: "Capacity calendar" },
   supplies: { src: "/admin-supplies.js", fn: "renderSupplies", label: "Supplies" },
   timesheets: { src: "/admin-timeclock.js", fn: "renderTimesheets", label: "Timesheets" },

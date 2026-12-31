@@ -17,7 +17,7 @@
 // each page checked against the kept keys; the unreferenced files go back to the screen page by page and are kept too
 // (kind 'orphan'). A scan's rows are its own, so two people can scan at once. They go when the scan ends with nothing
 // orphaned, when the page starts its next scan (it names the one it's done with), and — whoever starts a scan —
-// once they're a day old.
+// after a day without progress. Bounded steps drain detached keys before another scan collects more.
 //
 // Deleting checks again, as it always did — but no longer by running a whole scan inside the delete request. Remove
 // selected first has the references read again in steps ({scanId, recheck: true}; the scan's list of orphans is
@@ -41,6 +41,7 @@ const SCAN_KEEP_MS = 24 * 60 * 60 * 1000;
 // the rows that do still count. The scan's own scratch tables are left out the same way.
 const HISTORY_TABLES = {
   exchange_stage:null, exchange_availability:null, exchange_pair:null, exchange_receipts:null, exchange_feed:null, exchange_links:null, exchange_requests:null,
+  failed_admin_logins: null, admin_sessions: null, rate_limits: null, // authentication data is never an image reference
   audit_log: null,
   vendor_api_log: null,
   stripe_events: null,
@@ -123,6 +124,33 @@ const publicBase_ = (env) => { const raw = String(env.R2_PUBLIC_BASE || "").repl
 const newScanId_ = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join("");
 const parseState_ = (text) => { try { const v = JSON.parse(text); return v && typeof v === "object" ? v : null; } catch (e) { return null; } };
 
+// The allowance belongs to the installation (all tabs and admins combined).
+// Reserve BEFORE writing, including the reservation and checkpoint themselves.
+// An interrupted attempt can waste its reservation but cannot spend it twice.
+const SWEEP_KEYS=1024, SWEEP_SCANS=32;
+async function reserveImageWrites_(env,db,now,count,scanId="") {
+  if(env.EDITION==="desktop") {
+    if(!scanId) return {};
+    return await db.prepare("SELECT startedAt,state FROM orphan_scans WHERE scanId=?").bind(scanId).first() || {};
+  }
+  const setting=Number(env.IMAGE_CLEANUP_DAILY_WRITES);
+  const limit=Number.isSafeInteger(setting) && setting>0 ? Math.min(60000,setting) : 40000;
+  const day=new Date(now).toISOString().slice(0,10);
+  const total=count+2;
+  const row=total<=limit && await db.prepare(`INSERT INTO global_settings(key,value)
+    VALUES(?,json_object('day',?,'used',?))
+    ON CONFLICT(key) DO UPDATE SET value=CASE WHEN json_extract(value,'$.day')=?
+      THEN json_set(value,'$.used',json_extract(value,'$.used')+?) ELSE excluded.value END
+    WHERE json_extract(value,'$.day')<? OR
+      (json_extract(value,'$.day')=? AND json_extract(value,'$.used')+?<=?)
+    RETURNING value,(SELECT startedAt FROM orphan_scans WHERE scanId=?) startedAt,
+      (SELECT state FROM orphan_scans WHERE scanId=?) state`)
+    .bind("imageCleanupAllowance:"+new Date(now).getUTCDay(),day,total,day,total,day,day,total,limit,scanId,scanId).first();
+  if(!row) throw orphanError_("Image cleanup paused to reserve writes for sales. This step needs up to "+
+    total+" writes. The cleanup allowance is "+limit+" per day and resets at midnight UTC.");
+  return {...row,remaining:limit-JSON.parse(row.value).used};
+}
+
 // One step of a scan. No scanId starts a new one ({ replaces } names the scan the page is done with: its rows are
 // cleared, with any scan's kept past a day); { scanId } carries on; { scanId, recheck: true } reads the references
 // again for that scan, keeping its list of orphans (Remove selected does this before deleting). Returns { scanId, done, phase: "tables" | "files" | "done", table, tables, orphans:
@@ -132,30 +160,68 @@ export async function scanOrphanImages(env, db, { scanId = "", recheck = false, 
   if (!env.IMAGES) throw orphanError_("Image storage isn't set up on this site.");
   const began = clock();
   let used = 0, st, startedAt;   // used: the database queries this request has run
-  const save = () => db.prepare("INSERT INTO orphan_scans (scanId, startedAt, state) VALUES (?, ?, ?) ON CONFLICT(scanId) DO UPDATE SET state = excluded.state")
-    .bind(scanId, startedAt, JSON.stringify(st)).run();
+  // Small steps share one reservation. Larger writes reserve their exact
+  // upper bound separately. Retain the last confirmed checkpoint on refusal.
+  let credit=128;
+  const allocation=await reserveImageWrites_(env,db,now,
+    credit+8+(scanId ? 0 : SWEEP_KEYS+2*SWEEP_SCANS),String(scanId||""));
+  let remaining=allocation.remaining;
+  const charge=async n=>{
+    if(n>credit) {
+      try { remaining=(await reserveImageWrites_(env,db,now,n-credit)).remaining; }
+      catch(error) {
+        if(error.userFacing) {
+          error.scanId=scanId;
+          error.phase=st.phase;
+        }
+        throw error;
+      }
+      used++;
+    }
+    credit=Math.max(0,credit-n);
+  };
+  const save = () => db.prepare("INSERT INTO orphan_scans (scanId, startedAt, state) VALUES (?, ?, ?) ON CONFLICT(scanId) DO UPDATE SET state = excluded.state,startedAt=excluded.startedAt")
+    .bind(scanId, !st.recheck ? new Date(now).toISOString() : startedAt, JSON.stringify(st)).run();
+  const sweep = () => db.prepare(`DELETE FROM orphan_scan_keys WHERE (scanId,kind,key) IN
+    (SELECT scanId,kind,key FROM orphan_scan_keys WHERE scanId NOT IN (SELECT scanId FROM orphan_scans) LIMIT ${SWEEP_KEYS})`).run();
+  const sweeping = () => ({ scanId, remainingWrites:remaining, done:false, phase:"tables", table:0, tables:st.plan.length, orphans:[] });
   if (!scanId) {
     scanId = newScanId_();
     startedAt = new Date(now).toISOString();
-    await db.prepare("DELETE FROM orphan_scans WHERE startedAt < ? OR scanId = ?").bind(new Date(now - SCAN_KEEP_MS).toISOString(), String(replaces || "")).run();
-    await db.prepare("DELETE FROM orphan_scan_keys WHERE scanId NOT IN (SELECT scanId FROM orphan_scans)").run();
+    await db.prepare(`DELETE FROM orphan_scans WHERE scanId IN
+      (SELECT scanId FROM orphan_scans WHERE startedAt < ? OR scanId = ? LIMIT ${SWEEP_SCANS})`).bind(new Date(now - SCAN_KEEP_MS).toISOString(), String(replaces || "")).run();
+    const removed = await sweep();
     st = { phase: "tables", plan: await scanPlan_(db), t: 0, after: null, r2: null, scanned: 0, recent: 0, found: 0, totalBytes: 0, refsAt: null, recheck: false };
     // The scan is on record before it keeps its first key, so the clean-up above, run for someone else's scan,
     // never takes this one's keys.
+    st.sweeping = Number(removed.meta?.changes) >= SWEEP_KEYS;
     await save();
-    used += 4;
+    if (st.sweeping) return sweeping();
+    used += 5;
   } else {
     scanId = String(scanId);
-    const row = await db.prepare("SELECT startedAt, state FROM orphan_scans WHERE scanId = ?").bind(scanId).first();
+    const row = allocation;
     used++;
     st = row ? parseState_(row.state) : null;
     if (!st) throw orphanError_("This scan is no longer kept — scan the image store again.");
     startedAt = row.startedAt;
+    if (st.sweeping && !recheck) {
+      // A large catalog can leave more keys behind than fit in one
+      // sweep. Never start a new collection until the backlog clears.
+      await charge(SWEEP_KEYS);
+      const removed = await sweep();
+      used++;
+      st.sweeping = Number(removed.meta?.changes) >= SWEEP_KEYS;
+      await save();
+      used++;
+      if (st.sweeping) return sweeping();
+    }
     if (recheck) {
+      if(st.phase!=="done" && !st.recheck) throw orphanError_("Finish the scan before checking references again.");
       // Keep earlier references. They could only rule out a deletion. Re-read every
       // table and add newly used keys with INSERT OR IGNORE, so unchanged keys cost
       // no writes. A file released again since a recheck needs a fresh scan.
-      st = { ...st, phase: "tables", plan: await scanPlan_(db), t: 0, after: null, refsAt: null, recheck: true };
+      st = { ...st, phase: "tables", plan: await scanPlan_(db), t: 0, after: null, refsAt: null, recheckAt:new Date(now).toISOString(), recheck: true };
       used++;
     }
   }
@@ -165,14 +231,24 @@ export async function scanOrphanImages(env, db, { scanId = "", recheck = false, 
   // where the columns must be read first) and for what the step still has to do after: write the keys, keep its place.
   const found = new Set();
   const flush = async () => {
-    const list = [...found];
+    let list = [...found];
+    // Avoid charging for thousands of rows that INSERT OR IGNORE would
+    // skip when an interrupted scan resumes or a deletion is rechecked.
+    if(list.length>credit) {
+      const prior=await db.prepare("SELECT key FROM orphan_scan_keys WHERE scanId=? AND kind='ref' AND key IN (SELECT value FROM json_each(?))")
+        .bind(scanId,JSON.stringify(list)).all();
+      used++;
+      for(const row of prior.results) found.delete(row.key);
+      list=[...found];
+    }
+    await charge(list.length);
     found.clear();
     for (let i = 0; i < list.length; i += KEYS_PER_WRITE) {
       await db.prepare("INSERT OR IGNORE INTO orphan_scan_keys (scanId, kind, key) SELECT ?, 'ref', value FROM json_each(?)").bind(scanId, JSON.stringify(list.slice(i, i + KEYS_PER_WRITE))).run();
       used++;
     }
   };
-  while (st.phase === "tables" && st.t < st.plan.length && used + (st.plan[st.t].c ? 4 : 5) <= STEP_QUERIES && clock() - began < STEP_MS) {
+  while (st.phase === "tables" && st.t < st.plan.length && used + (st.plan[st.t].c ? 6 : 7) <= STEP_QUERIES && clock() - began < STEP_MS) {
     const tbl = st.plan[st.t];
     if (!tbl.c) { tbl.c = await tableColumns_(db, tbl.t); used++; }
     if (!tbl.c.length) { st.t++; st.after = null; continue; }
@@ -180,17 +256,17 @@ export async function scanOrphanImages(env, db, { scanId = "", recheck = false, 
     used += page.queries;
     for (const r of page.rows) for (const c of tbl.c) if (r[c]) addKeys_(found, r[c]);
     if (page.last == null) { st.t++; st.after = null; } else st.after = page.last;
-    if (found.size >= KEYS_PER_WRITE) await flush();
+    if (found.size >= KEYS_PER_WRITE || (found.size>credit && used+6>=STEP_QUERIES)) await flush();
   }
   await flush();
   const tables = st.plan ? st.plan.length : st.tables || 0;
   if (st.phase === "tables" && st.t >= st.plan.length) {
-    st = { ...st, phase: st.recheck ? "done" : "files", refsAt: new Date(now).toISOString(), tables, plan: null };
+    st = { ...st, phase: st.recheck ? "done" : "files", refsAt: st.recheckAt || new Date(now).toISOString(), tables, plan: null };
   }
 
   // The bucket: one page of the listing a request, checked against the kept keys.
   const orphans = [];
-  if (st.phase === "files" && used + 4 <= STEP_QUERIES) {
+  if (st.phase === "files" && used + 5 <= STEP_QUERIES) {
     const base = publicBase_(env);
     const page = await env.IMAGES.list({ cursor: st.r2 || undefined, limit: 1000 });
     const old = [];
@@ -213,6 +289,7 @@ export async function scanOrphanImages(env, db, { scanId = "", recheck = false, 
       orphans.push({ key: o.key, url: base ? base + "/" + o.key : "", size: Number(o.size) || 0, uploaded: o.uploaded ? new Date(o.uploaded).toISOString() : "", thumbOf: main !== o.key ? main : "" });
     }
     if (orphans.length) {
+      await charge(orphans.length);
       await db.prepare("INSERT OR IGNORE INTO orphan_scan_keys (scanId, kind, key) SELECT ?, 'orphan', value FROM json_each(?)").bind(scanId, JSON.stringify(orphans.map(o => o.key))).run();
       used++;
       st.found += orphans.length;
@@ -223,10 +300,13 @@ export async function scanOrphanImages(env, db, { scanId = "", recheck = false, 
   }
   if (st.phase === "done" && !st.found) {
     // Nothing orphaned: there is nothing a delete could take from this scan, so nothing of it is kept.
-    await db.prepare("DELETE FROM orphan_scan_keys WHERE scanId = ?").bind(scanId).run();
+    // The next sweep drains any excess without an unbounded DELETE.
+    await db.prepare(`DELETE FROM orphan_scan_keys WHERE scanId=? AND kind='ref'
+      AND key IN (SELECT key FROM orphan_scan_keys WHERE scanId=? AND kind='ref' LIMIT ${credit})`)
+      .bind(scanId,scanId).run();
     await db.prepare("DELETE FROM orphan_scans WHERE scanId = ?").bind(scanId).run();
   } else await save();
-  return { scanId, done: st.phase === "done", phase: st.phase, table: st.phase === "tables" ? st.t : tables, tables, orphans,
+  return { scanId, remainingWrites:remaining, done: st.phase === "done", phase: st.phase, table: st.phase === "tables" ? st.t : tables, tables, orphans,
     scanned: st.scanned, recent: st.recent, totalBytes: st.totalBytes };
 }
 
@@ -242,7 +322,7 @@ export async function deleteOrphanImages(env, db, keys, { scanId = "", now = Dat
   const row = scanId ? await db.prepare("SELECT startedAt, state FROM orphan_scans WHERE scanId = ?").bind(String(scanId)).first() : null;
   const st = row ? parseState_(row.state) : null;
   const age = (iso) => now - new Date(iso || 0).getTime();
-  if (!st || st.phase !== "done" || !st.refsAt || !(age(st.refsAt) <= RECHECK_MS) || !(age(row.startedAt) <= SCAN_KEEP_MS))
+  if (!st || st.phase !== "done" || !st.recheckAt || !st.refsAt || !(age(st.refsAt) <= RECHECK_MS) || !(age(row.startedAt) <= SCAN_KEEP_MS))
     throw orphanError_("This list is out of date — scan the image store again, then remove the files.");
   const refs = new Set(), listed = new Set();
   if (want.length) {
@@ -258,6 +338,7 @@ export async function deleteOrphanImages(env, db, keys, { scanId = "", now = Dat
   }
   // R2 deletes up to 1,000 keys in one call.
   if (toDelete.length) {
+    await reserveImageWrites_(env,db,now,toDelete.length+8);
     await env.IMAGES.delete(toDelete);
     await db.prepare("DELETE FROM orphan_scan_keys WHERE scanId = ? AND kind = 'orphan' AND key IN (SELECT value FROM json_each(?))").bind(String(scanId), JSON.stringify(toDelete)).run();
   }

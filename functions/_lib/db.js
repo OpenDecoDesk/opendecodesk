@@ -3003,15 +3003,15 @@ async function catalogDriftForLines_(db, itemRows) {
   const lines = (itemRows || []).filter(it => !it.cancelDate && Number(it.manufacturedQty || 0) < Number(it.qty || 0) && it.productId);
   const out = new Map();
   if (!lines.length) return out;
-  const keys = [...new Set(lines.map(it => it.orgId + "|" + it.productId))];
-  const { results: prods } = await db.prepare(`SELECT orgId, productId, configurable, locationsJson, fixedTransfersJson FROM products
-    WHERE configurable = 1 AND (orgId || '|' || productId) IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(keys)).all();
+  const keys = productPairs_(lines);
+  const prods = await p8AllIn_(db, `SELECT p.orgId, p.productId, p.configurable, p.locationsJson, p.fixedTransfersJson
+    ${PRODUCT_PAIR_JOIN_} WHERE p.configurable = 1`, keys);
   if (!prods.length) return out;
-  const prodBy = {}; for (const p of prods) prodBy[p.orgId + "|" + p.productId] = p;
+  const prodBy = new Map(prods.map(p => [JSON.stringify([p.orgId, p.productId]), p]));
   const { results: graphics } = await db.prepare("SELECT id, name, kind, designId FROM graphics").all();
   const gBy = {}; for (const g of graphics) gBy[Number(g.id)] = g;
   for (const it of lines) {
-    const prod = prodBy[it.orgId + "|" + it.productId];
+    const prod = prodBy.get(JSON.stringify([it.orgId, it.productId]));
     if (!prod) continue;
     const problems = orderLineDrift_(prod, tryParse_(it.configJson, null), gBy);
     if (problems.length) (out.get(it.orderId) || out.set(it.orderId, []).get(it.orderId)).push({ itemId: Number(it.id), name: it.name || "", problems });
@@ -3914,14 +3914,19 @@ export async function analyzePricing(db, { orgId = null, productId = null, draft
   const graphicById = new Map((grows || []).map(g => [Number(g.id), g]));
   const brandRules = await getBrandRules(db).catch(() => null);
   const decPricing = await getDecorationPricing(db);   // migrations/0118: what a printed type costs per piece
-  const tierCache = {}, runCache = {};
-  const tiersOf = async (org) => tierCache[org] || (tierCache[org] = await getTierPrices(db, org));
-  const runsOf = async (org) => runCache[org] || (runCache[org] = await avgRunMinutesByProduct_(db, org, { productId: orgId ? productId : null }));   // one product: only its runs
+  const shops = [...new Set(products.map(p => p.orgId))];
+  const runCache = shops.length ? await avgRunMinutesByOrg_(db, shops, { productId: orgId ? productId : null }) : {};
+  const tierCache = new Map();
+  if (shops.length) {
+    const { results } = await db.prepare("SELECT * FROM orgs WHERE orgId IN (SELECT value FROM json_each(?))")
+      .bind(JSON.stringify(shops)).all();
+    for (const row of results) tierCache.set(row.orgId, tierPricesFromRow_(row));
+  }
   const transferCents = (id) => { const t = transferById.get(Number(id)); return t ? Math.max(0, Number(t.purchasePriceCents) || 0) : 0; };
   const cardOf = (c) => c > 0 ? Math.round(c * settings.cardPctBps / 10000) + settings.cardFixedCents : 0;
   const out = [];
   for (const p of products) {
-    const tiers = await tiersOf(p.orgId), runs = await runsOf(p.orgId);
+    const tiers = tierCache.get(p.orgId) || tierPricesFromRow_(null), runs = runCache[p.orgId] || {};
     const plinks = linksOf.get(p.orgId + "\u0001" + p.productId) || [];
     const colorName = (c) => typeof c === "object" && c ? String(c.color || c.name || "") : String(c || "");
     const garment = (p.garmentColors || []).map(colorName).filter(Boolean);
@@ -14934,20 +14939,49 @@ export async function getOrdersPage(db, orgId, range = {}, { limit, show, comple
   ]);
   return { orders, rest: summaries, more: results.length > limit };
 }
-// Orders with only their own row, lines and payments: enough for parseOrder_ to work out the same money, and no more
-// (no labels, designs, shipments, invoices or catalog checks). The caller sends only some of it (orders.js summariesOf_).
+// Only the fields summariesOf_ uses, plus the inputs to the same money
+// functions as parseOrder_. Avoid decoding full payments, production and
+// fulfillment details for potentially thousands of off-screen orders.
 async function orderSummaries_(db, ids) {
   const nb = await noBlankLine_(db), list = JSON.stringify(ids), of = "IN (SELECT value FROM json_each(?))";
+  const heads = columns => db.prepare(`SELECT ${columns} FROM orders o WHERE o.orderId ${of} ORDER BY o.placedAt DESC, o.orderId`).bind(list).all();
   const [{ results: rows }, { results: itemRows }, { results: paymentRows }] = await Promise.all([
-    db.prepare(`SELECT o.* FROM orders o WHERE o.orderId ${of} ORDER BY o.placedAt DESC, o.orderId`).bind(list).all(),
-    db.prepare(`SELECT oi.id, oi.orderId, oi.productId, oi.name, oi.size, oi.qty, oi.lineTotalCents, oi.taxCents, oi.cancelDate, oi.refundCents, ${nb("oi")} AS noBlank
-      FROM order_items oi WHERE oi.orderId ${of} ORDER BY oi.id`).bind(list).all(),
-    db.prepare(`SELECT * FROM order_payments WHERE orderId ${of} ORDER BY receivedAt ASC`).bind(list).all(),
+    heads(`orderId, orgId, customerName, contact, placedAt, completedAt, voidedAt, paid, paidForWork,
+      payOnDelivery, net30, poNumber, poAcceptedAt, blankOrderedAt, taxMode, shippingCostCents,
+      shippingDiscountCents, shippingAddress, rushFeeCents, rushFeeTaxCents, discountCents, discountTaxCents`)
+      .catch(e => {
+        if (!/no such column/i.test(String(e && e.message))) throw e;
+        return heads("o.*");   // installations between schema updates
+      }),
+    db.prepare(`SELECT oi.orderId, oi.productId, oi.name, oi.size, oi.qty, oi.lineTotalCents, oi.taxCents,
+      oi.cancelDate, oi.refundCents, ${nb("oi")} AS noBlank FROM order_items oi WHERE oi.orderId ${of} ORDER BY oi.id`).bind(list).all(),
+    db.prepare(`SELECT orderId, kind, SUM(amountCents) AS amountCents FROM order_payments
+      WHERE orderId ${of} AND voidedAt IS NULL GROUP BY orderId, kind`).bind(list).all(),
   ]);
   const items = byId_(), payments = byId_();
-  for (const it of itemRows) (items[it.orderId] = items[it.orderId] || []).push(parseItem_(it));
-  for (const p of paymentRows) (payments[p.orderId] = payments[p.orderId] || []).push(parsePayment_(p));
-  return rows.map(r => parseOrder_(r, items[r.orderId] || [], payments[r.orderId] || [], []));
+  for (const r of itemRows) (items[r.orderId] = items[r.orderId] || []).push({
+    productId: r.productId || "", name: r.name, size: r.size || "", qty: Number(r.qty) || 1,
+    noBlank: !!Number(r.noBlank), cancelDate: r.cancelDate || "", lineTotal: fromCents(r.lineTotalCents),
+    tax: fromCents(r.taxCents), refundAmount: fromCentsOrNull(r.refundCents),
+  });
+  for (const r of paymentRows) (payments[r.orderId] = payments[r.orderId] || []).push({ kind: r.kind || "payment", amount: fromCents(r.amountCents) });
+  return rows.map(r => {
+    const lines = items[r.orderId] || [], live = lines.filter(it => !it.cancelDate), pays = payments[r.orderId] || [];
+    const taxMode = taxMode_(r.taxMode);
+    const amounts = orderAmountsOfRow_({ ...r, itemsCents: live.reduce((n, it) => n + toCents(it.lineTotal), 0),
+      itemsTaxCents: live.reduce((n, it) => n + toCents(it.tax), 0) });
+    return {
+      orderId: r.orderId, orgId: r.orgId, placedAt: r.placedAt || "", customerName: r.customerName, contact: r.contact,
+      completedAt: r.completedAt || "", voidedAt: r.voidedAt || "", paid: !!r.paid, paidForWork: !!r.paid || !!r.paidForWork,
+      payOnDelivery: !!r.payOnDelivery, net30: !!Number(r.net30), poNumber: r.poNumber || "", poAcceptedAt: r.poAcceptedAt || "",
+      blankOrderedAt: r.blankOrderedAt || "", taxMode, shippingCost: fromCents(r.shippingCostCents),
+      shippingAddress: r.shippingAddress ? tryParse_(r.shippingAddress, null) : null,
+      rushFee: fromCents(r.rushFeeCents), rushFeeTax: fromCents(amounts.rushTaxCents), discountAmount: fromCents(r.discountCents),
+      effectiveTotal: fromCents(amounts.owedCents), amountReceived: pays.find(p => p.kind === "payment")?.amount || 0,
+      balanceDue: fromCents(Math.max(0, amounts.owedCents - balanceReceivedCents_(pays, lines, taxMode))),
+      salesTax: fromCents(amounts.taxCents), items: lines,
+    };
+  });
 }
 
 // Every open order across all orgs: not completed, not voided, not a test, and at least one
@@ -22828,6 +22862,29 @@ export async function listFundraiserPayouts(db, { orgId = null, dateFrom = null,
   } catch (e) { if (noFundraiserYet_(e)) return []; throw e; }
 }
 
+// Home needs only the totals. Apply the same per-order rounding, floors
+// and gift-card exclusions as getRevenueData / orderAmounts before summing.
+// Skip payment and balance subqueries, which do not affect sales.
+async function homeSales_(db, from, to, { basis, exclusiveEnd }) {
+  const endOp = exclusiveEnd ? "<" : "<=";
+  const sale = saleDateSql_(basis, "o");
+  return withTaxMode_(tm => db.prepare(rushSql_(tm, `
+    WITH sold AS (
+      SELECT ${tm} AS mode, o.discountCents AS discount, o.discountTaxCents AS discountTax,
+        o.shippingCostCents AS ship, o.shippingDiscountCents AS shipDiscount,
+        o.rushFeeCents AS rush, o.rushFeeTaxCents AS rushTax,
+        COALESCE(SUM(oi.lineTotalCents),0) AS items, COALESCE(SUM(oi.taxCents),0) AS tax
+      FROM orders o LEFT JOIN order_items oi ON oi.orderId=o.orderId AND oi.cancelDate IS NULL AND oi.productId <> '__giftcard__'
+      WHERE ${sale} >= ? AND ${sale} ${endOp} ? AND +o.isTest=0 AND +o.voidedAt IS NULL AND NOT ${GIFT_ONLY_ORDER_SQL_}
+      GROUP BY +o.orderId
+    )
+    SELECT COUNT(*) AS orders,
+      COALESCE(SUM(MAX(0, items - discount - CASE WHEN mode='exclusive' THEN 0 ELSE MAX(0, tax-discountTax) END)),0) AS goods,
+      COALESCE(SUM(CASE WHEN items>0 THEN MAX(0, ship-MAX(0, shipDiscount)) + rush -
+        CASE WHEN rush>0 AND mode<>'exclusive' THEN MIN(rush,MAX(0,rushTax)) ELSE 0 END ELSE 0 END),0) AS extras
+    FROM sold`)).bind(from, to).first());
+}
+
 // ---- Admin home dashboard (2026-11): the step each open order is waiting on ------------------------
 // One step per order (FULFILLMENT_STAGES' order in admin.js): the first it hasn't done. "" once it's shipped
 // or delivered and only waiting to be closed out. `o` is an order as getOpenOrders returns it.
@@ -23386,9 +23443,43 @@ export async function getRecentStageChanges(db, orderId, sinceIso) {
   return (results || []).map(r => ({ id: Number(r.id), createdAt: r.createdAt, action: r.action, actor: r.actor || "", detail: tryParse_(r.detail, null) }));
 }
 
+// Count orders with the same stage inputs together. An order still waiting
+// for payment or a PO never needs its design, blank or production checks.
+// Keep the precedence and PO labels in homeOrderStage and orderPoStatus_.
+async function homeStageCounts_(db) {
+  const stage = await stageSql_(db), nb = await noBlankLine_(db), dg = await digitalLine_(db);
+  const og = await ownGarmentSql_(db), cleared = await workClearedSql_(db), n30 = await hasNet30Column_(db);
+  const any = condition => `EXISTS (SELECT 1 FROM order_items i WHERE i.orderId=o.orderId AND i.cancelDate IS NULL AND ${condition})`;
+  const inputs = {
+    paid: `COALESCE(${cleared()},0)`,
+    net30: n30 ? "o.net30" : "0",
+    poNumber: n30 ? "TRIM(o.poNumber) <> ''" : "0",
+    digitalOnly: `NOT ${any("NOT " + dg("i"))}`,
+    needsBlanks: any(`NOT ${nb("i")}`),
+    waiting: any(og.waiting("i")),
+    needsDesignApproval: stage.approval,
+    needsDigitizing: stage.digitizing,
+  };
+  for (const column of ["blankOrderedAt", "blankReceivedAt", "manufacturedAt", "digitizingCompleteAt",
+    "designApprovedAt", "qaPackedAt", "shippedAt", "deliveredAt"]) inputs[column] = `COALESCE(o.${column}, '') <> ''`;
+  const fields = Object.entries(inputs).map(([name, sql]) =>
+    (["paid","net30","poNumber"].includes(name) ? sql : `CASE WHEN ${inputs.paid} THEN ${sql} ELSE 0 END`) + " AS " + name);
+  const { results } = await db.prepare(`SELECT ${fields.join(", ")}, COUNT(*) AS n FROM orders o
+    WHERE ${OPEN_ORDERS_SQL_} GROUP BY ${fields.map((_, i) => i + 1).join(", ")}`).all();
+  const counts = { stages: Object.fromEntries(HOME_STAGES.map(k => [k, 0])), open: 0, onTheWay: 0, poToCheck: 0, poNeeded: 0 };
+  for (const r of results) {
+    const step = homeOrderStage({ ...r, needsBlanks: !!r.needsBlanks, needsDesignApproval: !!r.needsDesignApproval,
+      needsDigitizing: !!r.needsDigitizing, ownGarments: { waiting: r.waiting } });
+    counts.open += r.n;
+    if (step) counts.stages[step] += r.n; else counts.onTheWay += r.n;
+    if (step === "new" && r.net30) counts[orderPoStatus_(r) === "PO to check" ? "poToCheck" : "poNeeded"] += r.n;
+  }
+  return counts;
+}
+
 // Home's figures, worked out only for the blocks the page shows (HOME_BLOCKS; a user hides the rest, admin-users
 // savePrefs) and each kept up to an hour in global_settings 'dashboardCache', part by part with when it was made:
-//   orders    order counts by step (getOpenOrderStages)         ← the Orders block
+//   orders    order counts by step (homeStageCounts_, until the board changes)         ← the Orders block
 //   money     the year's and month's money (getDashboardMoney) ← Business totals, Product sales, the pies;
 //             with the expenses by category (`cats`) only when the pies are shown
 //   inOut     money in and out by month (getMoneyInOutByMonth) ← Money in and out
@@ -23439,27 +23530,28 @@ export async function getDashboard(db, { today, fresh = false, now = Date.now(),
     if (usable(k, ok)) { parts[k] = kept[k]; return; }
     work.push(make().then(data => { parts[k] = { at: now, data, ...(k === "money" ? { cats: want.cats } : {}) }; }));
   };
-  if (want.orders) take("orders", true, async () => {
-    // Counted from the orders' own columns (getOpenOrderStages): no order is loaded in full to be counted.
-    const open = await getOpenOrderStages(db);
-    const stages = Object.fromEntries(HOME_STAGES.map(k => [k, 0]));
-    let onTheWay = 0, poToCheck = 0, poNeeded = 0;
-    for (const o of open) {
-      if (o.stage) stages[o.stage]++; else onTheWay++;
-      // Net 30 orders still "new" for want of a PO (migrations/0121): the New tile says how many have one to check.
-      if (o.poStatus === "PO to check") poToCheck++; else if (o.poStatus === "PO needed") poNeeded++;
+  // Use the board's existing change journal. Take a generation before the
+  // count so a concurrent change cannot leave a stale result cached.
+  let stamp;
+  if (want.orders || want.unpaidPos) {
+    const state = await boardState_(db, 0);
+    if (state) {
+      stamp = JSON.stringify([state.token, await boardGen_(db, state)]);
+      await dropOldBoardChanges_(db, state, Date.now());
     }
-    return { stages, open: open.length, onTheWay, poToCheck, poNeeded };
-  });
+  }
+  const current = key => !!stamp && kept[key]?.stamp === stamp;
+  if (want.orders) take("orders", current("orders"), () => homeStageCounts_(db));
   const categories = !want.cats || !!kept.money?.cats;
   const needed = (want.money && !usable("money", categories)) || (want.inOut && !usable("inOut"));
   let history = c?.today === today && c.v === DASHBOARD_CACHE_V_ ? c.history : null;
   if (needed && yearFrom !== monthFrom) history = await homeHistory_(db, monthFrom, today, fresh ? null : history);
   if (want.money) take("money", categories, () => getDashboardMoney(db, { yearFrom, monthFrom, to: today, byCategory: want.cats, history }));
   if (want.inOut) take("inOut", true, async () => ({ inOut: await getMoneyInOutByMonth(db, { yearFrom, to: today, history }) }));
-  if (want.unpaidPos) take("unpaidPos", true, async () => ({ unpaidPos: (await getUnpaidPoReport(db, { asOf: today, tz: await termsZone_(db) })).totals }));
+  if (want.unpaidPos) take("unpaidPos", current("unpaidPos"), async () => ({ unpaidPos: (await getUnpaidPoReport(db, { asOf: today, tz: await termsZone_(db) })).totals }));
   await Promise.all(work);
   if (work.length) {
+    for (const key of ["orders", "unpaidPos"]) if (parts[key]) parts[key].stamp = stamp;
     await db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES ('dashboardCache', ?)")
       .bind(JSON.stringify({ v: DASHBOARD_CACHE_V_, today, history, parts: { ...kept, ...parts } })).run();
   }
@@ -23492,11 +23584,9 @@ export async function getDashboardMoney(db, { yearFrom, monthFrom, to, basis, by
   const sold = async (a, b, exclusiveEnd = false) => {
     const options = { basis, exclusiveEnd };
     const [sales, cogs, tCogs] = await Promise.all([
-      getRevenueData(db, a, b, options), getCogsReport(db, a, b, options), getTransferCogs(db, a, b, options),
+      homeSales_(db, a, b, options), getCogsReport(db, a, b, options), getTransferCogs(db, a, b, options),
     ]);
-    const goods = sales.reduce((t, r) => t + r.netSalesCents, 0);
-    const extras = sales.reduce((t, r) => t + r.shippingCents + r.rushNetCents, 0);
-    const orders = sales.length;
+    const { goods, extras, orders } = sales;
     const add = (rows, k) => rows.reduce((t, r) => t + Math.round((Number(r[k]) || 0) * 100), 0);
     return { goods, extras, orders,
       cogsCents: add(cogs.rows, "cogs") + add(tCogs, "cogs"),
@@ -24205,10 +24295,17 @@ export async function getAuditLog(db, { orgId, orderId, action, dateFrom, dateTo
     // The typed text, matched to the action names it appears in (review #100): the log is then read by name, on
     // the (action, createdAt) index (migrations/0104), instead of a "contains" match no index can serve.
     const want = String(action).toLowerCase();
-    const { results: names } = await db.prepare("SELECT DISTINCT action FROM audit_log").all();
+    // Step from one name to the next in the action index. DISTINCT would walk
+    // every occurrence, even for a name that isn't in the log.
+    const { results: names } = await db.prepare(`WITH RECURSIVE names(action) AS (
+      SELECT MIN(action) FROM audit_log
+      UNION ALL
+      SELECT (SELECT MIN(a.action) FROM audit_log a WHERE a.action > names.action) FROM names WHERE action IS NOT NULL
+    ) SELECT action FROM names WHERE action IS NOT NULL`).all();
     const matched = names.map(r => String(r.action || "")).filter(a => a.toLowerCase().includes(want));
     if (!matched.length) return none();
-    conditions.push("action IN (SELECT value FROM json_each(?))"); params.push(JSON.stringify(matched));
+    if (matched.length === 1) { conditions.push("action = ?"); params.push(matched[0]); }
+    else { conditions.push("action IN (SELECT value FROM json_each(?))"); params.push(JSON.stringify(matched)); }
   }
   if (dateFrom) { conditions.push("createdAt >= ?");  params.push(dateFrom); }
   // A plain day (YYYY-MM-DD) runs to the end of that UTC day; a full time (the admin sends its local day's last
@@ -24723,15 +24820,20 @@ async function p8ItemsBy_(db, orderIds) {
   for (const r of rows) (by.get(r.orderId) || by.set(r.orderId, []).get(r.orderId)).push(r);
   return by;
 }
+// Look up a page of (shop, product) pairs on the two-column primary key.
+// Keep the input pairs distinct, including across p8AllIn_ chunks.
+const PRODUCT_PAIR_JOIN_ = `FROM json_each(?) k CROSS JOIN products p
+  ON p.orgId = json_extract(k.value, '$[0]') AND p.productId = json_extract(k.value, '$[1]')`;
+const productPairs_ = items => [...new Set(items.map(i => JSON.stringify([i.orgId, i.productId])))].map(s => JSON.parse(s));
 // The products the lines name: key (p8ProductKey_) → the row, plus `dec` (what productDecoration_ reads).
 async function p8Products_(db, items) {
-  const keys = [...new Set(items.filter(p8HasProduct_).map(i => p8ProductKey_(i.orgId, i.productId)))];
+  const keys = productPairs_(items.filter(p8HasProduct_));
   const map = new Map();
   if (!keys.length) return map;
   const rows = await p8AllIn_(db, `SELECT p.*, (SELECT COUNT(*) FROM product_designs pd WHERE pd.orgId = p.orgId AND pd.productId = p.productId) AS designCount
-    FROM products p WHERE (p.orgId || char(1) || p.productId) IN (SELECT value FROM json_each(?))`, keys).catch((e) => {
+    ${PRODUCT_PAIR_JOIN_}`, keys).catch((e) => {
     if (!/no such (table|column)/i.test(String(e && e.message))) throw e;
-    return p8AllIn_(db, "SELECT p.* FROM products p WHERE (p.orgId || char(1) || p.productId) IN (SELECT value FROM json_each(?))", keys);
+    return p8AllIn_(db, `SELECT p.* ${PRODUCT_PAIR_JOIN_}`, keys);
   });
   for (const r of rows) {
     r.dec = { decorationType: r.decorationType || "", designId: r.designId == null ? null : r.designId, designCount: Number(r.designCount) || 0,

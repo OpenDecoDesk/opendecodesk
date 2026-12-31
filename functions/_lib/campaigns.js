@@ -227,7 +227,7 @@ function parseCampaign_(row, counts) {
 async function countsFor_(db, ids) {
   const out = {};
   if (!ids.length) return out;
-  const { results } = await db.prepare(`SELECT campaignId, status, count(*) AS n, sum(error = ?) AS unsure FROM email_campaign_recipients WHERE campaignId IN (${ids.map(() => "?").join(",")}) GROUP BY campaignId, status`).bind(UNSURE_SEND, ...ids).all();
+  const { results } = await db.prepare(`SELECT campaignId, status, count(*) AS n, sum(error = ?) AS unsure FROM email_campaign_recipients WHERE campaignId IN (SELECT value FROM json_each(?)) GROUP BY campaignId, status`).bind(UNSURE_SEND, JSON.stringify(ids)).all();
   for (const r of results || []) {
     const o = out[r.campaignId] = out[r.campaignId] || {};
     o[r.status] = Number(r.n) || 0;

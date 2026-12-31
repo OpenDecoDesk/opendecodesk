@@ -69,11 +69,13 @@ function countQueries(d1) {
   const version = (name) => d1.q("SELECT version FROM list_cache_versions WHERE name = ?", name)[0].version;
 
   console.log("=== The version table ===");
-  ok("one row per list, plus the database's own Cache API namespace", ["blanks", "threads", "hoops", "locations", "machines", "orgs", "_ns"].every(n => d1.q("SELECT 1 FROM list_cache_versions WHERE name = ?", n).length === 1));
-  ok("schema.sql (fresh installs) has the same table and the same 42 triggers", await (async () => {
+  ok("one row per list, plus the database's own Cache API namespace", ["blanks", "threads", "hoops", "locations", "machines", "orgs", "_ns", "discountAvailability"].every(n => d1.q("SELECT 1 FROM list_cache_versions WHERE name = ?", n).length === 1));
+  ok("schema.sql (fresh installs) has the same table, 42 list triggers and three discount triggers", await (async () => {
     const f = await createD1(); f._raw.exec(read("schema.sql"));
     const names = db => db.q("SELECT name FROM list_cache_versions ORDER BY name").map(r => r.name);
-    return f.q("SELECT count(*) n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'lcv_%'")[0].n === 42 &&
+    const triggers = db => db.q("SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'lcv_%' OR name LIKE 'discount_availability_%') ORDER BY name").map(r => r.name);
+    return triggers(f).filter(n => n.startsWith("lcv_")).length === 42 && triggers(f).length === 45 &&
+      JSON.stringify(triggers(f)) === JSON.stringify(triggers(d1)) &&
       JSON.stringify(names(f)) === JSON.stringify(names(d1));
   })());
 

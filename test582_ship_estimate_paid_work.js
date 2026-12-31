@@ -51,6 +51,7 @@ const oldSrc = ordersSrc.replace("getCapacityJobs(env.DB, { includeUnpaid: false
   ok("each cart gets a ship day, not all the same", some && days.size > 1);
   ok("…the same day as when unpaid orders were read too", same);
   const lines = (x) => x.log.filter(l => /AS itemId, i\.orderId/.test(l.sql)).map(l => l.rows);
-  const a = lines(await ask(now, [{ productId: "p0", qty: 1, size: "M" }])), b = lines(await ask(old, [{ productId: "p0", qty: 1, size: "M" }]));
+  ok("the next request wrapper reuses the existing plan", lines(await ask(now, [{ productId: "p0", qty: 1, size: "M" }])).length===0);
+  const a = lines(await ask(load(ordersSrc), [{ productId: "p0", qty: 1, size: "M" }])), b = lines(await ask(load(oldSrc), [{ productId: "p0", qty: 1, size: "M" }]));
   ok("unpaid orders' lines are no longer read", a.length === 1 && b.length === 1 && a[0] < b[0]);
 })().catch((e) => { console.error(e); process.exit(1); });

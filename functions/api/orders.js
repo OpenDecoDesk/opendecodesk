@@ -223,7 +223,16 @@ const p9Input_ = (body, name) => {
 };
 // The storefront's ship-date estimate (phase 9): the plan of the work already in, kept 60 seconds per database in this
 // isolate (it is the same for every cart), and the owner's note shown under the date.
-const SHIP_ESTIMATE_BASE_ = new WeakMap();
+// A fresh D1 binding wrapper may be handed to each request. Reuse the
+// database's random namespace, keeping plans inside this isolate only.
+const SHIP_ESTIMATE_BASE_ = new Map();
+async function shipPlanKey_(db,host) {
+  try {
+    const row=await db.prepare("SELECT version FROM list_cache_versions WHERE name='_ns'").first();
+    if(row?.version) return JSON.stringify([host,row.version]);
+  } catch(e) { /* Pre-cache installations use object identity. */ }
+  return db.requestBase || db;
+}
 const SHIP_ESTIMATE_BASE_MS_ = 60000;
 const SHIP_ESTIMATE_NOTE_ = "This is an estimate — you'll get a firmer date once we accept your order.";
 // The id a db.js save answered with: a number, or an object's id.
@@ -12507,9 +12516,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   // size?, config? }]. A cart with nothing to make (all from finished stock, say) is ready as soon as its blanks are.
   async function cartDeliveryPlan_(shopId, orgRow, items, lookups) {
     {
-      const baseOf = env.DB.requestBase || env.DB;   // kept for the binding, not for this one request's view of it
+      const baseOf = await shipPlanKey_(env.DB, new URL(request.url).host);
       let base = SHIP_ESTIMATE_BASE_.get(baseOf);
-      if (!base || Date.now() - base.at > SHIP_ESTIMATE_BASE_MS_) {
+      if (!base || Date.now() < base.at || Date.now() - base.at > SHIP_ESTIMATE_BASE_MS_) {
         const today = await localToday(env);
         const settings = normalizeCapacitySettings(await getCapacitySettings(env.DB));
         // The window covers the slowest vendor a cart could wait on (60 business days at most, migrations/0131).
@@ -12520,6 +12529,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         const plan = planCapacity({ jobs: jobs || [], resources: active, exceptions, settings, startDay: today, days: settings.planWeeks * 7, today });
         base = { at: Date.now(), today, settings, resources: active, exceptions, plan };
         SHIP_ESTIMATE_BASE_.set(baseOf, base);
+        if (SHIP_ESTIMATE_BASE_.size > 4) SHIP_ESTIMATE_BASE_.delete(SHIP_ESTIMATE_BASE_.keys().next().value);
       }
       const inputs = await getShipEstimateInputs(env.DB, shopId, items, { lookups });
       const cartJobs = (inputs && inputs.cartJobs) || [];

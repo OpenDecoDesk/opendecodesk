@@ -360,7 +360,15 @@ value (a published catalog, a large campaign email) stops it with `statement too
 every table first and splits the long rows. It works on every backup, old ones and the ones **Update now** saves included,
 and leaves the backup file as it is.
 
-To switch the site to the restored database, put its id in `database_id` (and its name in
+**One-click installs.** Pause ordering and keep the original database. In your private GitHub
+copy, edit the production branch’s `wrangler.toml` to set the `DB` binding’s `database_id`
+and `database_name` to the restored database. Commit only that configuration change.
+Keep the SQL and secrets private. Wait for Cloudflare to rebuild, confirm the deployed
+Worker’s binding points to the restored ID and check a known order before reopening.
+A local deployment alone can revert on the next build. Check the backup schedule also
+targets the restored database.
+
+For a manually deployed site, put its id in `database_id` (and its name in
 `database_name`) in `wrangler.toml` and run `npm run deploy`. Keep the old database until you
 are sure.
 

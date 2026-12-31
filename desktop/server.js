@@ -558,14 +558,15 @@ async function startServer({ dataDir, port, protect, unprotect, log = () => {}, 
     // When this data folder was first used and last backed up (File → Back up…), for the reminder.
     backupStatus: () => ({
       createdAt: cfg.createdAt || null, lastBackupAt: cfg.lastBackupAt || null, lastOtherVolumeAt: cfg.lastOtherVolumeAt || null,
-      daily: cfg.dailyBackup ? { lastAt:cfg.dailyBackup.lastAt || null, failed:!!cfg.dailyBackup.failed } : null,
+      daily: cfg.dailyBackup ? { keep:cfg.dailyBackup.keep || 0, lastAt:cfg.dailyBackup.lastAt || null, failed:!!cfg.dailyBackup.failed } : null,
     }),
     // The path comes from the native picker only. Never give the renderer the file system path.
-    configureDailyBackup(folder) {
+    configureDailyBackup(folder,keep=0) {
       require("./hybrid-workspace.js").noWorkspace(dataDir);
       const current=loadConfig(dataDir,{unprotect});
       if (!current.secrets) throw Error("Cannot save the backup schedule.");
       const dailyBackup=folder ? chooseBackupFolder(dataDir,folder) : null;
+      if (dailyBackup && keep===7) dailyBackup.keep=7;
       saveConfig(dataDir,{...current.cfg,dailyBackup},current.secrets,{protect});
       cfg.dailyBackup=dailyBackup;
     },
@@ -963,7 +964,7 @@ function dailyBackupDue(plan,now=Date.now()) {
   return !(last>now-86400000) && !(attempt>now-3600000);
 }
 // Called only while stopped. A failed attempt never marks the copy as current.
-// Never rotate or overwrite an earlier backup, including an interrupted copy.
+// Keep keychain work here. The worker only receives the in-memory snapshot.
 async function runDailyBackup(dataDir,opts={}) {
   const workspace=require("./hybrid-workspace.js");
   workspace.noWorkspace(dataDir);
@@ -973,15 +974,87 @@ async function runDailyBackup(dataDir,opts={}) {
   plan.attemptAt=new Date().toISOString();
   plan.failed=true;
   saveConfig(dataDir,cfg,secrets,opts);
+  const job={dataDir,plan,secrets};
+  const result=opts.background ? await backgroundCopy(job) : await dailyCopy(job);
+  if (plan.keep===7) plan.copies=result.copies;
+  plan.lastAt=new Date().toISOString();
+  plan.failed=false;
+  saveConfig(dataDir,cfg,secrets,opts);
+  recordBackup(dataDir,opts,result.dest);
+  return true;
+}
+
+function backgroundCopy(job) {
+  const { Worker }=require("node:worker_threads");
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker(__filename,{workerData:{dailyCopy:job}});
+    let result;
+    worker.once("message",value=>{result=value;});
+    worker.once("error",reject);
+    worker.once("exit",code=>{
+      if (code || !result?.dest) reject(Error("Daily copy stopped before verification."));
+      else resolve(result);
+    });
+  });
+}
+
+// A schedule remembers its own verified copies in desktop.json. Never discover
+// deletion candidates by scanning a folder, or follow links on a shared drive.
+async function fingerprint(folder) {
+  const hash=crypto.createHash("sha256");
+  async function visit(item,rel) {
+    const stat=fs.lstatSync(item);
+    if (stat.isDirectory()) {
+      hash.update(JSON.stringify(["dir",rel]));
+      for (const name of fs.readdirSync(item).sort()) await visit(path.join(item,name),path.join(rel,name));
+    } else if (stat.isFile()) {
+      hash.update(JSON.stringify(["file",rel,stat.size]));
+      for await (const chunk of fs.createReadStream(item)) hash.update(chunk);
+    } else throw Error("Unexpected backup entry.");
+  }
+  await visit(folder,"");
+  return hash.digest("hex");
+}
+
+async function retainDaily(plan,dest) {
+  if (plan.keep!==7) return [];
+  const name=path.basename(dest);
+  const prior=Array.isArray(plan.copies) ? plan.copies : [];
+  const copies=[];
+  for (const entry of prior) {
+    if (!/^OpenDecoDesk daily backup [0-9-]{10}_[0-9-]{8}-[a-f0-9]{8}$/.test(entry?.name) ||
+        entry.name===name || copies.some(x=>x.name===entry.name)) continue;
+    try {
+      if (fs.lstatSync(path.join(plan.target,entry.name)).isDirectory()) copies.push(entry);
+    } catch { /* Missing copies do not count towards the minimum. */ }
+  }
+  copies.push({name,digest:await fingerprint(dest)});
+  // A newer folder still existing does not mean its contents survived. Only
+  // retire a known-good older copy when seven newer ones still verify.
+  // Work backwards so a damaged or inaccessible copy is never a candidate.
+  for (let i=copies.length-2; copies.length>7 && i>=copies.length-7; i--) {
+    const folder=path.join(plan.target,copies[i].name);
+    try {
+      if (fs.realpathSync(folder)===folder && await fingerprint(folder)===copies[i].digest) continue;
+    } catch { /* Leave the folder alone and stop counting it. */ }
+    copies.splice(i,1);
+  }
+  while (copies.length>7) {
+    const expired=copies.shift(), folder=path.join(plan.target,expired.name);
+    try {
+      if (fs.realpathSync(folder)===folder && await fingerprint(folder)===expired.digest)
+        fs.rmSync(folder,{recursive:true});
+    } catch { /* Leave uncertain, locked or changed copies for manual cleanup. */ }
+  }
+  return copies;
+}
+
+async function dailyCopy({dataDir,plan,secrets}) {
   if (fs.realpathSync(plan.target)!==plan.target || !fs.lstatSync(path.join(plan.target,plan.marker)).isFile())
     throw Error("Connect the daily backup drive or choose its folder again.");
   const dest=path.join(plan.target,"OpenDecoDesk daily backup "+stamp()+"-"+crypto.randomUUID().slice(0,8));
   if (!await copyState(dataDir,dest,{secrets,portable:true})) throw Error("No desktop data to copy.");
-  plan.lastAt=new Date().toISOString();
-  plan.failed=false;
-  saveConfig(dataDir,cfg,secrets,opts);
-  recordBackup(dataDir,opts,dest);
-  return true;
+  return {dest,copies:await retainDaily(plan,dest)};
 }
 
 // File → Back up… finished: remember when, for the reminder in the admin. Only while stopped.
@@ -1239,7 +1312,11 @@ function putInPlace_(dataDir, incoming, { rename = renameFolder, unfinished = fa
 
 module.exports = { renameFolder, dailyBackupDue, runDailyBackup, withDatabase_, startServer, finishWipe, takeBackUnread_, stampAfter_, adminHasUsablePassword, firstRunKeyFor, lockedOutAfterRestoreFor, withNewSecrets, copyState, restoreState, restoreChecked, checkDatabase, undoRestore, putBackUnfinished, recoveryNeeded, openWithKey, adoptSecrets, recoveryKey, noteRecoveryKeyShown, changeRecoveryKey, pruneUpdateCopies, resetSignIn, noteRestored, recordDesktopEvents, holdCampaigns, setShippoKey, setSupplierConnections, setSmtp, setEmailOn, savedSmtpPassword, recordBackup, setAutoSignIn, autoSignIn, wipeData, WIPE_BACKUP_PREFIX, withoutMailbox_, stamp, statePaths, IMAGES_HOST, IMAGES_BASE, WORKER_OUTBOUND, desktopCsp };
 
-if (require.main === module) {
+const threads=require("node:worker_threads");
+if (!threads.isMainThread && threads.workerData?.dailyCopy) {
+  dailyCopy(threads.workerData.dailyCopy).then(result=>threads.parentPort.postMessage(result))
+    .catch(error=>{ throw error; });
+} else if (require.main === module) {
   const dataDir = path.resolve(process.argv[2] || path.join(process.cwd(), "desktop-data"));
   startServer({ dataDir, port: 8791, log: (m) => console.log(m) }).then((s) => {
     console.log("OpenDecoDesk " + displayVersion(require("./package.json").version) + ", desktop edition, data in " + dataDir);

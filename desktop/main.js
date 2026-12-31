@@ -769,13 +769,14 @@ ipcMain.handle("odd:daily-backup", async (event, enable) => {
     folder=picked.filePaths[0];
   }
   const confirm=await dialog.showMessageBox(win,{type:"question",buttons:[enable?"Turn on daily backups":"Stop daily backups","Cancel"],defaultId:1,cancelId:1,
+    ...(enable ? {checkboxLabel:"Keep the last 7 verified copies and delete older unchanged copies from this schedule",checkboxChecked:false} : {}),
     message:enable?"Save a complete backup every 24 hours?":"Stop saving daily backups?",
-    detail:enable ? folder+"\n\nEach copy includes readable business records and files. Keep this folder private. A marker file identifies the destination. The app pauses briefly while idle or minimized. Copies stay until you remove them. Save your recovery key separately." : "Existing copies will stay where they are."});
+    detail:enable ? folder+"\n\nEach copy includes readable business records and files. Keep this folder private. A marker file identifies the destination. The app pauses briefly while idle or minimized. Keep all copies unless you select automatic cleanup. Earlier schedules stay untouched. Save your recovery key separately." : "Existing copies will stay where they are."});
   if (confirm.response!==0) return {};
   if (busy || !source || server!==source || !(await menuActionMayRun()) || server!==source || busy)
     return {error:"The desktop changed. Review the schedule again."};
   try {
-    source.configureDailyBackup(folder);
+    source.configureDailyBackup(folder,enable && confirm.checkboxChecked ? 7 : 0);
     if (enable && !recoveryKey(dataDir,crypt())?.shown) await showRecoveryKey();
     return {ok:true};
   } catch (e) { return {error:e.message || "Could not save the daily backup setting."}; }
@@ -845,7 +846,7 @@ app.whenReady().then(async () => {
     // Leave open forms intact. The server restarts on the same port as for a settings change.
     dailyRun=whileStopped(async () => {
       try {
-        if (await require("./server.js").runDailyBackup(dataDir,crypt())) log("Daily backup completed and verified.");
+        if (await require("./server.js").runDailyBackup(dataDir,{...crypt(),background:true})) log("Daily backup completed and verified.");
       } catch (e) { log("Daily backup failed: "+e.message); }
     },null,{reload:false}).finally(()=>{dailyRun=null;});
   },60000);

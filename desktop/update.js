@@ -39,6 +39,41 @@ const isNewer = (theirs, mine) => theirs > mine;
 
 const assetName = (platform = process.platform, arch = process.arch) => ASSETS[platform + " " + arch] || null;
 
+// Public Ed25519 SPKI PEMs only. A distribution enabling signing pins
+// these at build time. Network metadata cannot enable or disable enforcement.
+const PUBLISHERS = Object.freeze([]);
+const MANIFEST = "desktop-signatures.json";
+function signatureInput(info) {
+  return Buffer.from(JSON.stringify(["desktop-v1", REPO, TAG_PREFIX + info.version,
+    info.name, info.size, info.sha256]));
+}
+function verifyPublisher(info, signatures, publishers = PUBLISHERS) {
+  const signature = signatures?.[info.name];
+  if (typeof signature !== "string" || !/^[A-Za-z0-9+/]{86}==$/.test(signature))
+    throw Error("Missing desktop publisher signature.");
+  const verified = publishers.some(pem => {
+    const key = crypto.createPublicKey(pem);
+    return key.asymmetricKeyType === "ed25519" &&
+      crypto.verify(null, signatureInput(info), key, Buffer.from(signature,"base64"));
+  });
+  if (!verified) throw Error("The desktop publisher or release details could not be verified.");
+}
+
+async function signedManifest(tag, fetch, timeout) {
+  const reply = await fetch(DOWNLOAD_PREFIX + tag + "/" + MANIFEST, {
+    headers: {"User-Agent":"opendecodesk-updater"}, signal: AbortSignal.timeout(timeout)
+  });
+  if (!reply.ok || !reply.body) throw Error("The release is missing its signed manifest.");
+  const parts = [];
+  let length = 0;
+  for await (const chunk of reply.body) {
+    length += chunk.length;
+    if (length > 16384) throw Error("Invalid release manifest size.");
+    parts.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(parts).toString("utf8"));
+}
+
 // { version, name, url, size, sha256 } of the latest release if it is newer than `current` and has a
 // download for this computer; null if not (or `current` isn't a release). Throws when GitHub can't be asked.
 async function check(current, { fetch = globalThis.fetch, platform, arch, log = () => {}, timeout = CHECK_TIMEOUT_MS } = {}) {
@@ -57,9 +92,11 @@ async function check(current, { fetch = globalThis.fetch, platform, arch, log = 
   for (const a of Array.isArray(release.assets) ? release.assets : []) {
     if (!a || a.name !== name) continue;
     const url = String(a.browser_download_url || ""), sha = /^sha256:([0-9a-f]{64})$/i.exec(String(a.digest || ""));
-    if (url.startsWith(DOWNLOAD_PREFIX) && Number.isInteger(a.size) && a.size > 0 && a.size <= MAX_DOWNLOAD_BYTES && sha) {
+    if (url === DOWNLOAD_PREFIX + tag + "/" + name && Number.isInteger(a.size) && a.size > 0 && a.size <= MAX_DOWNLOAD_BYTES && sha) {
+      const info = { version: theirs, name, url, size: a.size, sha256: sha[1].toLowerCase() };
+      if (PUBLISHERS.length) verifyPublisher(info, await signedManifest(tag, fetch, timeout));
       log("Update check: " + theirs + " is available (this is " + mine + ").");
-      return { version: theirs, name, url, size: a.size, sha256: sha[1].toLowerCase() };
+      return info;
     }
   }
   log("Update check: " + theirs + " is newer but has no usable " + name + ".");
@@ -291,4 +328,4 @@ function removeLeftovers({ exe = process.execPath, platform = process.platform }
   } catch (e) {}
 }
 
-module.exports = { REPO, LATEST_URL, DOWNLOAD_PREFIX, ASSETS, MAC_APP, WINDOWS_EXE, OLD_SUFFIX, WORK_PREFIX, releaseVersion, assetName, check, download, runningCopy, canReplace, notTheProgram, unzip, prepare, finish, helperStarted, WINDOWS_SWAP, isInPlace, removeLeftovers };
+module.exports = { signatureInput, verifyPublisher, MANIFEST, PUBLISHERS, REPO, LATEST_URL, DOWNLOAD_PREFIX, ASSETS, MAC_APP, WINDOWS_EXE, OLD_SUFFIX, WORK_PREFIX, releaseVersion, assetName, check, download, runningCopy, canReplace, notTheProgram, unzip, prepare, finish, helperStarted, WINDOWS_SWAP, isInPlace, removeLeftovers };

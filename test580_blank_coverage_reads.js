@@ -56,7 +56,11 @@ const NAMES = ["getBlankStockCoverage", "markBlanksInStock", "useBlanksFromStock
   await L.getBlankStockCoverage(w, [waiting]);
   const rowsOf = (re) => { const x = w.log.filter(l => re.test(l.sql.replace(/\s+/g, " "))); return x.length === 1 ? x[0].rows : -1; };
   const nLinks = d1.q("SELECT count(*) AS n FROM product_blank_links")[0].n;
-  ok(`one line reads its own link, not all ${nLinks}`, nLinks > 500 && rowsOf(/CROSS JOIN product_blank_links/) === 1);
+  // Both the requested line and existing reservations now look up exact link keys. The requested
+  // line is resolved before the blank sizes and the reservations using those blanks.
+  const lookups = w.log.filter(l => /CROSS JOIN product_blank_links/.test(l.sql));
+  ok(`one line reads its own link, not all ${nLinks}`, nLinks > 500 && lookups[0]?.rows === 1 &&
+    lookups.every(l => l.rows <= JSON.parse(l.params[0]).length && l.rows < nLinks));
   ok("…its blank and that blank's stand-ins, not all 30", rowsOf(/FROM blanks WHERE id IN/) >= 1 && rowsOf(/FROM blanks WHERE id IN/) <= 3);
   ok("…and the sizes of those", rowsOf(/FROM blank_sizes WHERE blankId IN/) <= 24);
   const plans = w.log.filter(l => /product_blank_links l |FROM blanks |FROM blank_sizes|FROM order_items oi/.test(l.sql)).map(l => V.planOf(d1, l.sql, l.params));

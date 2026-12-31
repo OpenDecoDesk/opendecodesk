@@ -98,13 +98,22 @@ const OPEN = { blocked: false, retryAfter: 0 };
 
 // Atomic +1; returns the new count.
 async function increment(db, w){
-  const row = await db.prepare(
+  const bump = db.prepare(
     "INSERT INTO rate_limits (key, count, expiresAt) VALUES (?, 1, ?) " +
     "ON CONFLICT(key) DO UPDATE SET count = count + 1 RETURNING count"
-  ).bind(w.key, w.expiresAt).first();
-  if(Math.random() < CLEANUP_PROBABILITY){
-    await db.prepare("DELETE FROM rate_limits WHERE expiresAt < ?").bind(w.nowSeconds).run();
+  ).bind(w.key, w.expiresAt);
+  // A checkout can hit several buckets. Keep the occasional expiry sweep in
+  // the same D1 round trip and read the counter from the first statement.
+  const sweep = Math.random() < CLEANUP_PROBABILITY;
+  if (sweep && typeof db.batch === "function") {
+    const [updated] = await db.batch([bump,
+      db.prepare("DELETE FROM rate_limits WHERE expiresAt < ?").bind(w.nowSeconds)]);
+    const count = updated.results[0].count;
+    if (!Number.isSafeInteger(count) || count < 1) throw Error("Missing rate limit count");
+    return count;
   }
+  const row = await bump.first();
+  if (sweep) await db.prepare("DELETE FROM rate_limits WHERE expiresAt < ?").bind(w.nowSeconds).run();
   return Number(row && row.count) || 0;
 }
 

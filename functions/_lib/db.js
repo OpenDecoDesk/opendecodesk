@@ -15374,35 +15374,61 @@ function customerExemptOn_(row, day) {
 // The Customers page's list, a page at a time: live customers (archived ones only when asked for) whose name,
 // company, email or phone contains `q`, by name (then id). orderCount / lastOrderAt leave out test and voided orders.
 // `total` is how many match in all. Empty on a database without migrations/0108.
-export async function listCustomers(db, { q = "", includeArchived = false, limit = 50, offset = 0 } = {}) {
+export async function listCustomers(db, { q = "", includeArchived = false, limit = 50, offset = 0,
+    directory = false, after = null, searchField = "", exact = false } = {}) {
   const where = ["c.mergedIntoId IS NULL"], binds = [];
   if (!includeArchived) where.push("c.archivedAt IS NULL");
-  const needle = String(q == null ? "" : q).trim().slice(0, 200).trim();
-  if (needle) {
-    // instr on lowered text: what was typed is never a LIKE pattern, so % and _ mean themselves.
+  const needle = String(q ?? "").trim().slice(0, 200).trim();
+  const display = "CASE WHEN c.name <> '' THEN c.name ELSE c.company END";
+  const field = directory && needle && ["name","company","email","phone"].includes(searchField) ? searchField : "";
+  const column = field && field !== "name" ? "c." + field : display;
+  const sort = column + " COLLATE NOCASE";
+  if (needle && field) {
+    // An explicit indexed range works for expression indexes as well as
+    // ordinary fields. SQLite NOCASE folds ASCII only, just like lower().
+    const start = needle.replace(/[A-Z]/g, c => c.toLowerCase());
+    const chars = Array.from(start);
+    while (chars.length && chars.at(-1).codePointAt(0) === 0x10ffff) chars.pop();
+    where.push(sort + " >= ?");
+    binds.push(start);
+    if (chars.length) {
+      const cp = chars.pop().codePointAt(0);
+      where.push(sort + " < ?");
+      binds.push(chars.join("") + String.fromCodePoint(cp === 0xd7ff ? 0xe000 : cp === 64 ? 91 : cp + 1));
+    }
+  } else if (needle) {
     where.push("(" + ["c.name", "c.company", "c.email", "c.phone"].map(col => `instr(lower(${col}), lower(?)) > 0`).join(" OR ") + ")");
     binds.push(needle, needle, needle, needle);
   }
   const lim = Math.min(200, Math.max(1, Math.floor(Number(limit)) || 50)), off = Math.max(0, Math.floor(Number(offset)) || 0);
   const counted = "o.customerId = c.id AND o.isTest = 0 AND o.voidedAt IS NULL";
-  const byName = "CASE WHEN c.name <> '' THEN c.name ELSE c.company END";   // a company with no contact name sorts by the company
+  const filter = where.join(" AND ");
+  const cursor = directory && typeof after?.value === "string" && Number.isSafeInteger(after.id);
+  const seek = cursor ? ` AND (${sort},c.id) > (?,?)` : "";
   try {
-    // The page is picked first, so the orders are only counted for the customers shown.
     const [{ results }, totalRow] = await Promise.all([
       db.prepare(
         `SELECT c.*, (SELECT count(*) FROM orders o WHERE ${counted}) AS orderCount,
                 (SELECT MAX(o.placedAt) FROM orders o WHERE ${counted}) AS lastOrderAt
-           FROM (SELECT * FROM customers c WHERE ${where.join(" AND ")} ORDER BY ${byName} COLLATE NOCASE, c.id LIMIT ? OFFSET ?) c
-          ORDER BY ${byName} COLLATE NOCASE, c.id`).bind(...binds, lim, off).all(),
-      db.prepare(`SELECT count(*) AS n FROM customers c WHERE ${where.join(" AND ")}`).bind(...binds).first(),
+           FROM (SELECT *, ${column} AS sortValue FROM customers c WHERE ${filter}${seek}
+             ORDER BY ${sort}, c.id LIMIT ? OFFSET ?) c
+          ORDER BY c.sortValue COLLATE NOCASE,c.id`).bind(...binds, ...(cursor ? [after.value,after.id] : []), lim + Number(directory), cursor ? 0 : off).all(),
+      directory && !exact
+        ? (!needle || (cursor && !field) ? db.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM customers c WHERE ${filter} LIMIT 101)`).bind(...binds).first() : null)
+        : db.prepare(`SELECT count(*) AS n FROM customers c WHERE ${filter}`).bind(...binds).first(),
     ]);
+    const more = results.length > lim;
+    if (more) results.pop();
+    const last = results.at(-1);
+    const total = directory && !exact && (!totalRow || totalRow.n > 100)
+      ? (more ? null : off + results.length) : Number(totalRow?.n) || 0;
     return {
       customers: results.map(r => ({ id: Number(r.id), name: r.name || "", company: r.company || "", email: r.email || "", phone: r.phone || "",
         taxExempt: !!r.taxExempt, taxExemptExpires: r.taxExemptExpires || "", archived: !!r.archivedAt,
         // Net 30 (migrations/0121), read as parseCustomer_ does: the list's "Net N" tag.
         allowNet30: !!Number(r.allowNet30), termsDays: r.termsDays == null || !(Number(r.termsDays) >= 1) ? null : Number(r.termsDays),
         orderCount: Number(r.orderCount) || 0, lastOrderAt: r.lastOrderAt || "" })),
-      total: Number(totalRow && totalRow.n) || 0,
+      total, ...(directory ? { more, next: more ? { value: last.sortValue, id: Number(last.id) } : null } : {}),
     };
   } catch (e) { if (noCustomersYet_(e)) return { customers: [], total: 0 }; throw e; }
 }

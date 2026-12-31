@@ -5291,12 +5291,12 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (denied) return denied;
     const whole = (v, min, dflt) => Number.isInteger(Number(v)) && Number(v) >= min && v !== "" && v != null && typeof v !== "boolean" ? Number(v) : dflt;
     return customersReady_(async () => {
-      const got = await listCustomers(env.DB, { q: typeof body.q === "string" ? body.q.trim().slice(0, 200) : "", includeArchived: body.includeArchived === true,
+      const got = await listCustomers(env.DB, { directory: body.directory === true, after: body.after, searchField: body.searchField, exact: body.exact === true, q: typeof body.q === "string" ? body.q.trim().slice(0, 200) : "", includeArchived: body.includeArchived === true,
         limit: Math.min(200, whole(body.limit, 1, 50)), offset: whole(body.offset, 0, 0) });
       // The Net 30 terms' default days (Global settings → Net 30 terms), for the "Net N" tag of a customer with none of their own.
       let defaultDays = 30;
       try { defaultDays = (await getTerms(env.DB)).defaultDays; } catch (_) { /* the usual 30 */ }
-      return jsonResponse({ status: "ok", customers: got.customers, total: got.total, defaultDays });
+      return jsonResponse({ status: "ok", ...got, defaultDays });
     });
   }
 

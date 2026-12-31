@@ -150,6 +150,7 @@ export const MIGRATIONS = [
   "0146_hybrid_collection.sql",
   "0147_hybrid_migration.sql",
   "0148_hybrid_terms.sql",
+  "0149_customer_directory.sql",
   "0150_finance_lookups.sql",
   "0151_storefront_work.sql",
   "0153_quote_email_outcome.sql",

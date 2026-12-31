@@ -306,7 +306,8 @@ function checkRules(d1, built) {
   const aliasIndex = "CREATE INDEX idx_customers_merged_email ON customers(email, id DESC, mergedIntoId) WHERE mergedIntoId IS NOT NULL";
   ok("checkout alias lookup is indexed on both fresh and upgraded databases",
     [fresh, latest].every(db => indexSql(db, "idx_customers_merged_email") === aliasIndex));
-  ok("customer indexes match a fresh install", customerIndexes(fresh) === customerIndexes(latest));
+  ok("all five directory indexes plus the email and alias indexes match a fresh install",
+    customerIndexes(fresh) === customerIndexes(latest) && JSON.parse(customerIndexes(latest)).length === 7);
   const customerTriggers = db => db.q("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='customers' ORDER BY name");
   ok("0108 alone adds no customer triggers", customerTriggers(empty).length === 0);
   const expected = ["delete","insert","update"].map(op=>"exchange_pause_customers_"+op);

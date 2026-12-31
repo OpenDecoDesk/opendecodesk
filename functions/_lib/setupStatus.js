@@ -203,3 +203,52 @@ export function setupSummary(items) {
   const missing = (level) => items.filter(i => i.level === level && !i.ready).length;
   return { required: missing("required"), recommended: missing("recommended"), optional: missing("optional"), total: items.length };
 }
+
+// Three separate questions. A working checkout never counts as backup evidence.
+// Probe by shop with idx_orders_org. A newer order in a now-closed shop
+// must not hide the test for another shop. Imports do not exercise checkout.
+export async function setupMilestones(env,items,now=Date.now()) {
+  if(String(env.EDITION||"").trim().toLowerCase()==="desktop") return null;
+  const preview=items.some(i=>i.key==="database" && i.ready);
+  const missing=items.filter(i=>!i.ready && (i.level==="required" || ["business","paymentDetails","timeZone"].includes(i.key)))
+    .map(i=>i.label);
+  let checkout=false, hasShop=false;
+  try {
+    const shop=await env.DB.prepare("SELECT 1 FROM orgs WHERE ready=1 LIMIT 1").first();
+    hasShop=!!shop;
+    if(shop) {
+      checkout=!!await env.DB.prepare(`SELECT 1 FROM orgs s WHERE s.ready=1 AND EXISTS (
+        SELECT 1 FROM orders o WHERE o.orgId=s.orgId AND o.voidedAt IS NULL
+          AND o.source='' AND o.placedAt<=?
+      ) LIMIT 1`).bind(new Date(now).toISOString()).first();
+    }
+  } catch { /* No positive evidence if the schema or database is unavailable. */ }
+  if(!hasShop) missing.push("Open a shop when its catalog is ready");
+  else if(!checkout) missing.push("Place a test order in the open shop");
+  if((env.STRIPE_SECRET_KEY || env.STRIPE_WEBHOOK_SECRET) && !items.some(i=>i.key==="stripe" && i.ready))
+    missing.push("Complete card setup or disconnect unused Stripe credentials");
+  let health;
+  try {
+    const object=await env.BACKUP_HEALTH?.get("website-backup-health.json");
+    if(object && object.size<=2048) health=await object.json();
+  } catch { /* No stale positive result when evidence cannot be read. */ }
+  const valid=t=>Number.isSafeInteger(t) && t>0 && t<=now;
+  const fresh=t=>valid(t) && now-t<=30*3600000;
+  const date=t=>valid(t) ? new Date(t).toISOString().slice(0,16).replace("T"," ")+" UTC" : "No record";
+  const {checked,database,files,filesConfigured,drill,ok}=health||{};
+  const monitor=fresh(checked), sql=monitor && fresh(database) && database<=checked;
+  const inventory=sql && filesConfigured===true && files===database;
+  const restore=valid(drill) && drill<=checked;
+  return [
+    {label:"Preview",ready:preview,details:[preview ? "Database ready for setup." : "Check the database and pending updates."]},
+    {label:"Ready to sell",ready:preview && !missing.length,details:missing.length ? missing :
+      ["Order recorded for an open shop. Check payment, tax and delivery settings for each shop."]},
+    {label:"Recoverable",ready:inventory && restore && ok===true,details:[
+      "Database export: "+date(database)+(sql ? "" : ". Check the nightly backup schedule."),
+      "Matching file inventory: "+date(files)+(inventory ? "" : filesConfigured ? ". Check the latest file copy." : ". Configure file backups."),
+      "Independent check: "+date(checked)+(monitor ? (ok===true ? "" : ". Review the failed check.") :
+        valid(checked) ? ". The monitor stopped reporting." : ". Connect the backup monitor and enable both schedules."),
+      "Owner restore drill: "+date(drill)+(restore ? "" : ". Restore a sample order, receipt and design.")
+    ]}
+  ];
+}

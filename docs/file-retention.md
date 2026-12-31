@@ -49,3 +49,22 @@ The next successful apply clears the timer. Preview and off leave it unchanged.
 A job that cannot read or save this status also fails so an outage cannot hide a backlog.
 Check R2 service availability, rate limits and bucket permissions, then rerun the job.
 The timer only controls reporting. It never authorizes deletion.
+
+## Owner status and restore drills
+
+Home and Global settings show separate checks for Preview, Ready to sell and Recoverable. The sale check looks for a recent recorded test or live order in an open shop. It does not certify other shops, tax rates, delivery or processor settlement. Test each shop and review the payment in its corresponding account.
+
+Enable both [scheduled jobs](operations.md#backups) in your own private repository. The monitor checks the latest daily SQL object, matching file inventory, and the presence and sizes of archived files. A separate recovery drill verifies the bytes. A receipt over 30 hours old is stale. A one-click install without schedules or a receipt remains incomplete.
+
+1. Restore a matching SQL export and files into an isolated installation. Check a sample order, its associated payment, a receipt and a design against the originals. Verify the files open. Never enable automated removal before this succeeds.
+2. Record the successful drill in the environment of **both** jobs with `D1_RESTORE_DRILL` set to the database name, `@` and the actual UTC date in YYYY-MM-DD form. This is an owner attestation. Missing, invalid, future or mismatched values block SQL cleanup. Use `npm run db:backup:now` for the nightly job and local backups. If your private nightly workflow uses the older template, replace `bash scripts/d1-backup.sh "$DATABASE"` with `node scripts/restore-drill.mjs "$DATABASE"`. This wrapper still saves new backups but switches file cleanup to preview until the drill is recorded. **Existing workflows and direct low-level shell calls do not gain this file safeguard automatically.** Keep file retention off until you have switched the job. Check any Cloudflare lifecycle rules separately. Preview still works without a drill.
+3. For dashboard reporting, create a **separate private R2 bucket per installation**. Disable public domains. Bind only that status bucket as `BACKUP_HEALTH` on the website. Set `D1_HEALTH_BUCKET` to its name in the **monitor** job. Give the monitor permission to check its domains and write status. Never bind the backup bucket to the storefront.
+4. The included templates pass the following repository variables to the jobs. For older private workflows, add the entries under the relevant step's `env`. Run both jobs once and open the dashboard to verify the dates.
+
+```yaml
+D1_RESTORE_DRILL: ${{ vars.D1_RESTORE_DRILL }}
+# Monitor only
+D1_HEALTH_BUCKET: ${{ vars.D1_HEALTH_BUCKET }}
+```
+
+The monitor writes only check times, configured state and success flags in `website-backup-health.json`. Without this opt-in, the monitor still reports in Actions and the website shows no evidence. A failed or stopped monitor cannot produce a new positive report.

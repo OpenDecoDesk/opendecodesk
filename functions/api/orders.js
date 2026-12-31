@@ -51,7 +51,7 @@ const vendorPriceAudit_ = (list) => (list || []).slice(0, 200).map(c => ({ color
   from: c.from == null ? null : c.from / 100, to: c.to == null ? null : c.to / 100 }));
 import { checkShippedDeliveries, checkBlankShipments } from "../_lib/deliveryCheck.js";
 import { ensureOrgDomain, getOrgDomainStatus } from "../_lib/customDomain.js";
-import { setupStatus, setupSummary } from "../_lib/setupStatus.js";
+import { setupStatus, setupSummary, setupMilestones } from "../_lib/setupStatus.js";
 import { pendingMigrations, pendingMigrationsNote } from "../_lib/migrationCheck.js";
 import { connectCloudflare, cloudflareTokenLink, workersDevParts } from "../_lib/cloudflareSetup.js";
 // Service keys set from the app (Get started, phase 11): checked with each service, saved as Worker secrets, never in D1.
@@ -8291,7 +8291,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       const has = (v) => v != null && String(v).trim() !== "";
       const ready = { stripe: isReady("stripe"), shippo: isReady("shippo"), email: isReady("email"), turnstile: isReady("turnstile"),
         images: isReady("images"), desktop: isDesktopEdition(env), cloudflare: has(env.CF_API_TOKEN) && has(env.CF_ACCOUNT_ID) };
-      return jsonResponse({ status: "ok", state, fresh, inUse, ready });
+      const milestones=await safe(()=>setupMilestones(env,items), null);
+      return jsonResponse({ status: "ok", state, fresh, inUse, ready, milestones });
     }
     if (body.action === "saveSetupWizard") {
       try {

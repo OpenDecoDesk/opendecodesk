@@ -1,4 +1,5 @@
 // Read-only by default. Run separately from the writer so a missed run is visible.
+import { restoreDrill, requireDrill } from "./restore-drill.mjs";
 import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { storage } from "./file-backup.mjs";
@@ -70,12 +71,14 @@ async function scan(store, id, now) {
   return { counts, records, sizes };
 }
 
-export async function monitor(store, env, now = Date.now(), report = console.log) {
+export async function monitor(store, env, now = Date.now(), report = console.log, health = {}) {
   const { mode, id, days } = policy(env);
   const { counts, records, sizes } = await scan(store, id, now);
   const latest = group => records.find(r => r.group === group);
   const sql = latest("daily"), files = latest("files");
   const needsFiles = store.sources.length > 0;
+  health.database=sql?.ms ?? null;
+  health.filesConfigured=needsFiles;
   const dates = new Set(records.filter(r => r.group === "files").map(r => r.ms));
   const complete = records.find(r => r.group === "daily" && (!needsFiles || dates.has(r.ms)));
   const date = row => row ? new Date(row.ms).toISOString() : "none";
@@ -104,6 +107,7 @@ export async function monitor(store, env, now = Date.now(), report = console.log
       if (sizes.get(key) !== entry.size) throw Error("Archived file missing or wrong size in the latest file backup.");
       required.set(key, entry.size);
     }
+    health.files=sql.ms;
     await report("Verified inventory references — " + inv.entries.length);
   }
   const newest = new Set(Object.keys(days).map(latest));
@@ -116,6 +120,7 @@ export async function monitor(store, env, now = Date.now(), report = console.log
   await report(`SQL retention **${mode}** — ${candidates.length} eligible, ${batch.length} in this batch (${batch.reduce((a, r) => a + r.size, 0)} bytes).`);
   for (const row of batch) await report("- " + row.key);
   if (mode === "apply" && batch.length) {
+    requireDrill(env,store.db,now);
     if (batch.some(r => r.group === "updates")) await store.verifyDatabase(id);
     const again = await scan(store, id, now);
     for (const [key, size] of required)
@@ -128,17 +133,29 @@ export async function monitor(store, env, now = Date.now(), report = console.log
   return { counts, mode, batch };
 }
 
-export async function run(env, send, now, log = console.log) {
+export async function run(env, send, now=Date.now(), log = console.log) {
   const db = env.DATABASE || "opendecodesk-db";
-  const store = await storage(env, send).archive(db);
+  // Opt in with a separate private bucket. Neither the app nor the owner
+  // dashboard needs credentials for reading or changing real backup files.
+  const target=env.D1_HEALTH_BUCKET;
+  if(target && (target===(env.BACKUP_BUCKET || "opendecodesk-db-backups") ||
+     env.R2_BACKUP_BUCKETS?.split(",").map(s=>s.trim()).includes(target)))
+    throw Error("Choose a separate private bucket for backup status.");
+  const health={checked:now,database:null,files:null,filesConfigured:false,drill:restoreDrill(env,db,now),ok:false};
   const report = async message => {
     log(message);
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, message + "\n\n");
   };
-  try { await monitor(store, env, now, report); }
+  try {
+    const store = await storage(env, send).archive(db);
+    await monitor(store, env, now, report, health);
+    health.ok=true;
+  }
   catch (error) {
     await report("**Backup check failed.** Review the job log. Check the nightly backup schedule, configured buckets and credentials before relying on this recovery point.");
     throw error;
+  } finally {
+    if(target) await storage({...env,BACKUP_BUCKET:target},send).publishHealth(health);
   }
 }
 

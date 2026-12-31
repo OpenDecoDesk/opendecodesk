@@ -272,7 +272,11 @@ export function storage(env, send = fetch, sleep = pause) {
       },
     };
   }
-  return { destination, preflight, backup, restore, archive };
+  async function publishHealth(status) {
+    await destination();
+    await api(dest,objectPath("website-backup-health.json"),Buffer.from(JSON.stringify(status)));
+  }
+  return { destination, preflight, backup, restore, archive, publishHealth };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

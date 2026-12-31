@@ -30,8 +30,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           DATABASE: ${{ vars.D1_BACKUP_DATABASE || 'opendecodesk-db' }}
           BACKUP_BUCKET: ${{ vars.D1_BACKUP_BUCKET || 'opendecodesk-db-backups' }}
+          D1_RESTORE_DRILL: ${{ vars.D1_RESTORE_DRILL }}
           R2_BACKUP_BUCKETS: ${{ vars.R2_BACKUP_BUCKETS }}
           D1_BACKUP_DATABASE_ID: ${{ vars.D1_BACKUP_DATABASE_ID }}
+          D1_HEALTH_BUCKET: ${{ vars.D1_HEALTH_BUCKET }}
           D1_RETENTION: ${{ vars.D1_RETENTION }}
           D1_KEEP_DAILY_DAYS: ${{ vars.D1_KEEP_DAILY_DAYS }}
           D1_KEEP_MONTHLY_DAYS: ${{ vars.D1_KEEP_MONTHLY_DAYS }}

@@ -486,7 +486,7 @@ const ANSWERS = { types: ["embroidery"], f: { storefront: true, shipping: "picku
     const envAll = Object.assign({ DB: d13, ROOT_DOMAIN: "example.com", IMAGES: {} }, SECRETS);
     let r = await callOn(envAll)({ action: "getSetupWizard" });
     ok("every service set: all ready, desktop false", r.status === 200 && same(r.body.ready, { stripe: true, shippo: true, email: true, turnstile: true, images: true, desktop: false, cloudflare: true }));
-    ok("the answer has exactly state, fresh, inUse and ready", same(Object.keys(r.body).sort(), ["fresh", "inUse", "ready", "state", "status"]));
+    ok("the answer has state, fresh, inUse, milestones and ready", same(Object.keys(r.body).sort(), ["fresh", "inUse", "milestones", "ready", "state", "status"]));
     ok("every ready value is a boolean", Object.values(r.body.ready).every(v => typeof v === "boolean"));
     const text = JSON.stringify(r.body);
     ok("no key, token, id or address from the environment is in the answer", Object.values(SECRETS).every(v => !text.includes(v)) && !text.includes("test-key-for-stub"));

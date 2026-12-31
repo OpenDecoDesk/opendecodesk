@@ -1,6 +1,7 @@
 import {checkCapacity} from "./hybridCapacity.js";
 // Guided migration runs in a disposable desktop installation. The browser never
 // receives a private key, grant secret, import package or financial export.
+import {forecast,reserveBackup} from "./hybridWindow.js";
 import {getGiftCardSettings} from "./db.js";
 import {comparisonPage,comparePage,practiceConflicts} from "./hybridCompare.js";
 import {pairOf, setupPair, makePackage, receive, exchange, sync, dbMarkExport} from "./exchange.js";
@@ -410,12 +411,26 @@ export async function guidedDesktop(env,body,actor,call=guidedCall) {
         recoveryPlan:String(body.recoveryPlan||"").slice(0,1000)});
       await call(env,"plan",{version,stock:s.stock,gifts:s.gifts});
     } else if(op==="guideNext" && s.phase==="backup") {
-      if(s.backupWarning && body.continueBackup===true) {
+      const now=Date.now(),at=JSON.parse(env.HYBRID_WORKSPACE||"{}").backup?.at;
+      if(s.backupResumeAt>now) return {state:s};
+      delete s.backupResumeAt;
+      if(s.backupWarning) {
+        if(body.continueBackup!==true) return {state:s};
+        const plan=forecast(s.backupWarning,s.backupUsage||{used:0,reset:now},now,at);
+        check(!plan.tooLong,"This copy may outlast desktop backup verification. Cancel and start with a fresh backup after the daily reset.");
         s.allowLarge=true;
         delete s.backupWarning;
       }
+      check(!(now-Date.parse(at)>=BACKUP_MAX_AGE_MS),"Desktop backup expired. Cancel and reconnect to make a new copy.");
+      if(!reserveBackup(s,now)) {
+        s.backupResumeAt=s.backupUsage.reset;
+        await save();
+        return {state:s};
+      }
+      // Reserve the attempt before a possible timeout or crash.
+      await save();
       const backup=await call(env,"backup",{allowLarge:s.allowLarge===true});
-      if(backup.warning) s.backupWarning=backup.warning;
+      if(backup.warning) s.backupWarning={...backup.warning,...forecast(backup.warning,s.backupUsage,now,at)};
       if(!backup.ready) {
         s.progress=backup.progress||"Protecting your website…";
       } else {

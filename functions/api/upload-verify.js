@@ -37,6 +37,7 @@ export async function onRequestPost(context) {
   if (!token) return jsonResponse({ status: "error", message: "This link isn't complete." }, 400);
 
   const row = await getDesignVerification(env.DB, token);
+  if (row?.superseded) return jsonResponse({ status:"error", message:"A newer proof is available. Use the latest email or contact the shop." }, 410);
   if (!row) return jsonResponse({ status: "error", message: "This link isn't valid." }, 403);
   if (row.status !== "pending") return jsonResponse({ status: "error", message: "This verification is already closed." }, 409);
   if (verificationExpired(row)) return jsonResponse({ status: "error", message: "This link has expired — contact us for a new one." }, 410);

@@ -3,7 +3,7 @@
 const allowed = new Set(["voidOrder","bulkVoidOrders","getStaleUnpaidOrders","cancelLineItem","bulkCancelLineItems",
   "priceDecoration","getDiscountRules","resendEmail","resendDownloads","resetDownloads","revokeDownloads","getOrderForReorder",
   "getReceiptEmailState","backfillStripeFees","saveBoardView","deleteBoardView","setBoardViewRoles","resetBoardView"]);
-const blocked = new Set(["saveSetupWizard","updateGiftCardSettings","updateTermsSettings","buyGiftCard","checkGiftCard","confirmNet30Order","checkNet30","updateAccountingSettings","updateMachineSettings",
+const blocked = new Set(["getBranchJobs","saveBranchScope","saveSetupWizard","updateGiftCardSettings","updateTermsSettings","buyGiftCard","checkGiftCard","confirmNet30Order","checkNet30","updateAccountingSettings","updateMachineSettings",
   "updateCapacitySettings","saveVendorConnection","linkVendorConnectionBlanks","deleteVendorConnection","createTestTransaction"]);
 const operational = /^(orders|run|transfer|inventory|production|scheduling|finance|supplies|time|quotes|giftcards)\./;
 

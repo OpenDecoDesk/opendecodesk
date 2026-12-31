@@ -153,7 +153,7 @@ Run it by hand:
 CLOUDFLARE_ACCOUNT_ID=<your account id> npm run db:backup:now
 ```
 
-It uses your `wrangler login`. A different bucket name can be given with `BACKUP_BUCKET=…`, and a
+Set `CLOUDFLARE_API_TOKEN` in your environment with D1 read and R2 edit permissions, including access to both bucket domain settings. A Wrangler login alone cannot verify privacy. Disable r2.dev and remove all custom domains from the backup bucket. If privacy cannot be confirmed, the script reports the local SQL copy and skips upload. Protect that file and retry. A different bucket name can be given with `BACKUP_BUCKET=…`, and a
 different database name as the script's first argument.
 
 ### Nightly, from GitHub Actions
@@ -369,7 +369,15 @@ The current SQL preparation and website recovery tools expire sessions, disable 
 3. Check all sales, payments, refunds, files and inventory since the backup and hold outstanding campaigns before lifting maintenance. Use a restricted route for initial login. Sign in with the fresh setup secret, set a new personal password and enroll two-step sign-in. Reset credentials and reactivate staff individually after review. Verify removed staff are still disabled.
 4. Keep sync revoked until both sides agree on their last accepted receipts. Use the verified replacement computer workflow to approve fresh keys for a matching desktop. If history differs, keep both copies and reconcile before continuing.
 
-To switch the site to the restored database, put its id in `database_id` (and its name in
+**One-click installs.** Pause ordering and keep the original database. In your private GitHub
+copy, edit the production branch’s `wrangler.toml` to set the `DB` binding’s `database_id`
+and `database_name` to the restored database. Commit only that configuration change.
+Keep the SQL and secrets private. Wait for Cloudflare to rebuild, confirm the deployed
+Worker’s binding points to the restored ID and check a known order before reopening.
+A local deployment alone can revert on the next build. Check the backup schedule also
+targets the restored database.
+
+For a manually deployed site, put its id in `database_id` (and its name in
 `database_name`) in `wrangler.toml` and run `npm run deploy`. Keep the old database until you
 are sure. Remove `RESTORE_MAINTENANCE` only when ready for the restricted recovery login, then restore public access after verification.
 
@@ -1546,8 +1554,7 @@ you what is owed, and you pay it the way you always have.
 
 ## Money on your business days
 
-Every money page counts days and months where the business is — the time zone under Global settings → Region
-(else the `TIMEZONE` variable) — not in UTC. A payment taken at 11:30 PM on March 31 in Los Angeles is already
+The reports and checks below use the time zone under Global settings → Region, then the `TIMEZONE` variable, then UTC. Stored UTC timestamps remain unchanged. A payment taken at 11:30 PM on March 31 in Los Angeles is already
 April 1 in UTC, but it is March's:
 
 - **Reports.** The Revenue report (accrual and cash), Sales tax (its months, refunds and the return), Inventory &

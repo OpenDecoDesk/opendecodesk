@@ -120,7 +120,14 @@ const ok = (d, c) => { console.log(d + ":", !!c); c ? pass++ : fail++; };
   const [s1, s2] = await Promise.all([lib.ensureSigningSecret(d2), lib.ensureSigningSecret(d2)]);
   ok("two first requests at once end up with the same secret", s1 === s2 && d2.q("SELECT value FROM global_settings WHERE key = 'signingSecret'")[0].value === s1);
   const workerSrc = read("src/worker.js");
-  ok("every request and the scheduled roll-up get it", /env = await withSigningSecret\(env\);\n  (try \{\n    )?return (apiHeaders_\()?(await )?handler\(/.test(workerSrc) && /handleScheduled\(event, env\) \{\n  env = await withSigningSecret\(env\);/.test(workerSrc));
+  ok("every API handler gets the signing secret", /env = await withSigningSecret\(env\);\n  (try \{\n    )?return (apiHeaders_\()?(await )?handler\(/.test(workerSrc));
+  const scheduledWorker = await import("./src/worker.js?scheduled-install");
+  const cronDb = await createD1(); cronDb._raw.exec(read("schema.sql"));
+  const cronKeys = () => cronDb.q("SELECT value FROM global_settings WHERE key = 'signingSecret'");
+  const paused = await scheduledWorker.handleScheduled({ cron: "campaigns" }, { DB: cronDb, RESTORE_MAINTENANCE: "1" });
+  ok("scheduled maintenance skips even signing secret creation", !paused.ran && paused.reason === "restore maintenance" && cronKeys().length === 0);
+  const resumed = await scheduledWorker.handleScheduled({ cron: "campaigns" }, { DB: cronDb });
+  ok("scheduled work gets a signing secret after maintenance ends", resumed.ran && /^[0-9a-f]{64}$/.test(cronKeys()[0]?.value));
 
   console.log("\n=== A forgotten password ===");
   ok("the sign-in box says what to do: ask an admin, or (the only admin) give the site a new setup password in Cloudflare and sign in with it",

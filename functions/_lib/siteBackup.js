@@ -4,7 +4,7 @@
 // Only its time and size leave this file: never the bucket, the file name, a download link or a key.
 import { isDesktopEdition } from "./hostConfig.js";
 import { BACKUP_MAX_AGE_MS } from "./hybridReadiness.js";
-import { SELF_UPDATE_RUN_KEY, BACKUP_BUCKET, DATABASE_NAME, STEP_LOCK_MS, EXPORT_LOCK_MS, cloudflareCfg, runLeft_, suCf_, suErr_, suParse_, suReadRaw_, suStepBackup_, suStepExport_, suSwap_, suTimed_, suDatabase_ } from "./selfUpdate.js";
+import { SELF_UPDATE_RUN_KEY, BACKUP_BUCKET, DATABASE_NAME, STEP_LOCK_MS, EXPORT_LOCK_MS, cloudflareCfg, runLeft_, suCf_, suErr_, suParse_, suReadRaw_, suStepBackup_, suStepExport_, suSwap_, suTimed_, suPrivateBackup_, suDatabase_ } from "./selfUpdate.js";
 
 export const SITE_BACKUP_RUN_KEY = "webBackupRun";
 const LOOK_MS = 10000;   // the approval page waits for the whole look, so it is a short one
@@ -24,6 +24,7 @@ const SAY = {
   export_failed: "Cloudflare couldn't export the database. Try again in a minute.",
   r2_off: "Backups are saved on R2 (Cloudflare's file storage), which isn't switched on for this Cloudflare account. Open R2 in Cloudflare's menu and switch it on, then try again. It asks for a payment method. Small backups stay within the free allowance.",
   r2_failed: "Cloudflare couldn't prepare R2 storage for the backup. If it keeps happening, the key may need R2 permission: " + KEY_,
+  backup_privacy: "Check R2 permissions, disable r2.dev and remove custom domains from the backup bucket before retrying.",
   backup_failed: "The backup couldn't be saved in R2 storage. If it keeps happening, the key may need R2 permission: " + KEY_,
 };
 const say = e => SAY[e?.code] || "The backup didn't finish. Try again.";
@@ -65,7 +66,7 @@ export async function siteBackup(env, hostname, opts = {}) {
     const late = new Promise(done => { timer = setTimeout(() => done(none(UNCHECKED)), limit); });
     return await Promise.race([confirm(env, cfg, found, suTimed_(whole(opts.fetch), limit), none).catch(e => {
       console.error("Looking for the site's backup failed:", e && (e.message || e.name));
-      return none(e?.code === "database_mismatch" ? SAY.database_mismatch : UNCHECKED);
+      return none(["database_mismatch","backup_privacy"].includes(e?.code) ? say(e) : UNCHECKED);
     }), late]);
   } catch (e) {
     console.error("Looking for the site's backup failed:", e && (e.message || e.name));
@@ -80,6 +81,7 @@ async function confirm(env, cfg, found, f, none) {
   await suSwap_(env.DB, key, null, { id });
   try { dbId = await suDatabase_(f, cfg, { id, phase: "backup" }, key); }
   finally { await env.DB.prepare("DELETE FROM global_settings WHERE key = ?").bind(key).run(); }
+  await suPrivateBackup_(f, cfg);
   for (const b of found.filter(x => x.dbId === dbId)) {
     const r = await suCf_(f, cfg.token, "GET", `/accounts/${cfg.accountId}/r2/buckets/${BACKUP_BUCKET}/objects?per_page=2&prefix=${encodeURIComponent(b.key)}`);
     if (!r.ok || !Array.isArray(r.data.result)) return none(UNCHECKED);

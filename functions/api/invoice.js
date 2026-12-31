@@ -85,8 +85,7 @@ async function addOns_(env, order, org, globalSettings) {
   if (!owing) return none;
   const features = await getFeatures(env.DB).catch(() => ({}));
   const g = (globalSettings && globalSettings.enabledPayments) || {}, o = (org && org.enabledPayments) || {};
-  const giftCard = features.giftCards !== false && g.giftCard !== false && o.giftCard !== false &&
-    await exchangeSide(env.DB)!=="web";
+  const giftCard = features.giftCards !== false && g.giftCard !== false && o.giftCard !== false;
   const rules = await Promise.resolve().then(() => getDiscountRules(env.DB)).catch(() => ({ multiple: false }));
   const multiple = !!(rules && rules.multiple);
   const codes = Array.isArray(order.discountCodes) ? order.discountCodes : (order.discountCode ? [String(order.discountCode)] : []);
@@ -160,18 +159,16 @@ async function deliveryLock_(db, inv, order) {
 }
 
 // Return files carry a paid flag only. Web receipts can be incomplete after pairing.
-async function desktopCollects_(db, orderId) {
-  return await exchangeSide(db) === "web" && !!await db.prepare(
-    "SELECT 1 FROM exchange_links WHERE kind='collection' AND local=?").bind(orderId).first();
-}
 
 // The page's whole picture of the order. Money is what's on the books (effectiveTotal / balanceDue).
 async function invoiceView_(env, inv, order, org) {
   const items = (order.items || []).filter(it => !it.cancelDate);
   const { country } = await getLocaleSettings(env.DB);
   const options = await deliveryOptions_(env, org, country);
-  const desktopCollection = await desktopCollects_(env.DB, order.orderId);
-  const lock = desktopCollection ? "shop" : await deliveryLock_(env.DB, inv, order);
+  const paired = await exchangeSide(env.DB) === "web";
+  const desktopCollection = paired && !!await env.DB.prepare(
+    "SELECT 1 FROM exchange_links WHERE kind='collection' AND local=?").bind(order.orderId).first();
+  const lock = paired ? "shop" : await deliveryLock_(env.DB, inv, order);
   const choice = inv.deliveryChoice || "";
   const addr = order.shippingAddress || null;
   // What's on the order now, in the customer's words.
@@ -206,7 +203,7 @@ async function invoiceView_(env, inv, order, org) {
     // …with whether each makes shipping free (phase 10: "Free shipping (code SHIPFREE)"), and whether a "Remove" shows by each.
     discountCodeDetails: (Array.isArray(order.discountCodeDetails) ? order.discountCodeDetails : [])
       .map(d => ({ code: String(d && d.code || ""), freeShipping: !!(d && d.freeShipping) })).filter(d => d.code),
-    canRemoveCodes: !desktopCollection && await codesRemovable_(env, order),
+    canRemoveCodes: !paired && await codesRemovable_(env, order),
     shippingDiscount: Number(order.shippingDiscount) || 0,
     shipping: Number(order.shippingCost) || 0, total: Number(order.effectiveTotal) || 0,
     // Rush (migrations/0082): the fee, or still to follow — which doesn't stop paying the rest.
@@ -235,8 +232,8 @@ async function invoiceView_(env, inv, order, org) {
     // Paid by gift card so far (a payment, listed as "Paid by gift card ••1234"), and what can still be added.
     giftCardPaid: (order.payments || []).filter(p => !p.voidedAt && /^Gift card/i.test(String(p.reference || "")) && Number(p.amount) > 0)
       .map(p => ({ label: String(p.reference).slice(0, 40), amount: Number(p.amount) })),
-    addOns: desktopCollection ? {} : await addOns_(env, order, org, settings),
-    terms: desktopCollection ? null : await termsView_(env, order),
+    addOns: paired ? {} : await addOns_(env, order, org, settings),
+    terms: paired ? null : await termsView_(env, order),
   };
 }
 
@@ -397,8 +394,8 @@ export async function onRequestPost(context) {
   const got = await loadInvoice_(env, token);
   if (got.error) return got.error;
   const { inv, order, org } = got;
-  if (await desktopCollects_(env.DB, order.orderId))
-    return jsonResponse({ status: "error", message: "The shop handles changes and payments for this order. Please contact the shop." }, 409);
+  if (await exchangeSide(env.DB) === "web")
+    return jsonResponse({ status: "error", message: "This order is managed by the shop. Contact the shop to change it, or reload to see payment options." }, 409);
   if (body.action === "applyCode") return applyCode_(context, body, got, token);
   if (body.action === "removeCode") return removeCode_(context, body, got, token);
   if (body.action === "applyGiftCard") return applyGiftCard_(context, body, got, token);

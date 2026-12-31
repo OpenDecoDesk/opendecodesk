@@ -414,7 +414,7 @@ async function renderExchange_(app,view='home') {
         if(preview.summary.planning) return;
         const selections=[];
         for(const src of preview.summary.assignments || []) {
-          const select=node("select",null,node("label",src.name+" → ",node("p",null,box)));
+          const select=node("select",null,node("label",(src.label||src.name)+" → ",node("p",null,box)));
           node("option","Choose desktop account",select).value="";
           for(const dest of src.choices) node("option",dest.name,select).value=dest.id;
           select.value=src.selected || "";

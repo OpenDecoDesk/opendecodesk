@@ -8,7 +8,8 @@ import { WEB_VERSION } from "./version.js";
 import { requireHistory, outgoingHistory, verifyHistory, recordHistory } from "./exchangeHistory.js";
 import { isDesktopEdition } from "./hostConfig.js";
 import {assessment,sourceConflicts,guardStage,reconcile,beforeSales,afterSales,migrationPage,deferPracticeOrders,importMigration,importProofs,termsFields,stockFields} from "./exchangeMigration.js";
-import { soldGiftCard_, giftCardTakeBackStmts_, getTerms, reserveHybridStock, getFinishedSetAside, redeemGiftCard, isMonthClosed, orderMonth, orderAmounts, accountIdForMethod, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
+import {accountKey,methodType,methodLabel} from "./exchangeMigration.js";
+import { soldGiftCard_, giftCardTakeBackStmts_, getTerms, reserveHybridStock, getFinishedSetAside, redeemGiftCard, isMonthClosed, orderMonth, orderAmounts, getMoneyDefaults, monthOf, termsZone_, paidRefreshStmt_ } from "./db.js";
 
 // Older readers would silently discard the checkpoints. Keep the existing
 // pairing keys and the independent gift-request format across this upgrade.
@@ -603,10 +604,32 @@ export async function receive(env, pair, body, actor, guided=null) {
         if (!warnings.includes(warning)) warnings.push(warning);
       }
     } else {
-      if (!defaults.has(p.method)) defaults.set(p.method,await accountIdForMethod(db,p.method));
+      if (!defaults.has(p.method)) {
+        const kind="methodAccount:"+p.method;
+        const saved=await mapped(kind,p.method);
+        const choices=accounts.filter(a=>a.type===methodType(p.method));
+        const name=accountKey(p);
+        const chosen=saved ?? (Object.hasOwn(body.accounts||{},name) ? body.accounts[name] : undefined);
+        const selected=chosen==null && choices.length===1 ? choices[0] : choices.find(a=>a.id===Number(chosen));
+        if(!saved && choices.length>1) {
+          // Legacy and quick pairing have no manifest. Ask on the first page
+          // that uses each method, then persist the choice with that receipt.
+          const entries=d.payments.filter(x=>x.historical && x.method===p.method && !x.accountType && x.giftCardId==null);
+          const amountCents=entries.reduce((sum,x)=>sum+(x.voidedAt?0:x.amountCents),0);
+          const src={method:p.method,entries:entries.length,amountCents};
+          (report.assignments??=[]).push({...src,name,label:methodLabel(src),choices,selected:selected?.id});
+          if(!selected && body.op==="preview") {
+            defaults.set(p.method,null);
+            return null;
+          }
+        }
+        if(!saved && selected) link(kind,p.method,selected.id);
+        defaults.set(p.method,selected?.id);
+      }
+      if(defaults.get(p.method)===null && body.op==="preview") return null;
       account = accounts.find(a=>a.id===defaults.get(p.method));
       if (account) {
-        const warning = "No source account for " + p.method + ". Review the default account " + account.name + ".";
+        const warning = "No source account for " + p.method + ". Review the receiving account " + account.name + ".";
         if (!warnings.includes(warning)) warnings.push(warning);
       }
     }
@@ -652,6 +675,7 @@ export async function receive(env, pair, body, actor, guided=null) {
       check(!id && (!p.externalRef || (p.giftCardId && /^gcpay:/.test(p.externalRef)) || !await db.prepare("SELECT 1 FROM order_payments WHERE externalRef=?").bind(p.externalRef).first()),
         "Payment already recorded outside this exchange on " + p.orderId);
       const accountId = p.giftCardId ? null : p.historical ? await historyAccount(p) : stripe.id;
+      if(p.historical && !p.giftCardId) p.expectedAccount=accountId;
       const ref=p.giftCardId && /^gcpay:(\d+)(.*)$/.exec(p.externalRef);
       if(ref) {
         // Parent payment is inserted earlier in this same atomic batch.
@@ -742,6 +766,7 @@ export async function receive(env, pair, body, actor, guided=null) {
     SELECT 1 FROM json_each(?) j LEFT JOIN exchange_links l ON l.kind='payment' AND l.remote=CAST(json_extract(j.value,'$.id') AS TEXT)
     LEFT JOIN order_payments p ON p.id=l.local WHERE p.id IS NULL OR p.orderId<>json_extract(j.value,'$.orderId')
     OR p.amountCents<>json_extract(j.value,'$.amountCents') OR p.feeCents<>json_extract(j.value,'$.feeCents')
+    OR (json_extract(j.value,'$.expectedAccount') IS NOT NULL AND p.accountId IS NOT json_extract(j.value,'$.expectedAccount'))
     OR p.voidedAt IS NOT json_extract(j.value,'$.voidedAt')) THEN -1 ELSE 1 END WHERE id=1`,JSON.stringify(verifyPayments));
   add("INSERT INTO exchange_receipts(packageId,throughSeq,importedAt,actor,summary) VALUES(?,?,?,?,?)",d.packageId,d.through,now(),actor,JSON.stringify(report));
   add(`UPDATE exchange_pair SET applying=0, peer=?, channel=?, cursor=CASE WHEN EXISTS(SELECT 1 FROM closed_periods WHERE month IN (${links})) THEN -1 ELSE ? END WHERE id=1`,

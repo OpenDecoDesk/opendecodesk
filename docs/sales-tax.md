@@ -205,7 +205,9 @@ for ([operations.md](operations.md#gift-cards)).
 Things to know when reading it:
 
 - It is on an **accrual basis**: an order counts in the month it was **placed**, paid or not.
-- **Months are UTC months**, whatever your time zone (see "Region" in the README).
+- **Sales and refunds use the business calendar.** Region sets the time zone, falling back to
+  `TIMEZONE` and then UTC. A sale at 11:30 pm December 31 in Los Angeles counts in December.
+  A refund issued in January appears in January. Expense dates stay as entered.
 - Test orders and voided orders are left out.
 - **Use tax**: an expense in a category marked "use-taxable", where you say the vendor did not
   charge sales tax, is counted as use tax owed at the current rate (Finance → Expenses, with the

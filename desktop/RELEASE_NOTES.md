@@ -1,6 +1,6 @@
 OpenDecoDesk keeps orders, production, inventory and the books on your computer. You can run it on its own or pair it with a web shop.
 
-**Back up before updating** with File → Back up…. If you use hybrid exchange, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
+**Back up before updating** with File → Back up…. If you use Website connection, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
 
 ## Changes since 2026.12.29.02
 

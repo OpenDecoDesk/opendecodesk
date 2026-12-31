@@ -347,9 +347,10 @@ Set in the admin under Settings → Global settings → Region.
     "Shipping" delivery option is refused and hidden, so shops offer local pickup and their own
     flat-fee delivery options. Nothing else is localised: prices are in dollars, text is in English,
     dates are written the US way, and the tax reports keep their US layout.
-- **Months in reports are UTC months.** The revenue, sales-tax and export reports, closed months and
-  the "not in the future" check on dates you type all use the UTC calendar, whatever the time zone —
-  an order placed late on the last evening of a month west of UTC lands in the next month.
+- **Month-end follows the business calendar.** Revenue, sales tax, the accountant export and closed
+  periods use the time zone saved in Region, then `TIMEZONE`, then UTC. A payment at 11:30 pm on
+  December 31 in Los Angeles belongs to December even though its stored timestamp is January 1 UTC.
+  Expenses and other date-only entries stay on the day entered. See [report timing](docs/operations.md).
 
 ## ZIP Codes and states
 

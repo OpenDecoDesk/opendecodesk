@@ -1537,8 +1537,7 @@ you what is owed, and you pay it the way you always have.
 
 ## Money on your business days
 
-Every money page counts days and months where the business is — the time zone under Global settings → Region
-(else the `TIMEZONE` variable) — not in UTC. A payment taken at 11:30 PM on March 31 in Los Angeles is already
+The reports and checks below use the time zone under Global settings → Region, then the `TIMEZONE` variable, then UTC. Stored UTC timestamps remain unchanged. A payment taken at 11:30 PM on March 31 in Los Angeles is already
 April 1 in UTC, but it is March's:
 
 - **Reports.** The Revenue report (accrual and cash), Sales tax (its months, refunds and the return), Inventory &

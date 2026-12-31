@@ -356,7 +356,7 @@ async function renderExchange_(app,view='home') {
       const code=!desktop && field("Code shown on the desktop","text");
       const confirm=field("I have backups and approve the ownership change.","checkbox");
       if(!desktop) node("p","Quick pairing activates immediately. Use it only for a new shop with no records to migrate. For an existing business, continue to staged migration below.");
-      button(desktop?"Prepare pairing file":"Enable hybrid exchange",async()=>{
+      button(desktop?"Prepare pairing file":"Pair using file",async()=>{
         if(!confirm.checked) throw new Error("Confirm the ownership change first.");
         await ask("pair",desktop?{confirm:true}:{confirm:true,request:await read(request),code:code.value.trim()});
         await renderExchange_(app,"manual");

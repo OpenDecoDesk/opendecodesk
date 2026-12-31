@@ -184,7 +184,7 @@ export async function approvalTransport(env,m,origin,dispatch) {
   const r=retry || await current(db);
   if (m.verb==="poll" && (!r || r.identity.id!==m.id)) return {pending:true};
   check(live(r) && r.identity.id===m.id && r.identity.origin===origin && (retry || !(await activePair(db))),
-    r?.redeemed && !r.revoked && r.expires<=Date.now() ? "Approval expired. On the website open Hybrid exchange to review the paused migration and resume or cancel it." : expired);
+    r?.redeemed && !r.revoked && r.expires<=Date.now() ? "Approval expired. On the website open Settings → Website connection to review the transfer. If sales are paused, resume on the approved computer or review cancellation there." : expired);
   if (m.verb==="poll") return {wrapped:r.wrapped,redeemed:r.redeemed,expires:r.expires};
   check(validTime(m.time) && uuid(m.nonce) && typeof m.mac==="string" && m.mac.length===44 &&
     (m.verb==="redeem" || m.verb==="confirm" || allowed.has(m.verb)), "Check the desktop clock, exchange version and approval.");

@@ -649,7 +649,7 @@ function renderStripeSuccess(app, orgId, org, orderId){
       <h2 id="confirmationTitle" tabindex="-1">Thank you — your payment went through.</h2>
       <div class="order-number">${escapeHtml(orderId || "")}</div>
       ${gift && emailOn === false ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is paid for, but this shop can't email it. Save your order number and contact the shop to get the gift card. A gift card never expires.</p>`
-      : gift ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is on its way: we're emailing it to ${escapeHtml(gift.recipientEmail || "them")} now. Stripe emails you a receipt for the card payment. A gift card never expires.</p>`
+      : gift ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is paid for. Save your order number in case the gift card doesn’t reach ${escapeHtml(gift.recipientEmail || "them")}. A gift card never expires.</p>`
       : `<p>Your order for ${escapeHtml(org.name)} is in. ${emailOn === false ? "This shop doesn't send order emails, so please save your order number." : "Please save your order number."}</p>`}
       <p>Questions about your order? ${orderContactHtml_()}</p>
       <br>

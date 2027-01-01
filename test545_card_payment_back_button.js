@@ -146,6 +146,8 @@ async function buyCap(p) {
   p = await success({ "pendingCard:o1": { ...pend, emailOn: false }, "giftCardBuy:o1": gift });
   ok("a gift card the shop can't email: how to get it instead", !/emailing it/.test(text(p)) && /can't email it\. Save your order number and contact the shop to get the gift card/.test(text(p)));
   p = await success({ "pendingCard:o1": pend, "giftCardBuy:o1": gift });
-  ok("…and one it can is on its way", /emailing it to sam@example\.com now/.test(text(p)));
+  ok("a paid gift card names the recipient and keeps the order number without promising a receipt",
+    /Sam Example is paid for/.test(text(p)) && /sam@example\.com/.test(text(p)) && /Save your order number/.test(text(p))
+    && /O1-AAA/.test(text(p)) && !/Stripe emails|receipt|emailing it/i.test(text(p)));
   process.exit(process.exitCode || 0);
 })().catch(e => { console.error(e); ok("ran to the end", false); process.exit(1); });

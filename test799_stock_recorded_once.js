@@ -306,7 +306,11 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     ok("the same day pressed again in a shop 13 hours ahead: that day, and nothing was entered differently", /It's on file for 10\/15\/2026\./.test(toasts()) && !/entered this time/.test(toasts()));
     clear(); next("writeOffBlanks", "lost"); await off(); clear();
     w.showWriteOffModal_(await theBlank(), () => {}); await wait(() => $("woQty")); $("woDate").value = "2026-10-16"; await writeOff(2);
-    ok("…and another day is named as not saved", /It's on file for 10\/15\/2026\. The date entered this time wasn't saved/.test(toasts()));
+    const other = toasts();
+    clear(); next("writeOffBlanks", "lost"); w.showWriteOffModal_(await theBlank(), () => {}); await wait(() => $("woQty")); $("woDate").value = ""; await writeOff(1);
+    clear(); $("woDate").value = w.eval("localToday_()"); await writeOff(1);
+    ok("no date the first time and today's the second: the same day", ALREADY.test(toasts()) && !/entered this time/.test(toasts()));
+    ok("…and another day is named as not saved", /It's on file for 10\/15\/2026\. The date entered this time wasn't saved/.test(other));
     await db.setLocaleSettings(d1, { timeZone: "UTC" }); w.eval('adminTimeZone = "UTC"');
   }
 
@@ -340,6 +344,16 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     ok("the second's answer is lost while the first is on its way: pressing again is promised to be safe", PROMISE.test(toasts()) && now() === at - 3);
     clear(); letGo("ok"); await settled(); await press();
     ok("…the first is answered, and the promise holds", now() === at - 3 && ALREADY.test(toasts()) && log() === n + 1);
+
+    at = now(); n = log(); letGo = hold();
+    clear(); await press(1);
+    { const first = letGo; letGo = hold(); await press(2); first("lost"); await settled(1); }
+    clear(); letGo("ok"); await settled();
+    ok("the first's answer is lost, then the second is answered: it says the next one may be taken for the same again", ALREADY.test(toasts()) && /You may see this message once more/.test(toasts()) && now() === at - 3);
+    clear(); await press();
+    ok("…as it then is, and that answer's promise holds as well", now() === at - 3 && /enter it once more/.test(toasts()));
+    clear(); await press();
+    ok("…the one after that is another one", now() === at - 6 && !ALREADY.test(toasts()) && log() === n + 2);
 
     at = now(); n = log(); letGo = hold();
     clear(); await press(1);

@@ -123,7 +123,7 @@ import {
   getLatestVerificationsByOrg,
   updateOrderShipping,
   addOrderPayment, getOrderPaymentById, setOrderDiscount, setOrderLargeDiscount, orderLargeOrderCentsNow,
-  setLabelRefunded, labelOnStatement, labelMonth, sameBlankJustAdded, getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, stockVariantKey, setFinishedCount, getFinishedGoodsMovements,
+  setLabelRefunded, labelOnStatement, labelMonth, sameBlankJustAdded, getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, stockVariantKey, dateInTimeZone, setFinishedCount, getFinishedGoodsMovements,
   voidFinishedGoodsMovement, getFinishedGoodsValuation, getFinishedGoodsValuations, WRITEOFF_REASONS,
   updateOrderPlacedAt, setOrderDueDate, setOrderDueDates,
   insertAuditLog, insertAuditLogs, getAuditLog,
@@ -1794,14 +1794,15 @@ async function handleOrdersPost_(context, listBefore = null) {
   // Such a change, recorded once: one that is on file already is answered as `already` and nothing runs, whatever has changed
   // since (its month closed, none left on hand). run() gives the reply; when it refuses, or finds the same request was first
   // (null), the key is looked for again: the first one may have got there meanwhile. answer(extra): the reply of one on file.
-  // sent: what this request says of it (at, note, reason, unitCostCents), to name in `differs` what isn't what is on file
+  // sent: what this request says of it (day, note, reason, unitCostCents), to name in `differs` what isn't what is on file
   // (nothing for one voided since: what is entered now would be a new one).
   const recordedOnce_ = async (table, key, sent, answer, run) => {
     const squash = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
     const onFile = async () => {
       const was = await recordedAlready(env.DB, table, key);
       if (!was) return null;
-      const differs = was.voided ? [] : Object.keys(sent).filter(k => sent[k] !== undefined && squash(sent[k]) !== squash(was[k])).map(k => ({ unitCostCents: "cost", at: "date" })[k] || k);
+      if (sent.day) was.day = dateInTimeZone(was.at, await bizZone_());
+      const differs = was.voided ? [] : Object.keys(sent).filter(k => sent[k] !== undefined && squash(sent[k]) !== squash(was[k])).map(k => ({ unitCostCents: "cost", day: "date" })[k] || k);
       return answer({ already: { voided: was.voided, at: was.at, differs } });
     };
     const first = await onFile();
@@ -11312,7 +11313,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         : /test|sample|scrap/i.test(note) ? "testing" : /damage/i.test(note) ? "damaged" : /lost|miscount/i.test(note) ? "lost" : "other";
       const requestKey = stockKeyOf(body, blankId, color, size, qty);
       const answer = async (more = {}) => withList_({ status: "ok", ...more, ...await blanksShortNote_(env.DB, [{ blankId, color, size }]) }, "blanks", "blanks", blankCostsFor_);
-      return recordedOnce_("inventory_movements", requestKey, { at: isRealDay(body.occurredAt) ? dayStamp_(body.occurredAt) : undefined, note, reason }, answer, async () => {
+      return recordedOnce_("inventory_movements", requestKey, { day: isRealDay(body.occurredAt) ? body.occurredAt : undefined, note, reason }, answer, async () => {
         const locked = await periodGuard(body); if (locked) return locked;
         const sizeRow = await env.DB.prepare("SELECT quantity FROM blank_sizes WHERE blankId=? AND color=? AND size=?").bind(blankId, color, size).first();
         if (!sizeRow) return jsonResponse({ status: "error", message: "Choose a size on file for this blank." }, 400);

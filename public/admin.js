@@ -22695,12 +22695,18 @@ async function recordOnce_(button, what, body){
   const is = JSON.stringify(what), k = _recordKeys.get(is) || { id: newRequestId_(), onWay: 0, lost: 0, filed: false };
   _recordKeys.set(is, k);
   const lostBefore = k.lost, forget = () => { if (_recordKeys.get(is) === k) _recordKeys.delete(is); };
+  // Once it is known to be on file the key is done with. Not when another press was told meanwhile that the same number
+  // again is safe: that stays so, and the next press with this number is taken for the same change first.
+  const settle = () => {
+    if (k.lost === lostBefore) { forget(); return " If this is another one, enter it once more."; }
+    return " If this is another one, enter it again. You may see this message once more before it is recorded.";
+  };
   k.onWay++;
   let d;
   try { d = await adminApi_({ ...body, requestId: k.id }); }
   catch (e) {
     k.onWay--;
-    if (maybeSaved_(e) && k.filed) { forget(); return { already: {}, said: RECORDED_ALREADY_ + " If this is another one, enter it once more." }; }   // the same change, pressed twice: the other press's answer came
+    if (maybeSaved_(e) && k.filed) return { already: {}, said: RECORDED_ALREADY_ + settle() };   // the same change, pressed twice: the other press's answer came
     if (maybeSaved_(e)) {
       k.lost++; e.plain = e.message;
       e.message = `The answer didn't come back${e.plain ? ` (${e.plain})` : ""}, so this may be recorded already. To make sure, choose ${button} again with the same number, without reloading the page: it won't be recorded twice.`;
@@ -22708,14 +22714,13 @@ async function recordOnce_(button, what, body){
     throw e;
   }
   k.onWay--; k.filed = true;
-  if (k.lost === lostBefore) forget();   // else another press was told meanwhile that the same number again is safe: it stays so
+  const next = settle();
   if (d && d.already) {
     const a = d.already, asked = String(body.occurredAt || body.at || ""), bare = /^\d{4}-\d{2}-\d{2}$/.test(asked), day = (v) => localDay_(new Date(v));   // for a bare day the server compares
     const other = a.voided ? [] : [...(a.at && asked && !bare && day(a.at) !== day(asked) ? ["date"] : []), ...(a.differs || [])], more = other.length > 1;
     const when = !a.at ? "" : bare ? adminDate_((a.differs || []).includes("date") || a.voided ? a.at : asked) : adminDateTime_(a.at, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
     d.said = RECORDED_ALREADY_ + (when ? ` It's on file for ${when}.` : "") + (a.voided ? " It has been voided since." : "") +
-      (other.length ? ` The ${more ? other.slice(0, -1).join(", ") + " and " + other.at(-1) : other[0]} entered this time ${more ? "weren't" : "wasn't"} saved: to change ${more ? "them" : "it"}, the entry has to be voided in History and entered again.` : "") +
-      " If this is another one, enter it once more.";
+      (other.length ? ` The ${more ? other.slice(0, -1).join(", ") + " and " + other.at(-1) : other[0]} entered this time ${more ? "weren't" : "wasn't"} saved: to change ${more ? "them" : "it"}, the entry has to be voided in History and entered again.` : "") + next;
   }
   return d;
 }

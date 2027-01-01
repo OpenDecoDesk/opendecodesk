@@ -515,9 +515,12 @@ full access to Blanks or Transfers, like a plain write-off.
 change a number whose own row is being saved, the first number is recorded, and the row says which one was saved and
 that the newer one isn't yet: choose **Correct count** again. One save runs at a time, and the window stays open until
 it's answered. If a save fails, or its answer never arrives, the list is read again, so you see what was really
-recorded, and what you typed is still there. In **Correct all remaining differences**, a row you change before it's
-sent is left out, and the window says how many. Finished stock and a supply's **Count** keep a newer number the
-same way.
+recorded. In **Correct all remaining differences**, a row you change before it's sent is left out, and the window says
+how many. Finished stock and a supply's **Count** keep a newer number the same way.
+
+If the stock changes for another reason after you type a number, the row asks you to count again, and the button does
+nothing until you type it, even if it's the same number. This includes pieces you make for stock after typing a count in
+Finished stock, and a number typed during a save whose answer never arrived.
 
 **If an answer is lost.** When the connection drops after you press the button, the page can't know whether the change was
 recorded. Receiving or adjusting a supply, **Make for stock** and the write-offs then say so: press the same button

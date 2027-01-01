@@ -193,6 +193,9 @@
         <div class="admin-actions"><button type="button" class="admin-btn" id="supMSave">${{ receive: "Receive", count: "Save count", adjust: "Adjust" }[kind]}</button>
           <button type="button" class="admin-btn admin-btn-secondary" id="supMCancel">Cancel</button></div>`, 460, { guard: true, canClose: () => !busy() });
       const q = (x) => ov.querySelector(x);
+      // The stock changed after a count was typed: it has to be typed again (the same number too) before it is saved.
+      let again = false;
+      q("#supMQty").addEventListener("input", () => { again = false; });
       let saving = false;   // it doesn't close on a save: whether it worked is said here
       const busy = () => { if (saving) q("#supMErr").textContent = "Still saving. Try again when it is done."; return saving; };
       q("#supMCancel").addEventListener("click", () => { if (!busy()) close(); });
@@ -207,6 +210,7 @@
           if (costs) { const c = q("#supMCost").value.trim(); if (c !== "") { const cents = toCents(c); if (!(cents >= 0)) { err.textContent = "The total cost is dollars and cents, like 42.50."; return; } ask.totalCostCents = cents; } }
         } else if (kind === "count") {
           if (!(n >= 0)) { err.textContent = "What you counted is 0 or more."; return; }
+          if (again) { err.textContent = `The stock changed after you typed ${qty(n)}: there are ${qty(s.quantity)} now. Count again and type the number, then choose Save count.`; q("#supMQty").focus(); return; }
           ask.action = "countSupply"; ask.counted = n; ask.onHand = s.quantity;
         } else {
           if (!Number.isFinite(n) || !n) { err.textContent = "Type the change, like 5 or -3."; return; }
@@ -225,7 +229,8 @@
           const v = q("#supMQty").value;
           if (kind === "count" && v !== typed && toQty(v) !== n) {
             q("#supMNow").textContent = qty(s.quantity);
-            err.textContent = `${qty(n)} was saved.${Number(s.quantity) !== n ? ` The stock changed again since: there are ${qty(s.quantity)} now.` : ""}${v.trim() ? ` The ${v.trim()} typed after that isn't saved yet: choose Save count to save it.` : ""}`;
+            again = Number(s.quantity) !== n && v.trim() !== "";
+            err.textContent = `${qty(n)} was saved.${Number(s.quantity) !== n ? ` The stock changed again since: there are ${qty(s.quantity)} now.` : ""}${again ? ` Count again: the ${v.trim()} typed before that can't be saved.` : v.trim() ? ` The ${v.trim()} typed after that isn't saved yet: choose Save count to save it.` : ""}`;
             btn.disabled = false; if (stillOn(root)) load();
             return;
           }

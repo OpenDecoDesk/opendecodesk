@@ -331,6 +331,8 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     await ask(key("White"), 2, "lost"); await ask(key("Gold"), 2, "lost");
     ok("White and Gold both in doubt: the form's Gold is found under Gold's key", await ask(old, 2) === "already" && made("Gold") === g + 2);
     ok("…the next is another one, and White is still known", await ask(old, 2) === "made" && made("Gold") === g + 4 && await ask(key("White"), 2) === "already" && made("White") === wh + 2);
+    g = made("Gold"); await ask(old, 1, "lost");
+    ok("the form's in doubt, found from Gold's row: once more from the form is another one at once", await ask(key("Gold"), 1) === "already" && await ask(old, 1) === "made" && made("Gold") === g + 2);
     g = made("Gold"); await ask(old, 4, "down"); await ask(key("Gold"), 4);
     ok("the form's never got there and the row's was made: the row's next is another one at once", await ask(key("Gold"), 4) === "made" && made("Gold") === g + 8);
     // At the API, all there are taken by the first, landing in the middle of the second.

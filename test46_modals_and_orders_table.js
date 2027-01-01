@@ -116,6 +116,7 @@ const { storefrontPage } = require("./testlib/storefront-page");
   console.log("...and it's shown once selected:", ov.querySelector("#woOtherWrap").style.display === "");
 
   let lastWriteOff = null;
+  w.eval('adminKey = adminKey || "cookie";');
   const origFetch = w.fetch;
   w.fetch = async (url, opts) => { lastWriteOff = JSON.parse(opts.body); return { ok: true, status: 200, json: async () => ({ status: "ok", blanks: [] }) }; };
   ov.querySelector("#woReason").value = "test";

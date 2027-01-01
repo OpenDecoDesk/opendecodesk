@@ -9820,6 +9820,18 @@ function movementStmt_(db, m, guard = null) {
     ...(withReason ? [String(m.reason).slice(0, 20)] : []), ...(key ? [key] : []), ...(guard ? guard.binds : []));
 }
 
+// A change to stock that carries the page's key (migrations/0107, 0158) and is on file already: what is on file ({ voided,
+// at, note, reason, unitCostCents }), else null. The same request again — pressed again because the answer was lost — is
+// answered with this and writes nothing.
+export async function recordedAlready(db, table, key) {
+  const row = key ? await db.prepare(`SELECT * FROM ${table} WHERE requestKey = ?`).bind(String(key)).first() : null;
+  return row ? { voided: !!row.voidedAt, at: row.occurredAt || row.at || null, note: row.note || "", reason: row.reason || "", unitCostCents: Number(row.unitCostCents) || 0, ...(row.variant == null ? {} : { variant: row.variant }) } : null;
+}
+// The audit entry of a change to stock, last in the batch that makes the change: written only when the statement before it
+// changed a row. So the two are on file together, however the request ends, and the same request again adds no second one.
+const auditOfChange_ = (db, x) => x ? [db.prepare("INSERT INTO audit_log (createdAt, orgId, orderId, action, detail, actor, ip) SELECT ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0")
+  .bind(new Date().toISOString(), x.orgId || null, x.orderId || null, x.action, auditDetailJson_(x.detail), x.actor || null, x.ip || null)] : [];
+
 async function insertMovement_(db, m) {
   const r = await movementStmt_(db, { ...m, blankName: m.blankName || await blankName_(db, m.blankId) }).run();
   return Number(r.meta && r.meta.last_row_id) || 0;
@@ -10002,18 +10014,25 @@ export async function receiptEntryId(db, table, receiptGroup) {
 // `reason` (migrations/0060, WRITEOFF_REASONS) lets the Inventory & COGS report show testing use
 // apart from damage and loss; `note` keeps the wording.
 export const WRITEOFF_REASONS = ["testing", "damaged", "lost", "other"];
-export async function writeOffBlanks(db, { blankId, color, size, qty, note, occurredAt, reason }) {
+// `requestKey`: recorded once under it. Answers { already } when it was on file, else {}. `audit`: its audit entry.
+export async function writeOffBlanks(db, { blankId, color, size, qty, note, occurredAt, reason, requestKey = null, audit = null }) {
   const q = Math.floor(Number(qty) || 0);
-  if (q <= 0) return;
+  if (q <= 0) return {};
+  const was = await recordedAlready(db, "inventory_movements", requestKey);
+  if (was) return { already: was };
   const clr = color == null ? await blankScalarColor_(db, blankId) : String(color);
   const cur = await db.prepare("SELECT purchasePriceCents FROM blank_sizes WHERE blankId=? AND color=? AND size=?").bind(Number(blankId), clr, size).first();
   const res = await db.batch([   // written only while there are that many: two write-offs at once, or a double click
     movementStmt_(db, { blankId, blankName: await blankName_(db, blankId), color: clr, size, qtyDelta: -q, unitCostCents: cur ? cur.purchasePriceCents : 0,
-      kind: "writeoff", note: note || "Write-off", occurredAt, reason: WRITEOFF_REASONS.includes(reason) ? reason : "other" },
+      kind: "writeoff", note: note || "Write-off", occurredAt, reason: WRITEOFF_REASONS.includes(reason) ? reason : "other", requestKey },
       { sql: "(SELECT quantity FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?) >= ?", binds: [Number(blankId), clr, size, q] }),
     db.prepare("UPDATE blank_sizes SET quantity = quantity - ? WHERE blankId=? AND color=? AND size=? AND changes() > 0").bind(q, Number(blankId), clr, size),
+    ...auditOfChange_(db, audit),
   ]);
-  if (!tookRow_(res[0])) throw pricingError_("There aren't that many on hand in that size any more, so nothing was written off. Reload and try again.");
+  if (tookRow_(res[0])) return {};
+  const now = await recordedAlready(db, "inventory_movements", requestKey);   // the same request at the same moment
+  if (now) return { already: now };
+  throw pricingError_("There aren't that many on hand in that size any more, so nothing was written off. Reload and try again.");
 }
 
 // Count stock → Correct count (blanks): sets one blank / color / size to what was counted, as one
@@ -11819,19 +11838,26 @@ export function replayTransferCosts(movements, closedMonths = new Set(), tz = ""
   return { qty, avg, changes, skippedClosed, skippedFinished };
 }
 
-export async function writeOffTransfers(db, { transferId, qty, note, occurredAt }) {
+// `requestKey`: recorded once under it, as writeOffBlanks.
+export async function writeOffTransfers(db, { transferId, qty, note, occurredAt, requestKey = null, audit = null }) {
   const q = Math.floor(Number(qty) || 0);
-  if (q <= 0) return;
+  if (q <= 0) return {};
+  const was = await recordedAlready(db, "transfer_movements", requestKey);
+  if (was) return { already: was };
   const cur = await db.prepare("SELECT quantity, purchasePriceCents FROM transfers WHERE id=?").bind(Number(transferId)).first();
   if (!cur) throw pricingError_("That transfer isn't on file.");
   const few = (n) => pricingError_(`There ${n === 1 ? "is" : "are"} ${n > 0 ? "only " + n : "none"} on hand. If more were lost than that, count the transfer with Count stock… instead.`);
   if (q > Number(cur.quantity)) throw few(Number(cur.quantity));
   const res = await db.batch([
     transferMovementStmt_(db, { transferId, transferName: await transferName_(db, transferId), qtyDelta: -q, unitCostCents: cur ? cur.purchasePriceCents : 0,
-      kind: "writeoff", note: note || "Write-off", occurredAt }, { sql: "(SELECT quantity FROM transfers WHERE id = ?) >= ?", binds: [Number(transferId), q] }),
+      kind: "writeoff", note: note || "Write-off", occurredAt, requestKey }, { sql: "(SELECT quantity FROM transfers WHERE id = ?) >= ?", binds: [Number(transferId), q] }),
     db.prepare("UPDATE transfers SET quantity = quantity - ?, updatedAt=? WHERE id=? AND changes() > 0").bind(q, new Date().toISOString(), Number(transferId)),
+    ...auditOfChange_(db, audit),
   ]);
-  if (!tookRow_(res[0])) throw pricingError_("The stock changed at the same moment, so nothing was written off. Reload and try again.");
+  if (tookRow_(res[0])) return {};
+  const now = await recordedAlready(db, "transfer_movements", requestKey);
+  if (now) return { already: now };
+  throw pricingError_("The stock changed at the same moment, so nothing was written off. Reload and try again.");
 }
 
 // Count stock → Correct count (transfers): the same as setBlankCount — one `adjust` movement for the
@@ -22672,8 +22698,13 @@ async function stockVariantFor_(db, orgId, p, size, { color, picks, variant }, s
   } catch (e) { if (strict || !e.userFacing) throw e; }
   return v;
 }
+// `audit(result)`: the audit entry, from what is answered.
 export const makeForStock = (db, what) => takeStockTurn_(db, (seen) => makeForStockOnce_(db, what, seen));
-async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, color, picks, variant }, seen) {
+// `requestKey` (migrations/0158): made once under it; the same request again answers { already }. Two of them at the same
+// moment: the second loses its turn (takeStockTurn_), starts over and finds the first.
+async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, color, picks, variant, requestKey = null, requestStarts = [], audit = null }, seen) {
+  const was = await recordedAlready(db, "finished_goods_movements", requestKey);
+  if (was) return { already: was };
   const q = Math.floor(Number(qty) || 0);
   if (q <= 0) throw pricingError_("Enter how many were made.");
   const p = await stockProduct_(db, orgId, productId);
@@ -22682,6 +22713,17 @@ async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, 
   if (Number(p.noBlankNeeded)) throw pricingError_(`${p.name || productId} is made with no blank, so there are no blanks to take out — enter how many you have with Correct count.`);
   const sz = stockSize_(p.pricingMode, size);
   const combo = await stockVariantFor_(db, orgId, p, sz, { color, picks, variant }, true);
+  // The same pieces under the same page's key, asked for in other words: with no ink named, they are in the graphic's first
+  // one. requestStarts: the keys to look under, up to their combination.
+  const sameMade = async () => {
+    for (const start of requestStarts) {
+      const row = await db.prepare("SELECT requestKey FROM finished_goods_movements WHERE requestKey >= ?1 AND requestKey < ?2 AND variant = ?3 LIMIT 1").bind(start, start + "\uffff", combo.key).first();
+      if (row) return recordedAlready(db, "finished_goods_movements", row.requestKey);
+    }
+    return null;
+  };
+  const same = await sameMade();
+  if (same) return { already: same };
   const link = await stockLink_(db, orgId, productId, p.pricingMode, sz, combo.color);
   // Its transfers (migrations/0081) leave transfer stock too, at their average cost — added to each piece's cost.
   // Like an order's, they aren't refused when short: transfer stock can go below zero until the sheet is received.
@@ -22696,6 +22738,8 @@ async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, 
   const blankId = Number(link.blankId), bColor = link.blankColor || "", bSize = link.blankSize || "";
   const held = (await blanksSpokenFor_(db))[[blankId, bColor, bSize].join("|")] || 0;
   const free = Number(link.quantity) - held;
+  const late = q > free && await sameMade();   // it got there meanwhile, and took them
+  if (late) return { already: late };
   if (q > free) throw pricingError_(`Only ${Math.max(0, free)} ${link.blankName || "blank"}${bColor ? " " + bColor : ""}${bSize && bSize !== "OSFA" ? " " + bSize : ""} free${held ? ` (${held} set aside for orders)` : ""} — receive more first.`);
   const now = new Date().toISOString(), at = occurredAt || now;
   const G = "(SELECT quantity FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?) >= ?", gb = [blankId, bColor, bSize, q + held];
@@ -22707,14 +22751,17 @@ async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, 
   const supplies = await supplyConsumeStmts_(db, { orgId, productId, orderId: null, id: null }, q, G, gb, at, {
     finishedSql: "(SELECT max(id) FROM finished_goods_movements WHERE orgId = ? AND productId = ? AND kind = 'make')", finishedBinds: [orgId, productId],
     note: `Made for stock — ${p.name || productId}${combo.label ? " · " + combo.label : ""}${sz ? " (" + sz + ")" : ""}` });
+  const made = { unitCost: fromCents((Number(link.avg) || 0) + transferCents), blank: { name: link.blankName || "", color: bColor, size: bSize }, variant: combo.key, variantLabel: combo.label,
+    transfers: transfers.map(t => ({ transferId: t.transferId, name: t.name, used: q * t.n, unitCost: fromCents(t.cost), short: Math.max(0, q * t.n - Math.max(0, t.onHand)) })) };
+  const log = auditOfChange_(db, audit && audit(made));
   const res = await db.batch([
     ...turnStmts_(db, seen),
     db.prepare(`INSERT INTO inventory_movements (blankId, blankName, color, size, qtyDelta, unitCostCents, kind, orderId, itemId, vendor, vendorRef, note, occurredAt, createdAt, vendorChargedTax, accountId, paidPersonally, receiptKey, receiptName, reason)
       SELECT ?, ?, ?, ?, ?, ${avgSql}, 'consume', NULL, NULL, '', '', ?, ?, ?, 0, NULL, 0, '', '', 'finished' WHERE ${G}`)
       .bind(blankId, link.blankName || "", bColor, bSize, -q, ...ab, note, at, now, ...gb),
-    db.prepare(`INSERT INTO finished_goods_movements (orgId, productId, productName, color, size, variant, variantLabel, qtyDelta, unitCostCents, kind, blankMovementId, note, occurredAt, createdAt)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ${pieceSql}, 'make', (SELECT max(id) FROM inventory_movements WHERE blankId = ? AND reason = 'finished'), ?, ?, ? WHERE ${G}`)
-      .bind(orgId, productId, p.name || productId, combo.color, sz, combo.key, combo.label, q, ...ab, blankId, note, at, now, ...gb),
+    db.prepare(`INSERT INTO finished_goods_movements (orgId, productId, productName, color, size, variant, variantLabel, qtyDelta, unitCostCents, kind, blankMovementId, note, occurredAt, createdAt, requestKey)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ${pieceSql}, 'make', (SELECT max(id) FROM inventory_movements WHERE blankId = ? AND reason = 'finished'), ?, ?, ?, ? WHERE ${G}`)
+      .bind(orgId, productId, p.name || productId, combo.color, sz, combo.key, combo.label, q, ...ab, blankId, note, at, now, requestKey, ...gb),
     ...transfers.flatMap(t => [
       db.prepare(`INSERT INTO transfer_movements (transferId, transferName, qtyDelta, unitCostCents, kind, note, occurredAt, createdAt, reason, finishedMovementId)
         SELECT ?, ?, ?, ?, 'consume', ?, ?, ?, 'finished', (SELECT max(id) FROM finished_goods_movements WHERE orgId = ? AND productId = ? AND kind = 'make') WHERE ${G}`)
@@ -22729,10 +22776,9 @@ async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, 
         quantity = ready_to_ship.quantity + excluded.quantity, variantLabel = excluded.variantLabel, updatedAt = excluded.updatedAt`)
       .bind(orgId, productId, sz, combo.key, combo.label, q, now, ...ab, ...gb),
     db.prepare(`UPDATE blank_sizes SET quantity = quantity - ? WHERE blankId = ? AND color = ? AND size = ? AND quantity >= ?`).bind(q, blankId, bColor, bSize, q + held),
+    ...log,
   ]);
-  const claimed = tookRow_(res.at(-1));
-  return { claimed, unitCost: fromCents((Number(link.avg) || 0) + transferCents), blank: { name: link.blankName || "", color: bColor, size: bSize }, variant: combo.key, variantLabel: combo.label,
-    transfers: transfers.map(t => ({ transferId: t.transferId, name: t.name, used: q * t.n, unitCost: fromCents(t.cost), short: Math.max(0, q * t.n - Math.max(0, t.onHand)) })) };
+  return { claimed: tookRow_(res.at(-1 - log.length)), ...made };
 }
 
 // Stock window → Correct count: sets the on-hand count to what was counted, as an `adjust` movement for
@@ -25816,7 +25862,8 @@ async function supplyChange_(db, { supplyId, note, by, at }, noteRequired = fals
 }
 // Stock bought: qty in (> 0) for totalCostCents in all. The average cost becomes (on hand × average + this cost) ÷
 // (on hand + qty) — or this cost ÷ qty when nothing (or less than nothing) was on hand — rounded to the cent.
-export async function receiveSupply(db, { supplyId, qty, totalCostCents = 0, note = "", by = "", at = null } = {}) {
+// `requestKey` (migrations/0158): recorded once under it; the same request again answers { supply, already }.
+export async function receiveSupply(db, { supplyId, qty, totalCostCents = 0, note = "", by = "", at = null, requestKey = null, audit = null } = {}) {
   const ch = await supplyChange_(db, { supplyId, note, by, at });
   if (ch.error) return ch;
   const q = supplyQty_(qty);
@@ -25824,14 +25871,18 @@ export async function receiveSupply(db, { supplyId, qty, totalCostCents = 0, not
   const total = Number(totalCostCents == null || totalCostCents === "" ? 0 : totalCostCents);
   if (!Number.isInteger(total) || total < 0 || total > SUPPLY_COST_MAX_) return { error: "The total cost is an amount from $0 up." };
   const id = ch.supply.id;
-  await db.batch([
-    db.prepare("INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by) VALUES (?, 'purchase', ?, ?, ?, ?, ?)")
-      .bind(id, q, Math.round(total / q), ch.note, ch.at, ch.by),
+  const res = await db.batch([
+    db.prepare("INSERT OR IGNORE INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by, requestKey) VALUES (?, 'purchase', ?, ?, ?, ?, ?, ?)")
+      .bind(id, q, Math.round(total / q), ch.note, ch.at, ch.by, requestKey),
     // Every SET reads the row as it was, so the average uses the quantity before this purchase.
     db.prepare(`UPDATE supplies SET avgCostCents = CAST(ROUND(CASE WHEN quantity > 0 THEN (quantity * avgCostCents + ?) / (quantity + ?) ELSE ? * 1.0 / ? END) AS INTEGER),
-        quantity = ROUND(quantity + ?, 4) WHERE id = ?`).bind(total, q, total, q, q, id),
+        quantity = ROUND(quantity + ?, 4) WHERE id = ? AND changes() > 0`).bind(total, q, total, q, q, id),
+    ...auditOfChange_(db, audit),
   ]);
-  return { supply: await supplyById_(db, id) };
+  const supply = await supplyById_(db, id);
+  if (tookRow_(res[0])) return { supply };
+  const already = await recordedAlready(db, "supply_movements", requestKey);
+  return already ? { supply, already } : { error: "That couldn't be recorded. Reload the page and try again." };
 }
 // A stock count: the supply now has `counted` (0 up); the movement is the difference.
 // `onHand`: the stock the count was typed against (the window showed it) — refused when it has changed since.
@@ -25851,7 +25902,7 @@ export async function countSupply(db, { supplyId, counted, onHand = null, note =
   return { supply };
 }
 // A correction by hand: qty ± (not 0), with a note saying why.
-export async function adjustSupply(db, { supplyId, qty, note = "", by = "", at = null } = {}) {
+export async function adjustSupply(db, { supplyId, qty, note = "", by = "", at = null, requestKey = null, audit = null } = {}) {
   const ch = await supplyChange_(db, { supplyId, note, by, at }, true);
   if (ch.error) return ch;
   const q = qty == null || qty === "" ? NaN : supplyQty_(qty);
@@ -25859,13 +25910,16 @@ export async function adjustSupply(db, { supplyId, qty, note = "", by = "", at =
   const id = ch.supply.id;
   // Taking off more than there is isn't a correction: what is there is a count.
   const res = await db.batch([
-    db.prepare("INSERT INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by) SELECT id, 'adjust', ?, avgCostCents, ?, ?, ? FROM supplies WHERE id = ? AND (? > 0 OR ROUND(quantity + ?, 4) >= 0)")
-      .bind(q, ch.note, ch.at, ch.by, id, q, q),
+    db.prepare("INSERT OR IGNORE INTO supply_movements (supplyId, kind, qty, unitCostCents, note, at, by, requestKey) SELECT id, 'adjust', ?, avgCostCents, ?, ?, ?, ? FROM supplies WHERE id = ? AND (? > 0 OR ROUND(quantity + ?, 4) >= 0)")
+      .bind(q, ch.note, ch.at, ch.by, requestKey, id, q, q),
     db.prepare("UPDATE supplies SET quantity = ROUND(quantity + ?, 4) WHERE id = ? AND changes() > 0").bind(q, id),
+    ...auditOfChange_(db, audit),
   ]);
   const supply = await supplyById_(db, id);
-  if (!tookRow_(res[0])) return { error: `There ${supply && supply.quantity > 0 ? `is only ${supply.quantity}` : "is none"} in stock, so ${-q} can't come off. Use Count and enter what is really there.` };
-  return { supply };
+  if (tookRow_(res[0])) return { supply };
+  const already = await recordedAlready(db, "supply_movements", requestKey);
+  if (already) return { supply, already };
+  return { error: `There ${supply && supply.quantity > 0 ? `is only ${supply.quantity}` : "is none"} in stock, so ${-q} can't come off. Use Count and enter what is really there.` };
 }
 // The history, newest first: one supply's, or an order's (what its pieces used). `before` = the id the last page
 // ended on. → { movements, next } (next: the id to pass as `before`, or null at the end).

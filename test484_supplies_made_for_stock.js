@@ -151,7 +151,7 @@ const qtyOf = async (d1, id) => (await L.listSupplies(d1, { includeInactive: tru
     const mig = read("migrations/0126_supply_finished_link.sql"), schema = read("schema.sql");
     ok("0126 only adds a column and its index", !/\b(DROP|RENAME|UPDATE|DELETE)\b/i.test(mig.replace(/^--.*$/gm, "")) &&
       /ALTER TABLE supply_movements ADD COLUMN finishedMovementId INTEGER;/.test(mig) && /CREATE INDEX IF NOT EXISTS idx_supply_movements_finished ON supply_movements\(finishedMovementId\) WHERE finishedMovementId IS NOT NULL;/.test(mig));
-    ok("schema.sql has the same column and index", /voidedAt\s+TEXT,\s*finishedMovementId INTEGER\s*\);/.test(schema) &&
+    ok("schema.sql has the same column and index", /voidedAt\s+TEXT,\s*finishedMovementId INTEGER,\s*requestKey TEXT\s*\);/.test(schema) &&
       /CREATE INDEX IF NOT EXISTS idx_supply_movements_finished ON supply_movements\(finishedMovementId\) WHERE finishedMovementId IS NOT NULL;/.test(schema));
     ok("the migration list ships it", /"0125_board_unpaid_label\.sql",\s*"0126_supply_finished_link\.sql",/.test(read("functions/_lib/migrationList.js")));
     const old = await freshDb("0126");

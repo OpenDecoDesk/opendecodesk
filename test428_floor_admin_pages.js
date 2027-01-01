@@ -152,7 +152,7 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   // A cell's words, its pieces kept apart ("3 chunks" and "45 min" in two lines read "3 chunks 45 min").
   const words = (el) => { if (!el) return ""; const out = [], tw = d.createTreeWalker(el, 4); while (tw.nextNode()) out.push(tw.currentNode.nodeValue); return out.join(" ").replace(/\s+/g, " ").trim(); };
   const idle = async () => { for (let calm = 0, i = 0; calm < 4 && i < 600; i++) { await pause(10); calm = inflight === 0 ? calm + 1 : 0; } };
-  const of = (action) => sent.filter(b => b.action === action).map(b => { const c = Object.assign({}, b); delete c.key; delete c.listHeld; delete c.listVersion; return c; });
+  const of = (action) => sent.filter(b => b.action === action).map(b => { const c = Object.assign({}, b); delete c.key; delete c.listHeld; delete c.listVersion; if (["receiveSupply", "adjustSupply"].includes(action) && /^[\w-]{8,64}$/.test(c.requestId)) delete c.requestId; return c; });
   const reset = () => { sent.length = 0; toasts.length = 0; usersSent.length = 0; csvs.length = 0; opened.length = 0; };
   const lastToast = () => toasts[toasts.length - 1] || { m: "", err: false };
   const fire = (el, type) => el.dispatchEvent(new w.Event(type, { bubbles: true }));
@@ -666,7 +666,7 @@ const gate = () => { let open; const p = new Promise(r => { open = r; }); return
   await openMove("Bobbins", "adjust"); mq("#supMQty").value = "1"; mq("#supMNote").value = "x";
   ok("a refusal stays in the window, its button enabled again", (await moveSave()) === "No <way>" && !mq("#supMSave").disabled);
   scripted = [{ action: "adjustSupply", empty: true }];
-  ok("…with no message: “Couldn't save.”", (await moveSave()) === "Couldn't save.");
+  ok("…and an answer that never came says it may be recorded already", /^The answer didn't come back, so this may be recorded already\. To make sure, choose Adjust again/.test(await moveSave()));
   mq("#supMCancel").click(); await pause(10);
 
   console.log("\n=== Supplies: history and void ===");

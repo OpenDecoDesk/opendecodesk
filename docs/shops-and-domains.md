@@ -522,6 +522,12 @@ If the stock changes for another reason after you type a number, the row asks yo
 nothing until you type it, even if it's the same number. This includes pieces you make for stock after typing a count in
 Finished stock, and a number typed during a save whose answer never arrived.
 
+**If an answer is lost.** When the connection drops after you press the button, the page can't know whether the change was
+recorded. Receiving or adjusting a supply, **Make for stock** and the write-offs then say so: press the same button
+again with the same number and it is recorded once, never twice. Do that before you reload the page: a reloaded page has
+forgotten the first press, so look in History first. If the first press had worked, the page tells you, with the date it is
+on file for and whether anything you entered this time wasn't saved. Another number counts as another change.
+
 **Counting only what's in stock.** **In stock only** in the count window hides the rows with 0 in the system. It
 changes what is listed and nothing else: a hidden row is never counted or changed, and **Correct all remaining
 differences** says how many are hidden. What you typed stays when you turn it on or off, and a row you typed in, or

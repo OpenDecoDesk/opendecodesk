@@ -123,7 +123,7 @@ import {
   getLatestVerificationsByOrg,
   updateOrderShipping,
   addOrderPayment, getOrderPaymentById, setOrderDiscount, setOrderLargeDiscount, orderLargeOrderCentsNow,
-  setLabelRefunded, labelOnStatement, labelMonth, sameBlankJustAdded, getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, setFinishedCount, getFinishedGoodsMovements,
+  setLabelRefunded, labelOnStatement, labelMonth, sameBlankJustAdded, getReadyToShipByOrg, getFinishedSetAside, upsertReadyToShipQty, addBlankSizes, getFinishedStock, makeForStock, stockVariantKey, dateInTimeZone, setFinishedCount, getFinishedGoodsMovements,
   voidFinishedGoodsMovement, getFinishedGoodsValuation, getFinishedGoodsValuations, WRITEOFF_REASONS,
   updateOrderPlacedAt, setOrderDueDate, setOrderDueDates,
   insertAuditLog, insertAuditLogs, getAuditLog,
@@ -195,7 +195,7 @@ import { buildQuickBooksExport, qbSummary } from "../_lib/quickbooks.js";
 import {
   getCapacitySettings, buildCapacitySettings, setCapacitySettings, listCapacityResources, saveCapacityResource, deleteCapacityResource,
   listCapacityExceptions, setCapacityException, getCapacityJobs, getShipEstimateInputs, slowestBlankLead, largeOrderQualifies, getPricingSettings, getShipSurchargeCents,
-  listSupplies, saveSupply, receiveSupply, countSupply, adjustSupply, listSupplyMovements, voidSupplyMovement, listSupplyUsage, saveSupplyUsage,
+  listSupplies, saveSupply, recordedAlready, receiveSupply, countSupply, adjustSupply, listSupplyMovements, voidSupplyMovement, listSupplyUsage, saveSupplyUsage,
   clockIn, clockOut, myTimeStatus, startJobTime_, stopJobTime_, listTimeEntries, saveTimeEntry, voidTimeEntry, getTimesheet,
   locationDecoration_,
 } from "../_lib/db.js";
@@ -1788,6 +1788,29 @@ async function handleOrdersPost_(context, listBefore = null) {
   // payment row: a double click, a retried request or a second tab sends the same key, so the money is booked once.
   // Null when the request has none (older pages; scripts).
   const requestKeyOf = (b, kind) => /^[A-Za-z0-9_-]{8,64}$/.test(String((b && b.requestId) || "")) ? kind + ":" + b.requestId : null;
+  // The same for a change to stock (received, adjusted, made for stock, written off — migrations/0158): the item and how many
+  // are part of the key, so the same id with another number is another change.
+  const stockKeyOf = (b, ...what) => { const key = requestKeyOf(b, b.action); return key ? key + ":" + JSON.stringify(what) : null; };
+  // Such a change, recorded once: one that is on file already is answered as `already` and nothing runs, whatever has changed
+  // since (its month closed, none left on hand). run() gives the reply; when it refuses, or finds the same request was first
+  // (null, or { was }: what is on file), the key is looked for again: the first one may have got there meanwhile. answer(extra): the reply of one on file.
+  // sent: what this request says of it (day, note, reason, unitCostCents), to name in `differs` what isn't what is on file
+  // (nothing for one voided since: what is entered now would be a new one).
+  const recordedOnce_ = async (table, key, sent, answer, run) => {
+    const squash = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
+    const onFile = async (was) => {
+      was = was || await recordedAlready(env.DB, table, key);
+      if (!was) return null;
+      if (sent.day) was.day = dateInTimeZone(was.at, await bizZone_());
+      const differs = was.voided ? [] : Object.keys(sent).filter(k => sent[k] !== undefined && squash(sent[k]) !== squash(was[k])).map(k => ({ unitCostCents: "cost", day: "date" })[k] || k);
+      return answer({ already: { voided: was.voided, at: was.at, differs, ...(was.variant == null ? {} : { variant: was.variant }) } });
+    };
+    const first = await onFile();
+    if (first) return first;
+    const reply = await run();
+    if (reply && reply.was) return onFile(reply.was);
+    return reply && reply.status < 400 ? reply : (await onFile()) || reply || jsonResponse({ status: "error", message: "That couldn't be recorded. Reload the page and try again." }, 409);
+  };
   const alreadyRecorded = async (key) => !!key && !!(await env.DB.prepare("SELECT 1 AS x FROM order_payments WHERE requestKey = ?").bind(key).first());
   // A line's refund paid back by Venmo, Zelle, check, cash or other, into the payments ledger as 💰 Payments →
   // Record refund would put it (the line's Record refund, and a line taken off in Edit items — review #15), so the
@@ -10264,14 +10287,19 @@ async function handleOrdersPost_(context, listBefore = null) {
       }
     }
     if (body.action === "writeOffTransfers") {
-      const locked = await periodGuard(body); if (locked) return locked;
-      if (!(Number(body.qty) > 0)) return jsonResponse({ status: "error", message: "Enter how many to write off." }, 400);
-      const when = actionTime(body, "occurredAt");   // a date and time, or a bare date (it used to be stored unchecked)
-      if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
-      try { await writeOffTransfers(env.DB, { transferId: Number(body.transferId), qty: Number(body.qty), note: body.note, occurredAt: when ? when.at : undefined }); }
-      catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
-      audit({ orgId: null, orderId: null, action: "transfer.writeoff", detail: { transferId: Number(body.transferId), qty: Number(body.qty), note: body.note || "" } });
-      return jsonResponse({ status: "ok", transfers: await listTransfers(env.DB, body.org || null) });
+      const transferId = Number(body.transferId), qty = Number(body.qty), requestKey = stockKeyOf(body, transferId, qty);
+      const answer = async (more = {}) => jsonResponse({ status: "ok", ...more, transfers: await listTransfers(env.DB, body.org || null) });
+      return recordedOnce_("transfer_movements", requestKey, { note: String(body.note || "Write-off").slice(0, 300) }, answer, async () => {
+        const locked = await periodGuard(body); if (locked) return locked;
+        if (!(qty > 0)) return jsonResponse({ status: "error", message: "Enter how many to write off." }, 400);
+        const when = actionTime(body, "occurredAt");   // a date and time, or a bare date (it used to be stored unchecked)
+        if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
+        let done;
+        try { done = await writeOffTransfers(env.DB, { transferId, qty, note: body.note, occurredAt: when ? when.at : undefined, requestKey,
+          audit: auditEntry({ orgId: null, orderId: null, action: "transfer.writeoff", detail: { transferId, qty, note: body.note || "" } }) }); }
+        catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
+        return done.already ? null : answer();
+      });
     }
     // Count stock (transfers): the same as countBlankStock (setTransferCounts). rows: [{transferId, counted, onHand}].
     if (body.action === "countTransferStock") {
@@ -10606,7 +10634,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       const at = when ? when.at : new Date().toISOString(), by = adminActor(request), note = String(body.note || "").trim().slice(0, 500);
       const num = (v) => v === null || v === undefined || v === "" ? NaN : Number(v);
-      let run, detail;
+      const requestKey = body.action === "countSupply" ? null : stockKeyOf(body, supplyId, num(body.qty)), sent = { note };
+      const entry = (action, detail) => auditEntry({ orgId: null, orderId: null, action, detail });
+      let run;
       if (body.action === "receiveSupply") {
         const qty = num(body.qty);
         if (!(Number.isFinite(qty) && qty > 0 && qty <= 1e7)) return jsonResponse({ status: "error", message: "Enter how many came in (more than 0)." }, 400);
@@ -10614,28 +10644,28 @@ async function handleOrdersPost_(context, listBefore = null) {
         // the current average cost, so receiving it doesn't move the average.
         let total = body.totalCostCents === null || body.totalCostCents === undefined || body.totalCostCents === "" ? null : Number(body.totalCostCents);
         if (total !== null && !(Number.isInteger(total) && total >= 0 && total <= 1e9)) return jsonResponse({ status: "error", message: "The total cost must be $0 or more, in cents." }, 400);
+        if (total !== null) sent.unitCostCents = Math.round(total / qty);
         if (total === null) {
           const row = await env.DB.prepare("SELECT avgCostCents FROM supplies WHERE id = ?").bind(supplyId).first().catch(() => null);
           total = Math.max(0, Math.round((Number(row && row.avgCostCents) || 0) * qty));
         }
-        run = () => receiveSupply(env.DB, { supplyId, qty, totalCostCents: total, note, by, at });
-        detail = { supplyId, qty, totalCostCents: total, note };
+        run = () => receiveSupply(env.DB, { supplyId, qty, totalCostCents: total, note, by, at, requestKey, audit: entry("supply.received", { supplyId, qty, totalCostCents: total, note }) });
       } else if (body.action === "countSupply") {
         const counted = num(body.counted);
         if (!(Number.isFinite(counted) && counted >= 0 && counted <= 1e7)) return jsonResponse({ status: "error", message: "Enter the count (0 or more)." }, 400);
-        run = () => countSupply(env.DB, { supplyId, counted, onHand: body.onHand, note, by, at });
-        detail = { supplyId, counted, note };
+        run = () => countSupply(env.DB, { supplyId, counted, onHand: body.onHand, note, by, at }).then(r => { if (!(r && r.error)) audit({ orgId: null, orderId: null, action: "supply.counted", detail: { supplyId, counted, note } }); return r; });
       } else {
         const qty = num(body.qty);
         if (!(Number.isFinite(qty) && qty !== 0 && Math.abs(qty) <= 1e7)) return jsonResponse({ status: "error", message: "Enter how much to add (+) or take off (−)." }, 400);
         if (!note) return jsonResponse({ status: "error", message: "Say why in the note." }, 400);
-        run = () => adjustSupply(env.DB, { supplyId, qty, note, by, at });
-        detail = { supplyId, qty, note };
+        run = () => adjustSupply(env.DB, { supplyId, qty, note, by, at, requestKey, audit: entry("supply.adjusted", { supplyId, qty, note }) });
       }
-      const got = await p9Call_(run);
-      if (got.reply) return got.reply;
-      audit({ orgId: null, orderId: null, action: { receiveSupply: "supply.received", countSupply: "supply.counted", adjustSupply: "supply.adjusted" }[body.action], detail });
-      return jsonResponse({ status: "ok", supply: supplyCostsFor_((got.value && got.value.supply) || null), supplies: supplyCostsFor_(p9List_(await listSupplies(env.DB, { includeInactive: true }), "supplies")) });
+      const answer = async (more = {}) => { const supplies = p9List_(await listSupplies(env.DB, { includeInactive: true }), "supplies");
+        return jsonResponse({ status: "ok", ...more, supply: supplyCostsFor_(supplies.find(x => x.id === supplyId) || null), supplies: supplyCostsFor_(supplies) }); };
+      return recordedOnce_("supply_movements", requestKey, sent, answer, async () => {
+        const got = await p9Call_(run);
+        return got.reply ? got.reply : got.value && got.value.already ? null : answer();
+      });
     }
     if (body.action === "listSupplyMovements") {
       const f = {};
@@ -11272,30 +11302,35 @@ async function handleOrdersPost_(context, listBefore = null) {
       return withList_({ status: "ok" }, "blanks", "blanks", blankCostsFor_);
     }
     if (body.action === "writeOffBlanks") {
-      const locked = await periodGuard(body); if (locked) return locked;
       const blankId = Number(body.blankId), qty = Number(body.qty), size = String(body.size || "");
       if (!blankId || !Number.isInteger(qty) || qty <= 0) return jsonResponse({ status: "error", message: "Enter how many to write off." }, 400);
       // Omitted color falls back to the blank's legacy scalar color (single-color blanks).
       const color = body.color != null ? String(body.color)
         : ((await env.DB.prepare("SELECT color FROM blanks WHERE id=?").bind(blankId).first()) || {}).color || "";
-      const sizeRow = await env.DB.prepare("SELECT quantity FROM blank_sizes WHERE blankId=? AND color=? AND size=?").bind(blankId, color, size).first();
-      if (!sizeRow) return jsonResponse({ status: "error", message: "Choose a size on file for this blank." }, 400);
-      if (qty > sizeRow.quantity) return jsonResponse({ status: "error", message: sizeRow.quantity > 0 ? `There ${sizeRow.quantity === 1 ? "is" : "are"} only ${sizeRow.quantity} on hand in that size.` : "There are none on hand in that size." }, 400);
-      let occurredAt;
-      if (body.occurredAt) {
-        if (!isRealDay(body.occurredAt)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
-        if (body.occurredAt > await latestToday_()) return jsonResponse({ status: "error", message: "The date can't be in the future." }, 400);
-        occurredAt = dayStamp_(body.occurredAt);
-      }
       const note = String(body.note || "Write-off").trim().slice(0, 300);
       // The reason (migrations/0060) — testing use is reported apart from damage and loss. An older page
       // that sends only the note gets the reason worked out from it.
       const reason = WRITEOFF_REASONS.includes(body.reason) ? body.reason
         : /test|sample|scrap/i.test(note) ? "testing" : /damage/i.test(note) ? "damaged" : /lost|miscount/i.test(note) ? "lost" : "other";
-      try { await writeOffBlanks(env.DB, { blankId, color, size, qty, note, occurredAt, reason }); }
-      catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
-      audit({ orgId: null, orderId: null, action: "inventory.written_off", detail: { blankId, color, size, qty, note, reason, occurredAt: occurredAt || null } });
-      return withList_({ status: "ok", ...await blanksShortNote_(env.DB, [{ blankId, color, size }]) }, "blanks", "blanks", blankCostsFor_);
+      const requestKey = stockKeyOf(body, blankId, color, size, qty);
+      const answer = async (more = {}) => withList_({ status: "ok", ...more, ...await blanksShortNote_(env.DB, [{ blankId, color, size }]) }, "blanks", "blanks", blankCostsFor_);
+      return recordedOnce_("inventory_movements", requestKey, { day: isRealDay(body.occurredAt) ? body.occurredAt : undefined, note, reason }, answer, async () => {
+        const locked = await periodGuard(body); if (locked) return locked;
+        const sizeRow = await env.DB.prepare("SELECT quantity FROM blank_sizes WHERE blankId=? AND color=? AND size=?").bind(blankId, color, size).first();
+        if (!sizeRow) return jsonResponse({ status: "error", message: "Choose a size on file for this blank." }, 400);
+        if (qty > sizeRow.quantity) return jsonResponse({ status: "error", message: sizeRow.quantity > 0 ? `There ${sizeRow.quantity === 1 ? "is" : "are"} only ${sizeRow.quantity} on hand in that size.` : "There are none on hand in that size." }, 400);
+        let occurredAt;
+        if (body.occurredAt) {
+          if (!isRealDay(body.occurredAt)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
+          if (body.occurredAt > await latestToday_()) return jsonResponse({ status: "error", message: "The date can't be in the future." }, 400);
+          occurredAt = dayStamp_(body.occurredAt);
+        }
+        let done;
+        try { done = await writeOffBlanks(env.DB, { blankId, color, size, qty, note, occurredAt, reason, requestKey,
+          audit: auditEntry({ orgId: null, orderId: null, action: "inventory.written_off", detail: { blankId, color, size, qty, note, reason, occurredAt: occurredAt || null } }) }); }
+        catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
+        return done.already ? null : answer();
+      });
     }
     // Count stock (blanks): each row's counted number, recorded as a correction for the difference
     // (setBlankCounts). rows: [{blankId, color, size, counted, onHand}] — one row from a row's Correct count,
@@ -11612,22 +11647,32 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // Stock window → Make for stock: blanks decorated into finished pieces (makeForStock).
     if (body.action === "makeForStock") {
-      const locked = await periodGuard(body); if (locked) return locked;
       const combo = stockComboArgs_(body); if (combo.error) return jsonResponse({ status: "error", message: combo.error }, 400);
       const { org, productId, size } = body, qty = Number(body.qty);
       if (!org || !productId) return jsonResponse({ status: "error", message: "Pick a shop and a product." }, 400);
       if (!Number.isInteger(qty) || qty <= 0 || qty > 10000) return jsonResponse({ status: "error", message: "Enter how many were made." }, 400);
-      // When they were made: a date and time (or a bare date = that day), default now.
-      const when = actionTime(body, "occurredAt");
-      if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
-      const occurredAt = when ? when.at : undefined;
-      let r;
-      try { r = await makeForStock(env.DB, { orgId: org, productId: String(productId), size: size ?? "", qty, occurredAt, ...combo.args }); }
-      catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
-      if (!r.claimed) return jsonResponse({ status: "error", message: "Those blanks were just used by something else — reopen the Stock window and try again." }, 409);
-      audit({ orgId: org, orderId: null, action: "inventory.made_for_stock", detail: { productId, size: size ?? "", ...(r.variantLabel ? { combination: r.variantLabel } : {}), qty, unitCost: r.unitCost, blank: r.blank,
-        ...(r.transfers.length ? { transfers: r.transfers.map(t => ({ transferId: t.transferId, name: t.name, used: t.used })) } : {}) } });
-      return jsonResponse({ status: "ok", unitCost: r.unitCost, blank: r.blank, variant: r.variant, variantLabel: r.variantLabel, transfers: r.transfers });
+      const what = { orgId: org, productId: String(productId), size: size ?? "", ...combo.args }, { color, picks, variant } = combo.args;
+      // The pieces as the request names them (by color and graphics, or by their row's key: the same string), never as the
+      // product is set up now: that may have changed since the first press.
+      const asked = picks || color ? stockVariantKey(color, picks) : variant || "";
+      const requestKey = stockKeyOf(body, org, what.productId, qty, what.size === "OSFA" ? "" : what.size, asked);
+      // The keys up to their combination: this press's, and those of others still in doubt that may be the same pieces.
+      const others = Array.isArray(body.otherRequestIds) ? body.otherRequestIds.slice(0, 10) : [];
+      const requestStarts = requestKey ? [body.requestId, ...others].map(requestId => stockKeyOf({ ...body, requestId }, org, what.productId, qty, what.size === "OSFA" ? "" : what.size, "")).filter(Boolean).map(x => x.slice(0, -3)) : [];
+      return recordedOnce_("finished_goods_movements", requestKey, {}, async (more) => jsonResponse({ status: "ok", ...more }), async () => {
+        const locked = await periodGuard(body); if (locked) return locked;
+        // When they were made: a date and time (or a bare date = that day), default now.
+        const when = actionTime(body, "occurredAt");
+        if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
+        let r;
+        try { r = await makeForStock(env.DB, { ...what, qty, occurredAt: when ? when.at : undefined, requestKey, requestStarts,
+          audit: (m) => auditEntry({ orgId: org, orderId: null, action: "inventory.made_for_stock", detail: { productId, size: size ?? "", ...(m.variantLabel ? { combination: m.variantLabel } : {}), qty, unitCost: m.unitCost, blank: m.blank,
+            ...(m.transfers.length ? { transfers: m.transfers.map(t => ({ transferId: t.transferId, name: t.name, used: t.used })) } : {}) } }) }); }
+        catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
+        if (r.already) return { was: r.already };
+        if (!r.claimed) return jsonResponse({ status: "error", message: "Those blanks were just used by something else — reopen the Stock window and try again." }, 409);
+        return jsonResponse({ status: "ok", unitCost: r.unitCost, blank: r.blank, variant: r.variant, variantLabel: r.variantLabel, transfers: r.transfers });
+      });
     }
 
     if (body.action === "getFinishedGoodsMovements") {

@@ -160,8 +160,9 @@ async function freshDb() {
     r = await withOv({ listSupplies: async () => null }, () => admin({ action: "listSupplies" }));
     ok("…and answered with nothing, an empty list", r.status === 200 && same(r.body.supplies, []));
 
-    r = await withOv({ receiveSupply: async () => ({}) }, () => admin({ action: "receiveSupply", supplyId: 5, qty: 2, totalCostCents: 100 }));
-    ok("a receipt answered without the supply: supply null, the audit as sent", r.status === 200 && r.body.supply === null && same(lastAudit("supply.received").d, { supplyId: 5, qty: 2, totalCostCents: 100, note: "" }));
+    let given = null;   // the audit entry goes to db.js, which saves it in the same batch as the receipt (test799)
+    r = await withOv({ receiveSupply: async (real, db, x) => { given = x.audit; return {}; } }, () => admin({ action: "receiveSupply", supplyId: 5, qty: 2, totalCostCents: 100 }));
+    ok("a receipt answered without the supply: supply null, the audit as sent", r.status === 200 && r.body.supply === null && given.action === "supply.received" && same(given.detail, { supplyId: 5, qty: 2, totalCostCents: 100, note: "" }));
     r = await withOv({ voidSupplyMovement: async () => ({ ok: true }) }, () => admin({ action: "voidSupplyMovement", id: 3 }));
     ok("a void answered without the supply: supply null", r.status === 200 && r.body.supply === null && lastAudit("supply.movement_voided").d.id === 3);
 

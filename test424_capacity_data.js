@@ -93,7 +93,7 @@ const ZERO_WEEK = { sun: 0, mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0 };
       perPiece: ["REAL", 1, "0"], per1000Stitches: ["REAL", 1, "0"] },
     supply_movements: { id: ["INTEGER", 0, null], supplyId: ["INTEGER", 1, null], kind: ["TEXT", 1, null], qty: ["REAL", 1, null], unitCostCents: ["INTEGER", 1, "0"],
       orderId: ["TEXT", 0, null], itemId: ["INTEGER", 0, null], note: ["TEXT", 1, "''"], at: ["TEXT", 1, null], by: ["TEXT", 1, "''"], voidedAt: ["TEXT", 0, null],
-      finishedMovementId: ["INTEGER", 0, null] },   // migrations/0125 (phase 13)
+      finishedMovementId: ["INTEGER", 0, null], requestKey: ["TEXT", 0, null] },   // migrations/0125 (phase 13)
     time_entries: { id: ["INTEGER", 0, null], userId: ["INTEGER", 1, null], kind: ["TEXT", 1, null], startedAt: ["TEXT", 1, null], endedAt: ["TEXT", 0, null],
       orderId: ["TEXT", 0, null], itemId: ["INTEGER", 0, null], runId: ["INTEGER", 0, null], rateCents: ["INTEGER", 0, null], note: ["TEXT", 1, "''"],
       editedBy: ["TEXT", 1, "''"], voidedAt: ["TEXT", 0, null] },

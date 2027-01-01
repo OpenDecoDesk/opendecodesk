@@ -2396,6 +2396,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       JOIN orgs g ON g.orgId=o.orgId ${owner?"":"JOIN global_settings s ON "+allowed}
       WHERE i.orgId=? AND i.id>? AND o.isTest=0 AND o.voidedAt IS NULL AND o.completedAt IS NULL
         AND o.manufacturedAt IS NULL AND i.cancelDate IS NULL AND i.productId<>'__giftcard__'
+        AND COALESCE(i.manufacturedQty,0)<i.qty
       ORDER BY i.id LIMIT 101`).bind(...(owner?[]:[me.id]),orgId,body.after||0).all()).results;
     const more=jobs.length>100;
     if (more) jobs.pop();

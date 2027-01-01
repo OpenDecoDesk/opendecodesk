@@ -211,6 +211,8 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     anew(); await shutAll(); await u.open(); at = u.stock(); await press(10, "lost"); await shutAll(); await u.open(); await press(5); await shutAll(); await u.open(); u.ref("X-" + name.length); yes = false; await press(10);
     const first = asked.slice(); await press(10); const second = asked.slice(); yes = true; await shutAll(); await u.open(); await press(10);
     ok("…an invoice number given the second time: asked, as often as it is pressed, and without it it is the same", u.stock() === at + 15 && first.length === 1 && second.length === 1 && !asked.length && told.some(t => ALREADY.test(t)));
+    anew(); await shutAll(); await u.open(); at = u.stock(); await press(10, "lost"); await shutAll(); await u.open(); u.ref("Y1-" + name.length); await press(10); const once = asked.length; await shutAll(); await u.open(); u.ref("Y2-" + name.length); await press(10);
+    ok("…another delivery of the same pieces is asked about once, not each time after", once === 1 && !asked.length && u.stock() === at + 30 && shut());
     await shutAll(); anew(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); at = u.stock() - 10; await press(7, "lost", 1); await shutAll(); await u.open(); await press(10);
     ok("…two in doubt: the first again is the first", u.stock() === at + 17 && told.some(t => ALREADY.test(t)));
     await shutAll(); await u.open(); await press(7); ok("…and the second the second", u.stock() === at + 17 && told.some(t => ALREADY.test(t)) && !asked.length);

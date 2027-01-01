@@ -23639,6 +23639,45 @@ function pdfLinePlace_(blank, color, size){
 // `prefill` (optional, from showPdfImportModal_): { groups, vendor, vendorRef,
 // extraCost, receivedAt, receiptFile } — pre-fills the form below from a parsed PDF;
 // the admin still sees and can edit every field before Save writes anything.
+// A received blank order or transfer sheet, sent with a key so that it is recorded once however often its button is pressed
+// after an answer was lost (migrations/0107). The key is the page's, not the window's: until an answer says what is on file,
+// the next receive of that kind carries the same one, also from a window opened anew. So the server, which records one receive
+// per key, can tell: the same again is answered with `already`; something else is refused (earlierReceive) and the person
+// says whether it is another delivery, which then gets a key of its own. Reloading the page forgets the key.
+// button: the one to press again, for an answer that never came.
+const _receiveKeys = new Map();
+async function receiveKeyed_(button, body){
+  const kind = body.action, { receiptKey, ...says } = body, what = JSON.stringify(says);   // the receipt is uploaded anew at each press
+  let k = _receiveKeys.get(kind);
+  if (!k) _receiveKeys.set(kind, k = { id: newRequestId_(), filed: "" });
+  const send = async (b) => {
+    try {
+      const d = await adminApi_({ ...b, requestId: k.id });
+      k.filed = what;
+      if (_receiveKeys.get(kind) === k) _receiveKeys.delete(kind);
+      return d;
+    } catch (e) {
+      if (e.code === "earlierReceive") {
+        if (!(e.data && e.data.voided)) {
+          const again = await confirmModal_({ title: "Already received", text: e.message + " Receive this as well only if it is another delivery: it is added to what is on file.", confirmLabel: "It's another delivery", cancelLabel: "Don't record it", danger: true });
+          if (!again.ok) throw e;
+        }
+        const was = k;
+        k = { id: newRequestId_(), filed: "" };
+        if (!_receiveKeys.has(kind) || _receiveKeys.get(kind) === was) _receiveKeys.set(kind, k);
+        return send(b);
+      }
+      if (!maybeSaved_(e)) throw e;
+      if (k.filed === what) return { already: {} };   // pressed twice, from two windows: the other press's answer came
+      if (k.filed) throw e;                           // the key is on file with something else, so this isn't
+      e.message = `The answer didn't come back${e.message ? ` (${e.message})` : ""}, so this may be recorded already. To make sure, choose ${button} again with the same numbers, without reloading the page: it won't be recorded twice.`;
+      throw e;
+    }
+  };
+  const d = await receiveOnce_(body, send), a = d.already;
+  if (a) d.said = RECORDED_ALREADY_ + (a.voided === true ? " It has been voided since." : a.voided ? " Part of it has been voided since." : a.edited ? " It has been edited since." : "") + " If this is another delivery, enter it again.";
+  return d;
+}
 // Sends a receive (or an undone void). When the server says that invoice or supplier order is in the books already, asks
 // whether this is another delivery, and only then sends the same request again (the same requestId: still one Save).
 async function receiveOnce_(body, send = adminApi_){
@@ -23676,9 +23715,6 @@ async function showReceiveOrderModal(onDone, prefill){
     </div>`, 680, { guard: true });
   ov.querySelector("#roCancel").onclick = close;
   const save = ov.querySelector("#roSave");
-  // One key for this form's Save, made as it opens (migrations/0107): if the answer is lost and Record order is
-  // pressed again, the server records only what the first try didn't, so nothing is received twice.
-  const requestId = newRequestId_();
   const totalEl = ov.querySelector("#roTotal");
   const form = blankOrderForm_(ov.querySelector("#roForm"), { blanks, cats,
     target: () => totalEl.value === "" ? null : Math.round((parseFloat(totalEl.value) || 0) * 100),
@@ -23700,7 +23736,7 @@ async function showReceiveOrderModal(onDone, prefill){
   save.onclick = async () => {
     const err = ov.querySelector("#roError"), paid = ov.querySelector("#roPaidFrom").value;
     if (!paid && books) { err.textContent = "Choose what it was paid from."; return; }
-    const body = { action: "receiveBlankOrder", requestId, receivedAt: ov.querySelector("#roDate").value, ...form.collect(),
+    const body = { action: "receiveBlankOrder", receivedAt: ov.querySelector("#roDate").value, ...form.collect(),
       ...(prefill && prefill.supplierOrderId ? { supplierOrderId: prefill.supplierOrderId } : {}),
       ...(paid === "personal" ? { paidPersonally: true } : paid ? { accountId: Number(paid) } : {}),
       ...(totalEl.value !== "" ? { orderTotal: parseFloat(totalEl.value) || 0 } : {}) };
@@ -23709,8 +23745,8 @@ async function showReceiveOrderModal(onDone, prefill){
     try {
       const receiptFile = ov.querySelector("#roReceipt").files[0];
       if (receiptFile) { save.textContent = "Uploading receipt…"; const r = await uploadReceipt_(receiptFile); body.receiptKey = r.key; body.receiptName = r.name; }
-      const r = await receiveOnce_(body);
-      close(); showToast(`Order recorded — ${adminMoney_(Number(r.total))}.`, false); onDone && onDone();
+      const r = await receiveKeyed_("Record order", body);
+      close(); showToast(r.said || `Order recorded — ${adminMoney_(Number(r.total))}.`, false); onDone && onDone();
       if (r.belowTarget && r.belowTarget.length) setTimeout(() => belowTargetToast_(r.belowTarget, "With the new average costs, "), 2000);
     } catch (e) { err.textContent = e.message; save.disabled = false; save.textContent = "Record order"; }
   };
@@ -32711,9 +32747,6 @@ function showTransferSheetModal_(transfers, onDone, existing){
   };
   ov.querySelector("#trCancel").onclick = close;
   // One save at a time: a second click while the first is still on its way would receive the sheet twice.
-  // And one key for receiving this sheet, made as the form opens (migrations/0107): pressing Receive again after a
-  // lost answer records only what the first try didn't.
-  const requestId = newRequestId_();
   let busy = false;
   ov.querySelector("#trSave").onclick = async () => {
     if (busy) return;
@@ -32729,7 +32762,7 @@ function showTransferSheetModal_(transfers, onDone, existing){
     if (!rows.length) { err.textContent = "Add at least one row with a count."; return; }
     const why = problem(); if (why) { err.textContent = why; return; }
     const woPct = Math.max(0, parseFloat(ov.querySelector("#trWoPct").value) || 0), pePct = Math.max(0, parseFloat(ov.querySelector("#trPePct").value) || 0);
-    const body = { ...(ed ? { action: "editTransferSheet", movementId: ed.seedId } : { action: "receiveTransferSheet", requestId }), rows, total: parseFloat(ov.querySelector("#trTotal").value) || 0,
+    const body = { ...(ed ? { action: "editTransferSheet", movementId: ed.seedId } : { action: "receiveTransferSheet" }), rows, total: parseFloat(ov.querySelector("#trTotal").value) || 0,
       receivedAt: ov.querySelector("#trDate").value, vendor: ov.querySelector("#trVendor").value, vendorRef: ov.querySelector("#trRef").value.trim(),
       ...(paid === "personal" ? { paidPersonally: true } : paid ? { accountId: Number(paid) } : {}),
       ...(woPct > 0 ? { writeoff: { pct: woPct, description: ov.querySelector("#trWoDesc").value.trim(), categoryId: Number(ov.querySelector("#trWoCat").value) || 0 } } : {}),
@@ -32750,12 +32783,12 @@ function showTransferSheetModal_(transfers, onDone, existing){
       const receiptFile = ov.querySelector("#trReceipt") && ov.querySelector("#trReceipt").files[0];
       if (receiptFile) { save.textContent = "Uploading receipt…"; const r = await uploadReceipt_(receiptFile); body.receiptKey = r.key; body.receiptName = r.name; }
       save.textContent = ed ? "Saving…" : "Receiving…";
-      const res = await receiveOnce_(body);
+      const res = ed ? await receiveOnce_(body) : await receiveKeyed_("Receive", body);
       close();
       if (ed) {
         const n = res.result && res.result.linesRecosted;
         showToast(n ? `Sheet saved — ${n} order line${n === 1 ? "" : "s"} re-costed.` : "Sheet saved.");
-      } else showToast("Sheet received.");
+      } else showToast(res.said || "Sheet received.");
       onDone && onDone();
     } catch (e) { err.textContent = e.message; save.textContent = ed ? "Save changes" : "Receive"; save.disabled = false; }
   };

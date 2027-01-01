@@ -528,6 +528,11 @@ again with the same number and it is recorded once, never twice. Do that before 
 forgotten the first press, so look in History first. If the first press had worked, the page tells you, with the date it is
 on file for and whether anything you entered this time wasn't saved. Another number counts as another change.
 
+Receiving a blank order or a transfer sheet works the same way, also from a window you closed and opened again. If you
+change something after a lost answer and the first press had worked, nothing is recorded: the page tells you what is on
+file and asks whether this is another delivery. To correct what is on file instead, choose **Don't record it**, then edit
+or void the sheet in History, or void the blanks there and receive them again.
+
 **Counting only what's in stock.** **In stock only** in the count window hides the rows with 0 in the system. It
 changes what is listed and nothing else: a hidden row is never counted or changed, and **Correct all remaining
 differences** says how many are hidden. What you typed stays when you turn it on or off, and a row you typed in, or

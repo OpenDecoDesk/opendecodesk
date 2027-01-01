@@ -258,7 +258,7 @@ About fifty tables (`schema.sql`). The main groups:
   `supplies` (quantity and average cost per unit), `supply_usage` (per piece and per 1,000 stitches, by
   decoration type and/or product) and `supply_movements` (purchase, consume, adjust, count; voided, never
   deleted). What adds to stock or takes from it by hand carries the page's key (`requestKey`, 0107 and 0158; `recordOnce_`
-  in `admin.js`), so the same request again is answered with `already` and writes nothing (`recordedOnce_` in `orders.js`), and its audit entry is in the same batch (`auditOfChange_`). `makeItemPieces_` adds the consume movements in the same batch that uses the blanks; stock may
+  in `admin.js`), so the same request again is answered with `already` and writes nothing (`recordedOnce_` in `orders.js`), and its audit entry is in the same batch (`auditOfChange_`). A received blank order or sheet is one receive per key: `writeReceipt_` compares what is on file under its receipt group, answers the same one with `already` and refuses anything else (`earlierReceive`), inside the transaction too; the page keeps one key per kind of receive until an answer says what is on file (`receiveKeyed_`). `makeItemPieces_` adds the consume movements in the same batch that uses the blanks; stock may
   go below zero. *Staff time:* `time_entries` (a `shift` from clock in to clock out, or a `job` tied to an
   order line or an embroidery run, with the person's `rateCents` fixed when it closes; one open shift per
   user, by a unique index) and `users.hourlyRateCents`. The Run order prefs (`runorder: { type, sort }`) are

@@ -8,9 +8,8 @@ const { seedVendors } = require("./testlib/vendors.js");
 // Receive transfer sheet took no key, so pressing the button again after a dropped answer put the same purchase into stock,
 // the average cost and the paying account twice, and the R&D expense and the personal-use draw with it. Now the
 // form sends a key made when it opens (`requestId`, as the payment forms do — migrations/0095): each movement
-// carries its own key under it and is written, with its stock, only if no movement has that key yet; the expense
-// and the draw are found again by the receipt group worked out from the key. The same request again writes only
-// what is missing and answers as the first one did. Since 2026-12 a whole receive is one transaction, and without a key
+// carries its own key under it, and the expense and the draw are found again by the receipt group worked out from the key.
+// The same request again writes nothing and answers as the first one did; another one under the same key is refused (test800). Since 2026-12 a whole receive is one transaction, and without a key
 // the invoice number still stops a second one (test634).
 // Real migrations, schema.sql, db.js, permissions.js and orders.js on sql.js. Invented data only.
 const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
@@ -114,13 +113,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   f = await failing("expenses", "1", () => call(orderBody("req-order-0003", { vendorRef: "INV-3" })));
   ok("a failure at the R&D expense: no stock either", f.status >= 500 && qty(b2, "L") === 8 && count("expenses") === 2);
   await call(orderBody("req-order-0003", { vendorRef: "INV-3" }));
-  // An order an older version left half saved (it wrote blank by blank): the same Save again fills in the rest.
-  d1._raw.exec(`DELETE FROM inventory_movements WHERE vendorRef = 'INV-3' AND blankId = ${b2}; UPDATE blank_sizes SET quantity = 8 WHERE blankId = ${b2} AND color = 'Navy' AND size = 'L';
-    DELETE FROM expenses WHERE id = (SELECT MAX(id) FROM expenses); DELETE FROM owner_transactions WHERE id = (SELECT MAX(id) FROM owner_transactions)`);
   r = await call(orderBody("req-order-0003", { vendorRef: "INV-3" }));
-  ok("one left half saved by an older version is filled in by its retry, and only that", r.status === 200 && qty(b2, "L") === 12 && qty(b1, "M") === 30 && count("expenses") === 3 && count("owner_transactions") === 3);
-  r = await call(orderBody("req-order-0003", { vendorRef: "INV-3" }));
-  ok("…and a third time changes nothing", r.status === 200 && qty(b1, "M") === 30 && count("expenses") === 3 && count("owner_transactions") === 3);
+  ok("…recorded by its retry, and a third time changes nothing", r.status === 200 && qty(b2, "L") === 12 && qty(b1, "M") === 30 && count("expenses") === 3 && count("owner_transactions") === 3);
 
   console.log("\n=== Without a key, and with a new one ===");
   await call(orderBody("", { vendorRef: "INV-4" })); r = await call(orderBody("", { vendorRef: "INV-4" }));
@@ -183,9 +177,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   console.log("\n=== The admin's forms send the key ===");
   const adminJs = read("public/admin.js");
   const fn = (name) => adminJs.slice(adminJs.indexOf("async function " + name + "("), adminJs.indexOf("\n}\n", adminJs.indexOf("async function " + name + "(")));
-  ok("Record order: a key made when the form opens, sent with every Save of it",
-    (src => src.indexOf("const requestId = newRequestId_();") > 0 && src.indexOf("const requestId = newRequestId_();") < src.indexOf("save.onclick") && /action: "receiveBlankOrder", requestId,/.test(src))(fn("showReceiveOrderModal")));
-  ok("Receive transfer sheet: the same (an edit of a sheet sends none)", /const requestId = newRequestId_\(\);\n  let busy = false;/.test(adminJs) && /\{ action: "editTransferSheet", movementId: ed\.seedId \} : \{ action: "receiveTransferSheet", requestId \}/.test(adminJs));
+  ok("Record order and Receive transfer sheet send the page's key for the receive (test800 tries them), an edit of a sheet sends none",
+    /await receiveKeyed_\("Record order", body\)/.test(fn("showReceiveOrderModal")) && /ed \? await receiveOnce_\(body\) : await receiveKeyed_\("Receive", body\)/.test(adminJs));
 
   if (failed) { console.error(failed + " check(s) failed"); process.exit(1); }
 })().catch((e) => { console.error("Error:", e); process.exit(1); });

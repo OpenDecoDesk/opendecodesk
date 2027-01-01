@@ -144,6 +144,60 @@ test("In stock only hides the sizes with none, on Blanks and in Count stock, wit
   await expect(blankRow(page)).toContainText("L: 0");
 });
 
+test("a count typed again while the first is still being saved is kept, key by key, and saved next", async ({ page }) => {
+  await openBlanks(page);
+  await page.getByRole("button", { name: "Count stock…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Count stock — blanks" });
+  await dlg.getByRole("searchbox", { name: "Search" }).fill(BLANK);
+  const row = dlg.getByRole("row", { name: /^Navy · M / }), box = row.getByRole("spinbutton", { name: "Counted" });
+  // Each correction is recorded at once, and its answer held until go().
+  const held = [];
+  await page.route("**/api/orders", async (route) => {
+    if (!/"countBlankStock"/.test(route.request().postData() || "")) return route.fallback();
+    const response = await route.fetch();
+    await new Promise((go) => held.push(go));
+    await route.fulfill({ response });
+  });
+  const correct = async () => { await row.getByRole("button", { name: "Correct count" }).click(); await page.getByRole("dialog", { name: /Record a correction/ }).locator("#cmOk").click(); };
+  await box.fill("4");
+  await correct();
+  await expect(row).toContainText("Saving 4…");
+  await expect.poll(() => held.length).toBe(1);
+  // 12, typed one key at a time with the answer coming in between: the second key lands after the first.
+  await box.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("1");
+  await expect(row).toContainText("The 1 typed after that isn't saved yet.");
+  held[0]();
+  await expect(row).toContainText("4 was saved.");
+  await expect(box).toBeFocused();
+  await page.keyboard.press("2");
+  await expect(box).toHaveValue("12");
+  await expect(row).toContainText("The 12 typed after that isn't saved yet.");
+  await expect(row).toContainText("+8");
+  // The next one: emptied while it is saved, so the list comes back to an empty box. The window doesn't close on it either.
+  await correct();
+  await expect.poll(() => held.length).toBe(2);
+  await box.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Escape");
+  await expect(dlg.getByRole("alert")).toContainText("Still saving");
+  held[1]();
+  await expect(dlg.getByRole("row", { name: /^Navy · M 12 / })).toBeVisible();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue("");
+  await page.keyboard.type("6");
+  await expect(row).toContainText("−6");
+  await correct();
+  await expect.poll(() => held.length).toBe(3);
+  held[2]();
+  await expect(dlg.getByRole("row", { name: /^Navy · M 6 6 0/ })).toBeVisible();
+  await dlg.getByRole("button", { name: "Close" }).last().click();
+  await expect(dlg).toHaveCount(0);
+  await expect(blankRow(page)).toContainText("M: 6");
+});
+
 test("a reorder point below stock puts a restock on Blanks to order", async ({ page }) => {
   await openBlanks(page);
   await blankRow(page).getByRole("button", { name: "Edit" }).click();

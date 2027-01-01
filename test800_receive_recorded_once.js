@@ -41,6 +41,18 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     "One blank": [single, { pieces: [{ lines: lines(8, 2) }, { lines: lines(6) }], cost: [{ extraCost: 8 }], date: [{ receivedAt: "2026-11-03" }], vendor: [{ vendor: "Other Supply" }] }],
   };
 
+  // Requests at the very same moment: each has looked and found nothing on file before any of them writes.
+  const together = async (bodies) => {
+    const own = Object.getOwnPropertyDescriptor(d1, "batch"), batch = d1.batch; let seen = 0, go; const all = new Promise(r => { go = r; });
+    d1.batch = async (stmts) => {
+      const r = await batch.call(d1, stmts);
+      if (seen < bodies.length && stmts.length === 3 && r.every(x => !(x.results || []).length && !(x.meta && x.meta.changes))) { if (++seen === bodies.length) go(); await all; }
+      return r;
+    };
+    const late = setTimeout(() => go(), 20000);
+    try { const out = await Promise.all(bodies.map(act)); if (seen !== bodies.length) ok("the requests met", false); return out; } finally { clearTimeout(late); if (own) Object.defineProperty(d1, "batch", own); else delete d1.batch; }
+  };
+
   console.log("=== The API: one receive per key ===");
   let id = 0;
   for (const [name, [body, changes]] of Object.entries(kinds)) {
@@ -57,9 +69,9 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
       if (r.status !== 409) console.error(r.status, JSON.stringify(r.body).slice(0, 300));
     }
     ok("…the refusal says what is on file", /An earlier press was recorded: \d+ pieces, dated Nov 2, 2026\./.test((await act({ ...body(Object.values(changes)[0][0]), requestId })).body.message));
-    const same = await Promise.all([1, 2, 3].map(() => act({ ...body(), requestId: requestId + "-c" })));
+    const same = await together([1, 2, 3].map(() => ({ ...body(), requestId: requestId + "-c" })));
     ok("…three at the same moment: one is recorded", same.every(r => r.status === 200) && same.filter(r => r.body.already).length === 2);
-    const b4 = name === "A transfer sheet" ? sheets() : blanks(), mixed = await Promise.all([0, 1].map(i => act({ ...body(i ? Object.values(changes)[0][0] : {}), requestId: requestId + "-d" })));
+    const b4 = name === "A transfer sheet" ? sheets() : blanks(), mixed = await together([0, 1].map(i => ({ ...body(i ? Object.values(changes)[0][0] : {}), requestId: requestId + "-d" })));
     ok("…two with other numbers at the same moment: one of them is recorded, whole", mixed.filter(r => r.status === 200).length === 1 && mixed.filter(r => r.status === 409 && r.body.code === "earlierReceive").length === 1);
     const after = name === "A transfer sheet" ? sheets() : blanks(), pair = await act({ ...body(mixed[0].status === 200 ? {} : Object.values(changes)[0][0]), requestId: requestId + "-e" });
     const diff = (a, b) => a.split(",").map((v, i) => b.split(",")[i] - v).join();
@@ -83,6 +95,8 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     ok("…and another one is refused as voided, so the page may record it with a new key", other.status === 409 && other.body.code === "earlierReceive" && other.body.voided === true && books() === b);
     const e = await act({ ...plain(), requestId: "receive-key-edit" }), ed = await act({ ...plain({ rows: rows([crest, 12, 50], [sleeve, 7, 50]) }), action: "editTransferSheet", movementId: e.body.ids[0] }), b2 = books(), re = await act({ ...plain(), requestId: "receive-key-edit" });
     ok("a sheet edited since: pressing again leaves the edit as it is, and says so", ed.status === 200 && re.status === 200 && re.body.already.edited === true && re.body.already.voided === false && books() === b2);
+    const p = await act({ ...sheet(), requestId: "receive-key-parts" }), pe = await act({ ...sheet({ personal: { pct: 8, description: "Two gifts" } }), action: "editTransferSheet", movementId: p.body.ids[0] }), b4 = books(), pr = await act({ ...sheet(), requestId: "receive-key-parts" });
+    ok("…also when a part of it that isn't stock was edited", pe.status === 200 && pr.status === 200 && pr.body.already.edited === true && books() === b4);
     for (const [name, [body, changes]] of Object.entries(kinds)) await act({ ...body({ receivedAt: "2026-10-05" }), requestId: "receive-key-shut-" + name.length });
     const shut = await act({ action: "closePeriod", month: "2026-10" }), b3 = books();
     for (const [name, [body, changes]] of Object.entries(kinds)) {
@@ -100,11 +114,12 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   const told = []; w.eval("window.__toast = showToast; showToast = (m, e) => { window.__told(m); return window.__toast(m, e); };"); w.__told = (m) => told.push(String(m));
   const asked = []; let yes = false; answer((t) => { asked.push(t); return yes; });
   const MAYBE = /The answer didn't come back.*choose (Receive|Record order) again with the same numbers, without reloading the page: it won't be recorded twice/, ALREADY = /already recorded the first time, so it wasn't recorded again/;
-  // plan: [action, how, how many of its requests to let through first]. how: "lost" (recorded, no answer), "cut" (recorded, its answer breaks off), "down" (never gets there), "late" (no answer, and it gets there when go() is called).
-  const real = w.fetch; let plan = null, late = null;
+  // plan: [action, how, how many of its requests to let through first]. how: "lost" (recorded, no answer), "cut" (recorded, its answer breaks off), "down" (never gets there), "held" (recorded, no answer, and that known only when held() is called), "late" (no answer, and it gets there when go() is called).
+  const real = w.fetch; let plan = null, late = null, held = null;
   w.fetch = async (url, init) => {
     const b = JSON.parse(init.body); if (!plan || b.action !== plan[0] || plan[2]-- > 0) return real(url, init);
     const how = plan[1]; plan = null;
+    if (how === "held") { await (await real(url, init)).json(); await new Promise(r => { held = r; }); throw new TypeError("Failed to fetch"); }
     if (how === "late") { late = () => real(url, init); throw new TypeError("Failed to fetch"); }
     if (how !== "down") { const r = await real(url, init); if (how === "cut") return { ok: true, status: 200, json: async () => { throw new SyntaxError("cut off"); } }; await r.json(); }
     throw new TypeError("Failed to fetch");
@@ -113,10 +128,10 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   const list = [{ id: crest, name: "Crest" }, { id: sleeve, name: "Sleeve" }];
   const ui = {
     "The transfer sheet": { action: "receiveTransferSheet", stock: () => Number(sheets().split(",")[0]), err: () => $("trErr").textContent, save: () => $("trSave").click(),
-      open: async () => { w.showTransferSheetModal_(list, () => {}); await settled(); const r = d.querySelector(".trRow"); put(r.querySelector(".trItem"), String(crest)); put(r.querySelector(".trPct"), "100"); put($("trTotal"), "100.01"); put($("trDate"), T); if (![...$("trPaid").options].some(o => o.value === "981")) console.error("no account to pay from"); put($("trPaid"), "981"); },
+      open: async (waiting = 0) => { w.showTransferSheetModal_(list, () => {}); await settled(waiting); const r = d.querySelector(".trRow"); put(r.querySelector(".trItem"), String(crest)); put(r.querySelector(".trPct"), "100"); put($("trTotal"), "100.01"); put($("trDate"), T); if (![...$("trPaid").options].some(o => o.value === "981")) console.error("no account to pay from"); put($("trPaid"), "981"); },
       count: (q) => put(d.querySelector(".trCount"), String(q)), ref: (v) => put($("trRef"), v) },
     "The blank order": { action: "receiveBlankOrder", stock: () => Number(one("SELECT quantity q FROM blank_sizes WHERE blankId = ? AND size = 'M'", cap).q), err: () => $("roError").textContent, save: () => $("roSave").click(),
-      open: async () => { w.showReceiveOrderModal(() => {}); await settled(); put(d.querySelector(".rcc-blank"), String(cap)); await settled(); put($("roDate"), T); put($("roPaidFrom"), "981"); },
+      open: async (waiting = 0) => { w.showReceiveOrderModal(() => {}); await settled(waiting); put(d.querySelector(".rcc-blank"), String(cap)); await settled(waiting); put($("roDate"), T); put($("roPaidFrom"), "981"); },
       count: (q) => { const i = [...d.querySelectorAll(".rcc-qty")].find(x => x.dataset.size === "M"); put(i, String(q)); put(d.querySelector(`.rcc-cost[data-i="${i.dataset.i}"]`), "41"); }, ref: (v) => put($("rccRef"), v) },
   };
   for (const [name, u] of Object.entries(ui)) {
@@ -147,6 +162,11 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     ok("the first press never got there: the changed number is simply recorded", u.stock() === at + 12 && shut() && !asked.length && !told.some(t => ALREADY.test(t)));
     at = u.stock(); await shutAll(); await u.open(); await press(10, "late"); await press(12); await (await late()).json(); await settled();
     ok("the first press gets there after the second: only the second is recorded", u.stock() === at + 12);
+    at = u.stock(); await shutAll(); await u.open(); u.count(10); plan = [u.action, "held", 0]; u.save(); await settled(1);
+    d.querySelectorAll(".admin-modal").forEach(x => x.remove()); await u.open(1); u.count(10); told.length = 0; u.save(); await settled(1);
+    ok("two windows, the first still waiting: the second finds it recorded", u.stock() === at + 10 && shut() && told.some(t => ALREADY.test(t)));
+    told.length = 0; held(); await settled(); ok("…and the first, its answer lost, is told the same", told.some(t => ALREADY.test(t)) && !told.some(t => MAYBE.test(t)));
+    await u.open(); await press(10); ok("…and the next is another delivery", u.stock() === at + 20 && !told.some(t => ALREADY.test(t)));
     at = u.stock(); await shutAll(); await u.open(); await press(10, "cut"); await press(10);
     ok("an answer that breaks off is as good as lost", u.stock() === at + 10 && shut() && told.some(t => ALREADY.test(t)));
 

@@ -670,7 +670,7 @@ CREATE TABLE IF NOT EXISTS supply_movements (
   by            TEXT NOT NULL DEFAULT '',
   voidedAt      TEXT,
   finishedMovementId INTEGER,
-  requestKey    TEXT   -- 0158: the page's key for this change, so pressing again can't record it twice
+  requestKey TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_supply_movements_request_key ON supply_movements(requestKey) WHERE requestKey IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_supply_movements_supply ON supply_movements(supplyId);

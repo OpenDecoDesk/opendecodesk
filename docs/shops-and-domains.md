@@ -524,8 +524,9 @@ Finished stock, and a number typed during a save whose answer never arrived.
 
 **If an answer is lost.** When the connection drops after you press the button, the page can't know whether the change was
 recorded. Receiving or adjusting a supply, **Make for stock** and the write-offs then say so: press the same button
-again with the same number and it is recorded once, never twice. If the first press had worked, the page tells you. Another number counts as
-another change.
+again with the same number and it is recorded once, never twice. Do that before you reload the page: a reloaded page has
+forgotten the first press, so look in History first. If the first press had worked, the page tells you, with the date it is
+on file for and whether anything you entered this time wasn't saved. Another number counts as another change.
 
 **Counting only what's in stock.** **In stock only** in the count window hides the rows with 0 in the system. It
 changes what is listed and nothing else: a hidden row is never counted or changed, and **Correct all remaining

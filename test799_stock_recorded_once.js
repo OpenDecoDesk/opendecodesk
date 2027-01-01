@@ -78,19 +78,77 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     const again = await act(body);
     ok("recorded, voided, then sent again: it isn't put back, and the answer says it was voided", stock.film() === 0 && !!again.body.already && again.body.already.voided === true);
   }
-  await db.receiveBlanks(d1, { blankId: cap, lines: [{ color: "Navy", size: "M", qty: 60, unitCost: 4 }] });
-  await db.receiveTransferSheet(d1, { rows: [{ transferId: crest, count: 60, pctOfSheet: 100 }], totalCents: 6000, receivedAt: "2026-11-03" });
-  await db.receiveSupply(d1, { supplyId: film, qty: 10, totalCostCents: 1000 });
+  const refill = async () => {
+    await db.receiveBlanks(d1, { blankId: cap, lines: [{ color: "Navy", size: "M", qty: 60, unitCost: 4 }] });
+    await db.receiveTransferSheet(d1, { rows: [{ transferId: crest, count: 60, pctOfSheet: 100 }], totalCents: 6000, receivedAt: "2026-11-03" });
+    await db.receiveSupply(d1, { supplyId: film, qty: 10, totalCostCents: 1000 });
+  };
+  await refill();
+
+  console.log("=== The API: what can come between ===");
+  // (the Worker reads one row with all() too)
+  const realDb = S.env.DB, likeDb = (more) => Object.assign(Object.create(realDb), more);
+  const asEnv = async (DB, f) => { const was = S.env.DB; S.env.DB = DB; try { return await f(); } finally { S.env.DB = was; } };
+  const tables = { "a supply's Receive": "supply_movements", "a supply's Adjust": "supply_movements", "Make for stock": "finished_goods_movements", "Write off (blanks)": "inventory_movements", "Write off (transfers)": "transfer_movements" };
+  for (const [name, [body, now, sign, entry]] of Object.entries(kinds)) {
+    // The server stops right after the change is saved: nothing it does after that happens.
+    {
+      const at = now(), log = audits(entry), req = { ...body(2), requestId: "window-key-stop-" + ++id };
+      let stopped = false;
+      const gone = async () => { throw new Error("The server stopped"); };
+      const dead = (st) => ({ ...st, bind: (...b) => dead(st.bind(...b)), run: gone, first: gone, all: gone });
+      const DB = likeDb({ prepare: (sql) => stopped ? dead(d1.prepare(sql)) : d1.prepare(sql), batch: async (list) => { if (stopped) return gone(); const r = await d1.batch(list); stopped = now() !== at; return r; } });
+      let r = null; try { r = await asEnv(DB, () => act(req)); } catch (e) { /* no answer at all */ }
+      ok(`${name}: the server stops as soon as it is saved`, stopped && now() === at + sign * 2 && !(r && r.status === 200 && r.body.already));
+      const again = await act(req);
+      ok("…sent again: once in stock, and the audit log has it once", !!again.body.already && now() === at + sign * 2 && audits(entry) === log + 1);
+    }
+    // The first request, on its way all the time, gets there in the middle of the second, and takes all there is.
+    {
+      const all = sign < 0 ? now() : name === "Make for stock" ? stock.blanks() : 5, req = { ...body(all), requestId: "window-key-late-" + ++id }, at = now(), log = audits(entry);
+      let landed = false;
+      const after = (st) => ({ ...st, bind: (...b) => after(st.bind(...b)), all: async () => { const r = await st.all(); if (!landed) { landed = true; await asEnv(realDb, () => act(req)); } return r; } });
+      const r = await asEnv(likeDb({ prepare: (sql) => new RegExp(`FROM ${tables[name]} WHERE requestKey`).test(sql) ? after(d1.prepare(sql)) : d1.prepare(sql) }), () => act(req));
+      ok(`${name}: the first one lands in the middle of the second and takes all there is: already recorded, not "none on hand"`, landed && r.status === 200 && !!r.body.already && now() === at + sign * all && audits(entry) === log + 1);
+      await refill();
+    }
+  }
+  {
+    // A month closed between the two presses.
+    const day = "2026-10-20T15:00:00.000Z", dated = { "Make for stock": day, "Write off (blanks)": "2026-10-20", "Write off (transfers)": day }, reqs = {};
+    for (const [name, occurredAt] of Object.entries(dated)) { reqs[name] = { ...kinds[name][0](2), occurredAt, requestId: "window-key-month" }; await act(reqs[name]); }
+    const closed = await act({ action: "closePeriod", month: "2026-10" });
+    for (const [name, req] of Object.entries(reqs)) {
+      const at = kinds[name][1](), again = await act(req), other = await act({ ...req, qty: 3 });
+      ok(`${name}: its month closed in between: already recorded, while another one is refused`, closed.status === 200 && again.status === 200 && !!again.body.already && other.status === 409 && kinds[name][1]() === at);
+    }
+    await act({ action: "reopenPeriod", month: "2026-10" });
+  }
+  {
+    // What is on file, and what was entered this time.
+    const said = async (first, second) => { const requestId = "window-key-file-" + ++id; await act({ ...first, requestId }); return (await act({ ...first, ...second, requestId })).body.already; };
+    const receive = { action: "receiveSupply", supplyId: film, qty: 2, totalCostCents: 500, note: "Roll 4", at: "2026-11-05T10:00:00.000Z" };
+    const off = { action: "writeOffBlanks", blankId: cap, color: "Navy", size: "M", qty: 1, note: "Lost", reason: "lost" };
+    const same = await said(receive, {}), cost = await said(receive, { totalCostCents: 700 }), both = await said(receive, { totalCostCents: 700, note: "Roll 5" }), hidden = await said(receive, { totalCostCents: null });
+    ok("sent again unchanged: nothing differs, and its time on file is given", same.differs.length === 0 && same.at === receive.at);
+    ok("another cost or note is named", cost.differs.join() === "cost" && both.differs.sort().join() === "cost,note");
+    ok("…and a role that isn't shown costs is told nothing about one", hidden.differs.length === 0);
+    ok("another reason for a write-off is named", (await said(off, { reason: "damaged" })).differs.join() === "reason");
+    const sizes = await Promise.all([["A", "B:C"], ["A:B", "C"]].map(async ([color, size]) => { d1._raw.run("INSERT INTO blank_sizes (blankId, color, size, quantity, purchasePriceCents) VALUES (?, ?, ?, 5, 400)", [cap, color, size]); return { ...off, color, size, requestId: "window-key-colon" }; }));
+    const one1 = await act(sizes[0]), one2 = await act(sizes[1]);
+    ok("a color and size with a colon in them aren't taken for another pair", one1.status === 200 && one2.status === 200 && !one2.body.already);
+    d1._raw.exec("DELETE FROM inventory_movements WHERE size IN ('B:C', 'C'); DELETE FROM blank_sizes WHERE size IN ('B:C', 'C')");
+  }
   ok("what is on hand is what the history adds up to", (await wrong()).length === 0);
 
-  const { w, d, wait, sent, answer } = await require("./testlib/stock-page")(S);
-  const $ = (x) => d.getElementById(x), rest = (ms = 60) => new Promise(r => setTimeout(r, ms));
+  const { w, d, wait, settled, sent, answer } = await require("./testlib/stock-page")(S);
+  const $ = (x) => d.getElementById(x), rest = () => settled();
   const fire = (el, type) => el.dispatchEvent(new w.Event(type, { bubbles: true }));
   const put = (el, v) => { el.value = String(v); fire(el, "input"); };
   const toasts = () => [...d.querySelectorAll("#toastRegion .toast")].map(t => t.textContent).join(" | ");
   const clear = () => d.querySelectorAll("#toastRegion .toast").forEach(t => t.remove());
   answer(() => true);
-  // The next request for `action`: "lost" (recorded, then no answer), "down" (never gets there), "late" (no answer, and it
+  // The next request for `action`: "lost" (recorded, then no answer), "cut" (recorded, and the answer breaks off halfway), "down" (never gets there), "late" (no answer, and it
   // gets there only when land() is called).
   const real = w.fetch;
   let land = null;
@@ -99,11 +157,12 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     if (!init || JSON.parse(init.body).action !== action) return real(url, init);
     w.fetch = real;
     if (how === "lost") await real(url, init);
+    if (how === "cut") { await real(url, init); return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected end of JSON input"); } }; }
     if (how === "late") land = () => real(url, init);
     return offline();
   }; };
   const keys = (action) => sent.filter(x => x.action === action).map(x => x.requestId);
-  const MAYBE = /The answer didn't come back \(Failed to fetch\), so this may be recorded already\. To make sure, choose .+ again with the same number: it won't be recorded twice/;
+  const MAYBE = /The answer didn't come back \(Failed to fetch\), so this may be recorded already\. To make sure, choose .+ again with the same number, without reloading the page: it won't be recorded twice/;
   const ALREADY = /already recorded the first time, so it wasn't recorded again/;
 
   // One window's story, the same for all five. go(n): press it with that number; said(): what the page says about it.
@@ -113,7 +172,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     next(action, "lost"); await go(5);
     ok("recorded, and the answer lost: it says it may be recorded, and that the same number again is safe", now() === at + sign * 5 && MAYBE.test(said()));
     clear(); await go(5);
-    ok("…pressed again: recorded once, and it says so", now() === at + sign * 5 && ALREADY.test(toasts() + said()) && !/If you changed its date/.test(toasts() + said()));
+    ok("…pressed again: recorded once, and it says so", now() === at + sign * 5 && ALREADY.test(toasts() + said()) && /It's on file for \d/.test(toasts() + said()) && !/entered this time/.test(toasts() + said()));
     clear(); await go(5);
     ok("…and five more after that are five more", now() === at + sign * 10 && !ALREADY.test(toasts() + said()));
     at = now(); clear();
@@ -121,6 +180,11 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     ok("another number after a lost answer is another one", now() === at + sign * 11 && !ALREADY.test(toasts() + said()));
     clear(); await go(5);
     ok("…and the first one, pressed again after that, still isn't recorded twice", now() === at + sign * 11 && ALREADY.test(toasts() + said()));
+    at = now(); clear();
+    next(action, "cut"); await go(2);
+    ok("recorded, and the answer breaks off halfway: as good as lost", now() === at + sign * 2 && /so this may be recorded already/.test(said()));
+    clear(); await go(2);
+    ok("…pressed again: recorded once", now() === at + sign * 2 && ALREADY.test(toasts() + said()));
     at = now(); clear();
     next(action, "down"); await go(4); clear(); await go(4);
     ok("never got there: pressed again, it is recorded", now() === at + sign * 4 && !ALREADY.test(toasts() + said()));
@@ -150,7 +214,17 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     $("supMCancel").click(); await wait(() => !$("supMQty")); clear();
     d.querySelector('[data-sup="receive"]').click(); await wait(() => $("supMQty")); put($("supMCost"), "12.34");
     await supply("receive", 1)(7);
-    ok("the window closed and opened again, with a cost this time: still recorded once, and it says the cost wasn't saved", stock.film() === at + 7 && ALREADY.test(toasts()) && /If you changed its date, cost or note after that, the change wasn't saved/.test(toasts()));
+    ok("the window closed and opened again, with a cost this time: still recorded once, and it says the cost wasn't saved", stock.film() === at + 7 && ALREADY.test(toasts()) && /The cost entered this time wasn't saved: to change it, void the entry in History and enter it again/.test(toasts()));
+    clear();
+  }
+
+  {
+    // The cost is changed after a lost answer and then put back, or the first try never arrived: nothing to warn about.
+    clear(); d.querySelector('[data-sup="receive"]').click(); await wait(() => $("supMQty"));
+    put($("supMCost"), "9.00"); next("receiveSupply", "down"); await supply("receive", 1)(6);
+    put($("supMCost"), "12.00"); next("receiveSupply", "lost"); await supply("receive", 1)(6); clear();
+    await supply("receive", 1)(6);
+    ok("only the second of three tries was recorded, and the third says the same: no warning", ALREADY.test(toasts()) && !/entered this time/.test(toasts()));
     clear();
   }
 
@@ -159,10 +233,10 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   // The time asked for moves on between the presses: that alone doesn't make it another one.
   let minute = 0; w.askWhen_ = async () => `2026-12-01T10:${String(minute++).padStart(2, "0")}:00.000Z`;
   const reads = () => sent.filter(x => x.action === "getFinishedGoodsMovements").length;
-  const make = async (v) => { const n = reads(); put(d.querySelector("#fsBody .fsMakeQty"), v); d.querySelector("#fsBody .fsMake").click(); await wait(() => reads() > n); await rest(40); };
+  const make = async (v) => { const n = reads(); put(d.querySelector("#fsBody .fsMakeQty"), v); d.querySelector("#fsBody .fsMake").click(); await wait(() => reads() > n); await rest(); };
   const blanksAt = stock.blanks();
   await story("Make for stock", "makeForStock", stock.made, 1, make, () => $("fsErr").textContent);
-  ok("the blanks left stock once for each as well", stock.blanks() === blanksAt - 28);
+  ok("the blanks left stock once for each as well", stock.blanks() === blanksAt - 30);
   ok("its box is empty once it is known to be recorded", d.querySelector("#fsBody .fsMakeQty").value === "");
   $("fsClose").click(); await wait(() => !d.querySelector(".admin-modal"));
 
@@ -172,11 +246,28 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     d1._raw.run("INSERT INTO product_blank_links (orgId, productId, productSize, productColor, blankId, blankColor, blankSize) VALUES ('club', 'p1', '', 'Navy', ?, 'Navy', 'M')", [cap]);
     w.showStockModal("club", "p1", "Cap", "", null);
     await wait(() => $("fsNewMake"));
-    const add = async (v) => { const n = reads(); $("fsNewColor").value = "Navy"; fire($("fsNewColor"), "change"); d.querySelector('.fsNewLoc[data-loc="back"]').value = String(mark); $("fsNewQty").value = String(v); $("fsNewMake").click(); await wait(() => reads() > n); await rest(40); };
+    const add = async (v) => { const n = reads(); $("fsNewColor").value = "Navy"; fire($("fsNewColor"), "change"); d.querySelector('.fsNewLoc[data-loc="back"]').value = String(mark); $("fsNewQty").value = String(v); $("fsNewMake").click(); await wait(() => reads() > n); await rest(); };
     next("makeForStock", "lost"); await add(2);
     ok("a new combination made, and the answer lost", n1() === 2 && MAYBE.test($("fsErr").textContent));
     clear(); await add(2);
     ok("…pressed again: made once", n1() === 2 && ALREADY.test(toasts()));
+    clear();
+    const row = () => d.querySelector('#fsBody tr[data-variant*="Navy"]');
+    const makeRow = async (v) => { const n = reads(); put(row().querySelector(".fsMakeQty"), v); row().querySelector(".fsMake").click(); await wait(() => reads() > n); await rest(); };
+    next("makeForStock", "lost"); await add(3);
+    ok("the answer lost again: its own row shows them by then", n1() === 5 && !!row() && Number(row().dataset.onhand) === 5);
+    clear(); await makeRow(3);
+    ok("…and made from that row, they are the same pieces: made once", n1() === 5 && ALREADY.test(toasts()));
+    clear(); next("makeForStock", "lost"); await makeRow(4); clear(); await add(4);
+    ok("…the other way round too", n1() === 9 && ALREADY.test(toasts()));
+    clear(); await add(4);
+    ok("…and once that is known, four more are four more", n1() === 13 && !ALREADY.test(toasts()));
+    const pick = { location: "front", graphicId: one("SELECT id FROM graphics WHERE name = 'Mark 1'").id, ink: "White" }, back = { location: "back", graphicId: mark, ink: "" };
+    ok("the page and the database name a combination the same, in whatever order its graphics are picked", w.eval("stockComboKey_")({ color: "Navy", picks: [pick, back] }) === db.stockVariantKey("Navy", [back, pick]) &&
+      w.eval("stockComboKey_")({ variant: db.stockVariantKey("Navy", [back]) }) === db.stockVariantKey("Navy", [back]) && w.eval("stockComboKey_")({}) === "");
+    const requestId = "window-key-combo", a = await act({ action: "makeForStock", productId: "p1", size: "", qty: 2, color: "Navy", picks: [back], requestId });
+    const b = await act({ action: "makeForStock", productId: "p1", size: "", qty: 2, variant: db.stockVariantKey("Navy", [back]), requestId });
+    ok("the API as well: by color and graphics, then by the row's key", a.status === 200 && !a.body.already && !!b.body.already && n1() === 15);
     clear(); $("fsClose").click(); await wait(() => !d.querySelector(".admin-modal"));
   }
 

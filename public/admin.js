@@ -18400,7 +18400,7 @@ function wireStockNewCombo_(ov, f, { orgId, productId, err, money, save, busy, r
     if (!at) return;
     const done = sending("#fsNewQty");
     const c = combo(), s = size();
-    await save(async () => { const r = await recordOnce_("Make for stock", ["makeForStock", orgId, productId, s, qty, c], { action: "makeForStock", org: orgId, productId, size: s, qty, occurredAt: at, ...c }); showToast(r.already ? r.said : madeForStockMsg_(qty, r, money), !!r.already); done(); });
+    await save(async () => { const r = await recordOnce_("Make for stock", ["makeForStock", orgId, productId, s, qty, stockComboKey_(c)], { action: "makeForStock", org: orgId, productId, size: s, qty, occurredAt: at, ...c }); showToast(r.already ? r.said : madeForStockMsg_(qty, r, money), !!r.already); done(); });
   };
   $("#fsNewCorrect").onclick = oneAtATime_(async () => {
     if (busy()) return;
@@ -18554,7 +18554,7 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
       const at = await askWhen_(`Make ${qty} for stock?`, { whenLabel: "When were they made?" });
       if (!at) return;
       await save(async () => {
-        const r = await recordOnce_("Make for stock", ["makeForStock", orgId, productId, tr.dataset.size, qty, comboOf(tr)], { action: "makeForStock", org: orgId, productId, size: tr.dataset.size, qty, occurredAt: at, ...comboOf(tr) });
+        const r = await recordOnce_("Make for stock", ["makeForStock", orgId, productId, tr.dataset.size, qty, stockComboKey_(comboOf(tr))], { action: "makeForStock", org: orgId, productId, size: tr.dataset.size, qty, occurredAt: at, ...comboOf(tr) });
         showToast(r.already ? r.said : madeForStockMsg_(qty, r, money), !!r.already);
         recorded(keyOf(box), qty); if (!r.already) nowHas(tr, Number(tr.dataset.onhand) + qty);
         if (wholeNumber_(box.value) === qty) box.value = "";
@@ -22685,26 +22685,39 @@ const maybeSaved_ = (e) => !(e.status && e.status < 500) && !noSignIn_(e);
 // A change that adds to stock or takes from it (received, adjusted, made for stock, written off), sent with a key: pressed
 // again because the answer was lost, it is recorded once (migrations/0158). what: the item and how many, so another number
 // is another change; the time, cost and note aren't part of it. The key is kept, whatever window asks, until an answer
-// says the change is on file. An answer with `already` means this press recorded nothing: `said` is what to tell.
+// says the change is on file; reloading the page forgets it, so the message says not to. An answer with `already` means this
+// press recorded nothing: `said` is what to tell, with what is on file when something else was entered this time.
 // button: the one to press again, for an answer that never came.
 const _recordKeys = new Map();
 async function recordOnce_(button, what, body){
-  // sent: its details, to say when they were changed between two presses. The time is filled in anew each time: the day counts.
-  const is = JSON.stringify(what), sent = JSON.stringify({ ...body, occurredAt: String(body.occurredAt || "").slice(0, 10) }), k = _recordKeys.get(is) || { id: newRequestId_(), sent, unsure: false };
+  const is = JSON.stringify(what), k = _recordKeys.get(is) || { id: newRequestId_(), unsure: false };
   _recordKeys.set(is, k);
   let d;
   try { d = await adminApi_({ ...body, requestId: k.id }); }
   catch (e) {
     if (maybeSaved_(e)) {
       k.unsure = true; e.plain = e.message;
-      e.message = `The answer didn't come back (${e.plain}), so this may be recorded already. To make sure, choose ${button} again with the same number: it won't be recorded twice.`;
+      e.message = `The answer didn't come back${e.plain ? ` (${e.plain})` : ""}, so this may be recorded already. To make sure, choose ${button} again with the same number, without reloading the page: it won't be recorded twice.`;
     } else if (!k.unsure && _recordKeys.get(is) === k) _recordKeys.delete(is);   // refused, and nothing before it is in doubt
     throw e;
   }
   if (_recordKeys.get(is) === k) _recordKeys.delete(is);
-  if (d && d.already) d.said = "This was already recorded the first time, so it wasn't recorded again." + (d.already.voided ? " It has been voided since." : "") +
-    (k.sent !== sent ? " If you changed its date, cost or note after that, the change wasn't saved: void it in History and enter it again." : "") + " If this is another one, enter it once more.";
+  if (d && d.already) {
+    const a = d.already, asked = String(body.occurredAt || body.at || ""), bare = /^\d{4}-\d{2}-\d{2}$/.test(asked);
+    const day = (v) => bare ? String(v).slice(0, 10) : localDay_(new Date(v));
+    const other = [...(a.at && asked && day(a.at) !== day(asked) ? ["date"] : []), ...(a.differs || [])];
+    d.said = "This was already recorded the first time, so it wasn't recorded again." +
+      (a.at ? ` It's on file for ${bare ? adminDate_(a.at) : adminDateTime_(a.at, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}.` : "") + (a.voided ? " It has been voided since." : "") +
+      (other.length ? ` The ${other.length > 1 ? other.slice(0, -1).join(", ") + " and " + other.at(-1) : other[0]} entered this time ${other.length > 1 ? "weren't" : "wasn't"} saved: to change ${other.length > 1 ? "them" : "it"}, void the entry in History and enter it again.` : "") +
+      " If this is another one, enter it once more.";
+  }
   return d;
+}
+// A finished piece's combination, by its row's key or as the new-combination form says it: the same pieces give the same
+// key, so what was made from the form is known again from its new row. db.js's stockVariantKey builds the same string.
+function stockComboKey_(c){
+  if (!c || !(c.color || (c.picks || []).length)) return String((c && c.variant) || "");
+  return JSON.stringify([String(c.color || ""), (c.picks || []).map(p => [String(p.location), Number(p.graphicId), String(p.ink || "")]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)]);
 }
 // Draws html in root but leaves the element `at` where it is, the very same one, with the keyboard, the caret and half a
 // number in it. Everything around it is the new list's. twin: finds its place in the new list. False when it has none.

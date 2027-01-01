@@ -22692,7 +22692,7 @@ const _recordKeys = new Map();
 async function recordOnce_(button, what, body){
   // onWay: presses without an answer yet (a window can be closed while one is). lost: how many answers were lost. filed: an
   // answer said it is on file.
-  const is = JSON.stringify(what), k = _recordKeys.get(is) || { id: newRequestId_(), onWay: 0, lost: 0, filed: false };
+  const is = JSON.stringify(what), k = _recordKeys.get(is) || { id: (kinKeys_(is)[0] || [0, { id: newRequestId_() }])[1].id, onWay: 0, lost: 0, filed: false };
   _recordKeys.set(is, k);
   const lostBefore = k.lost, forget = () => { if (_recordKeys.get(is) === k) _recordKeys.delete(is); };
   // Once it is known to be on file the key is done with. Not when another press was told meanwhile that the same number
@@ -22716,6 +22716,8 @@ async function recordOnce_(button, what, body){
   k.onWay--; k.filed = true;
   const next = settle();
   if (d && d.already) {
+    // The same pieces asked for in other words are on file with it.
+    for (const [x, o] of kinKeys_(is)) if (d.already.variant && !o.onWay && sameButInk_(JSON.parse(x).at(-1), d.already.variant)) _recordKeys.delete(x);
     const a = d.already, asked = String(body.occurredAt || body.at || ""), bare = /^\d{4}-\d{2}-\d{2}$/.test(asked), day = (v) => localDay_(new Date(v));   // for a bare day the server compares
     const other = a.voided ? [] : [...(a.at && asked && !bare && day(a.at) !== day(asked) ? ["date"] : []), ...(a.differs || [])], more = other.length > 1;
     const when = !a.at ? "" : bare ? adminDate_((a.differs || []).includes("date") || a.voided ? a.at : asked) : adminDateTime_(a.at, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -22725,6 +22727,19 @@ async function recordOnce_(button, what, body){
   return d;
 }
 const RECORDED_ALREADY_ = "This was already recorded the first time, so it wasn't recorded again.";
+// Make for stock, the same number of the same product: two combinations that are the same, or would be if the one that names
+// no ink for a graphic had it in the other's. So is a form drawn before the graphic had ink colors, and the row of what was
+// made from it. They share a key; the server tells by what was made whether they are the same change.
+function sameButInk_(a, b){
+  if (!a || !b) return a === b;
+  const [c, p] = JSON.parse(a), [c2, p2] = JSON.parse(b);
+  return c === c2 && p.length === p2.length && p.every((x, i) => x[0] === p2[i][0] && x[1] === p2[i][1] && (x[2] === p2[i][2] || !x[2] || !p2[i][2]));
+}
+function kinKeys_(is){
+  const w = JSON.parse(is);
+  return w[0] !== "makeForStock" ? [] : [..._recordKeys].filter(([x]) => { const o = JSON.parse(x);
+    return x !== is && o.length === w.length && o.slice(0, -1).every((v, i) => v === w[i]) && sameButInk_(o.at(-1), w.at(-1)); });
+}
 // A finished piece's combination, by its row's key or as the new-combination form says it: the same pieces give the same
 // key, so what was made from the form is known again from its new row. db.js's stockVariantKey builds the same string.
 function stockComboKey_(c){

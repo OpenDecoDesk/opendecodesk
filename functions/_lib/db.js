@@ -9825,7 +9825,7 @@ function movementStmt_(db, m, guard = null) {
 // answered with this and writes nothing.
 export async function recordedAlready(db, table, key) {
   const row = key ? await db.prepare(`SELECT * FROM ${table} WHERE requestKey = ?`).bind(String(key)).first() : null;
-  return row ? { voided: !!row.voidedAt, at: row.occurredAt || row.at || null, note: row.note || "", reason: row.reason || "", unitCostCents: Number(row.unitCostCents) || 0 } : null;
+  return row ? { voided: !!row.voidedAt, at: row.occurredAt || row.at || null, note: row.note || "", reason: row.reason || "", unitCostCents: Number(row.unitCostCents) || 0, ...(row.variant == null ? {} : { variant: row.variant }) } : null;
 }
 // The audit entry of a change to stock, last in the batch that makes the change: written only when the statement before it
 // changed a row. So the two are on file together, however the request ends, and the same request again adds no second one.
@@ -22702,7 +22702,7 @@ async function stockVariantFor_(db, orgId, p, size, { color, picks, variant }, s
 export const makeForStock = (db, what) => takeStockTurn_(db, (seen) => makeForStockOnce_(db, what, seen));
 // `requestKey` (migrations/0158): made once under it; the same request again answers { already }. Two of them at the same
 // moment: the second loses its turn (takeStockTurn_), starts over and finds the first.
-async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, color, picks, variant, requestKey = null, audit = null }, seen) {
+async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, color, picks, variant, requestKey = null, requestStart = null, audit = null }, seen) {
   const was = await recordedAlready(db, "finished_goods_movements", requestKey);
   if (was) return { already: was };
   const q = Math.floor(Number(qty) || 0);
@@ -22713,6 +22713,14 @@ async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, 
   if (Number(p.noBlankNeeded)) throw pricingError_(`${p.name || productId} is made with no blank, so there are no blanks to take out — enter how many you have with Correct count.`);
   const sz = stockSize_(p.pricingMode, size);
   const combo = await stockVariantFor_(db, orgId, p, sz, { color, picks, variant }, true);
+  // The same pieces under the same page's key, asked for in other words: with no ink named, they are in the graphic's first
+  // one. requestStart: the key up to its combination.
+  const sameMade = async () => {
+    const row = requestStart && await db.prepare("SELECT requestKey FROM finished_goods_movements WHERE requestKey >= ?1 AND requestKey < ?2 AND variant = ?3 LIMIT 1").bind(requestStart, requestStart + "\uffff", combo.key).first();
+    return row ? recordedAlready(db, "finished_goods_movements", row.requestKey) : null;
+  };
+  const same = await sameMade();
+  if (same) return { already: same };
   const link = await stockLink_(db, orgId, productId, p.pricingMode, sz, combo.color);
   // Its transfers (migrations/0081) leave transfer stock too, at their average cost — added to each piece's cost.
   // Like an order's, they aren't refused when short: transfer stock can go below zero until the sheet is received.
@@ -22727,6 +22735,8 @@ async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, 
   const blankId = Number(link.blankId), bColor = link.blankColor || "", bSize = link.blankSize || "";
   const held = (await blanksSpokenFor_(db))[[blankId, bColor, bSize].join("|")] || 0;
   const free = Number(link.quantity) - held;
+  const late = q > free && await sameMade();   // it got there meanwhile, and took them
+  if (late) return { already: late };
   if (q > free) throw pricingError_(`Only ${Math.max(0, free)} ${link.blankName || "blank"}${bColor ? " " + bColor : ""}${bSize && bSize !== "OSFA" ? " " + bSize : ""} free${held ? ` (${held} set aside for orders)` : ""} — receive more first.`);
   const now = new Date().toISOString(), at = occurredAt || now;
   const G = "(SELECT quantity FROM blank_sizes WHERE blankId = ? AND color = ? AND size = ?) >= ?", gb = [blankId, bColor, bSize, q + held];

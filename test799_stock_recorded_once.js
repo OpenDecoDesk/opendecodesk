@@ -285,6 +285,46 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
       next("makeForStock", "lost"); await press(); ink(to); clear(); await press();
       ok(`its graphic ${how} between the presses: still made once`, n1() === at + 4 && ALREADY.test(toasts() + $("fsErr").textContent));
     }
+    // The form was drawn before its graphic had ink colors: what it makes is in the first of them, on a row of its own.
+    const inks = (v) => d1._raw.run("UPDATE graphics SET inkColorsJson = ? WHERE id = ?", [v, mark]), key = (ink) => JSON.stringify(["Navy", [["back", mark, ink]]]);
+    const made = (ink) => (one("SELECT SUM(quantity) q FROM ready_to_ship WHERE productId = 'p1' AND variant = ?", key(ink)) || {}).q || 0;
+    const rowMake = async (ink, v) => { const tr = [...d.querySelectorAll("#fsBody tr[data-variant]")].find(t => t.dataset.variant === key(ink)), n = reads(); put(tr.querySelector(".fsMakeQty"), v); tr.querySelector(".fsMake").click(); await wait(() => reads() > n); await rest(); };
+    // Both inks have a row already, so that the row can be used whatever became of the form's press.
+    inks('["Gold","White"]');
+    for (const ink of ["Gold", "White"]) await act({ action: "makeForStock", productId: "p1", size: "", qty: 1, color: "Navy", picks: [{ location: "back", graphicId: mark, ink }] });
+    const logs = () => audits("inventory.made_for_stock");
+    const form = async (v, how) => {
+      clear(); if ($("fsClose")) { $("fsClose").click(); await wait(() => !d.querySelector(".admin-modal")); }
+      inks("[]"); w.showStockModal("club", "p1", "Cap", "", null); await wait(() => $("fsNewMake")); await rest();
+      $("fsNewColor").value = "Navy"; fire($("fsNewColor"), "change");
+      const sel = d.querySelector('.fsNewLoc[data-loc="back"]'); sel.value = String(mark); fire(sel, "change"); put($("fsNewQty"), v); inks('["Gold","White"]');
+      const n = reads(); next("makeForStock", how); $("fsNewMake").click(); await wait(() => reads() > n); await rest(); clear();
+    };
+    await refill(); await refill();
+    let g = made("Gold"), wh = made("White"), n0 = logs();
+    await form(6, "lost");
+    ok("made from a form drawn before its graphic had ink colors, the answer lost: it is in the first color", made("Gold") === g + 6);
+    await rowMake("White", 6);
+    ok("…the same number in the other color is another change", made("White") === wh + 6 && made("Gold") === g + 6 && !ALREADY.test(toasts()));
+    clear(); await rowMake("Gold", 6);
+    ok("…from the row of what was made: made once, and it says so", made("Gold") === g + 6 && /already recorded.*enter it once more/.test(toasts()) && logs() === n0 + 2);
+    clear(); await rowMake("Gold", 6);
+    ok("…and once more, as it says, is six more", made("Gold") === g + 12 && !ALREADY.test(toasts()));
+    g = made("Gold"); await form(7, "down"); await rowMake("Gold", 7);
+    ok("the form's press never got there: made from the row, it is recorded", made("Gold") === g + 7 && !ALREADY.test(toasts()));
+    g = made("Gold"); await form(8, "late"); await rowMake("Gold", 8); await land();
+    ok("…or gets there after the row's: once all the same", made("Gold") === g + 8);
+    g = made("Gold"); clear(); next("makeForStock", "lost"); await rowMake("Gold", 9); await form(9, "none");
+    ok("the row's answer lost, then made from such a form: once", made("Gold") === g + 9);
+    // At the API, all there are taken by the first, landing in the middle of the second.
+    {
+      const all = stock.blanks(), ask = { action: "makeForStock", productId: "p1", size: "", qty: all, requestId: "window-key-inks" }, at = made("Gold");
+      let landed = false;
+      const after = (st) => ({ ...st, bind: (...b) => after(st.bind(...b)), all: async () => { const r = await st.all(); if (!landed) { landed = true; await asEnv(realDb, () => act({ ...ask, color: "Navy", picks: [{ location: "back", graphicId: mark, ink: "" }] })); } return r; } });
+      const r = await asEnv(likeDb({ prepare: (sql) => /requestKey >= /.test(sql) ? after(d1.prepare(sql)) : d1.prepare(sql) }), () => act({ ...ask, variant: key("Gold") }));
+      ok("the first lands in the middle of the second and takes all the blanks: already recorded", landed && r.status === 200 && !!r.body.already && made("Gold") === at + all && stock.blanks() === 0);
+      await refill();
+    }
     d1._raw.run("UPDATE graphics SET inkColorsJson = '[]' WHERE id = ?", [mark]);
     clear(); $("fsClose").click(); await wait(() => !d.querySelector(".admin-modal"));
   }

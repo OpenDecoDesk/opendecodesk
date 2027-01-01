@@ -1793,21 +1793,22 @@ async function handleOrdersPost_(context, listBefore = null) {
   const stockKeyOf = (b, ...what) => { const key = requestKeyOf(b, b.action); return key ? key + ":" + JSON.stringify(what) : null; };
   // Such a change, recorded once: one that is on file already is answered as `already` and nothing runs, whatever has changed
   // since (its month closed, none left on hand). run() gives the reply; when it refuses, or finds the same request was first
-  // (null), the key is looked for again: the first one may have got there meanwhile. answer(extra): the reply of one on file.
+  // (null, or { was }: what is on file), the key is looked for again: the first one may have got there meanwhile. answer(extra): the reply of one on file.
   // sent: what this request says of it (day, note, reason, unitCostCents), to name in `differs` what isn't what is on file
   // (nothing for one voided since: what is entered now would be a new one).
   const recordedOnce_ = async (table, key, sent, answer, run) => {
     const squash = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
-    const onFile = async () => {
-      const was = await recordedAlready(env.DB, table, key);
+    const onFile = async (was) => {
+      was = was || await recordedAlready(env.DB, table, key);
       if (!was) return null;
       if (sent.day) was.day = dateInTimeZone(was.at, await bizZone_());
       const differs = was.voided ? [] : Object.keys(sent).filter(k => sent[k] !== undefined && squash(sent[k]) !== squash(was[k])).map(k => ({ unitCostCents: "cost", day: "date" })[k] || k);
-      return answer({ already: { voided: was.voided, at: was.at, differs } });
+      return answer({ already: { voided: was.voided, at: was.at, differs, ...(was.variant == null ? {} : { variant: was.variant }) } });
     };
     const first = await onFile();
     if (first) return first;
     const reply = await run();
+    if (reply && reply.was) return onFile(reply.was);
     return reply && reply.status < 400 ? reply : (await onFile()) || reply || jsonResponse({ status: "error", message: "That couldn't be recorded. Reload the page and try again." }, 409);
   };
   const alreadyRecorded = async (key) => !!key && !!(await env.DB.prepare("SELECT 1 AS x FROM order_payments WHERE requestKey = ?").bind(key).first());
@@ -11653,18 +11654,20 @@ async function handleOrdersPost_(context, listBefore = null) {
       const what = { orgId: org, productId: String(productId), size: size ?? "", ...combo.args }, { color, picks, variant } = combo.args;
       // The pieces as the request names them (by color and graphics, or by their row's key: the same string), never as the
       // product is set up now: that may have changed since the first press.
-      const requestKey = stockKeyOf(body, org, what.productId, qty, what.size === "OSFA" ? "" : what.size, picks || color ? stockVariantKey(color, picks) : variant || "");
+      const asked = picks || color ? stockVariantKey(color, picks) : variant || "";
+      const requestKey = stockKeyOf(body, org, what.productId, qty, what.size === "OSFA" ? "" : what.size, asked);
+      const requestStart = requestKey && requestKey.slice(0, -JSON.stringify(asked).length - 1);
       return recordedOnce_("finished_goods_movements", requestKey, {}, async (more) => jsonResponse({ status: "ok", ...more }), async () => {
         const locked = await periodGuard(body); if (locked) return locked;
         // When they were made: a date and time (or a bare date = that day), default now.
         const when = actionTime(body, "occurredAt");
         if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
         let r;
-        try { r = await makeForStock(env.DB, { ...what, qty, occurredAt: when ? when.at : undefined, requestKey,
+        try { r = await makeForStock(env.DB, { ...what, qty, occurredAt: when ? when.at : undefined, requestKey, requestStart,
           audit: (m) => auditEntry({ orgId: org, orderId: null, action: "inventory.made_for_stock", detail: { productId, size: size ?? "", ...(m.variantLabel ? { combination: m.variantLabel } : {}), qty, unitCost: m.unitCost, blank: m.blank,
             ...(m.transfers.length ? { transfers: m.transfers.map(t => ({ transferId: t.transferId, name: t.name, used: t.used })) } : {}) } }) }); }
         catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
-        if (r.already) return null;
+        if (r.already) return { was: r.already };
         if (!r.claimed) return jsonResponse({ status: "error", message: "Those blanks were just used by something else — reopen the Stock window and try again." }, 409);
         return jsonResponse({ status: "ok", unitCost: r.unitCost, blank: r.blank, variant: r.variant, variantLabel: r.variantLabel, transfers: r.transfers });
       });

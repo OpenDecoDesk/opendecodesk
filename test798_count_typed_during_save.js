@@ -344,9 +344,9 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   const shutHistory = async () => { top().querySelector("[data-modal-close]").click(); await settled(1); };
   let seen = "";
   ok("a void moves the box nobody typed in with its row, before the list is read again", await voided("late", async (h) => {
-    w.fetch = async (url, init) => init && /"getBlanks"/.test(init.body) ? offline() : real(url, init);
-    h.go(); await settled(); seen = [hr().children[1].textContent, hb().value].join();
-    w.fetch = real;
+    const list = hold("getBlanks", "slow"); h.go(); await wait(() => list.there); await settled(1);
+    seen = [hr().children[1].textContent, hb().value].join();
+    list.go();
   }) && seen === `${qty("S", hat)},${qty("S", hat)}`);
   ok("History closed before the void is even recorded: its answer makes the window read the list again", await voided("slow", async (h) => { await shutHistory(); h.go(); }));
   ok("…also when the answer is lost", await voided("lost-late", async (h) => { await shutHistory(); h.go(); }));

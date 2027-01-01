@@ -18399,7 +18399,8 @@ function wireStockNewCombo_(ov, f, { orgId, productId, err, money, save, busy })
     const at = await askWhen_(`Make ${qty} for stock?`, { whenLabel: "When were they made?" });
     if (!at) return;
     const done = sending("#fsNewQty");
-    await save(async () => { const r = await hoopApi_({ action: "makeForStock", org: orgId, productId, size: size(), qty, occurredAt: at, ...combo() }); showToast(madeForStockMsg_(qty, r, money)); done(); });
+    const c = combo(), s = size();
+    await save(async () => { const r = await recordOnce_("Make for stock", ["makeForStock", orgId, productId, s, qty, c], { action: "makeForStock", org: orgId, productId, size: s, qty, occurredAt: at, ...c }); showToast(r.already ? r.said : madeForStockMsg_(qty, r, money), !!r.already); done(); });
   };
   $("#fsNewCorrect").onclick = oneAtATime_(async () => {
     if (busy()) return;
@@ -18530,9 +18531,9 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
       const at = await askWhen_(`Make ${qty} for stock?`, { whenLabel: "When were they made?" });
       if (!at) return;
       await save(async () => {
-        const r = await hoopApi_({ action: "makeForStock", org: orgId, productId, size: tr.dataset.size, qty, occurredAt: at, ...comboOf(tr) });
-        showToast(madeForStockMsg_(qty, r, money));
-        recorded(keyOf(box), qty); shift(tr, qty);
+        const r = await recordOnce_("Make for stock", ["makeForStock", orgId, productId, tr.dataset.size, qty, comboOf(tr)], { action: "makeForStock", org: orgId, productId, size: tr.dataset.size, qty, occurredAt: at, ...comboOf(tr) });
+        showToast(r.already ? r.said : madeForStockMsg_(qty, r, money), !!r.already);
+        recorded(keyOf(box), qty); if (!r.already) shift(tr, qty);
         if (wholeNumber_(box.value) === qty) box.value = "";
       });
     });
@@ -22592,7 +22593,7 @@ function showWriteOffModal_(blank, onDone){
     <label style="display:block;font-size:12px;font-weight:600;margin-bottom:10px;">Reason<br>
       <select id="woReason" style="${inp}">${Object.entries(WRITEOFF_REASONS_).map(([k, v]) => `<option value="${k}">${escapeHtml(v)}</option>`).join("")}</select></label>
     <label id="woOtherWrap" style="display:none;font-size:12px;font-weight:600;margin-bottom:10px;">Details<br><input type="text" id="woOther" maxlength="300" style="${inp}width:100%;box-sizing:border-box;"></label>
-    <div id="woError" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;"></div>
+    <div id="woError" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-bottom:8px;"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;">
       <button class="admin-btn admin-btn-secondary" type="button" id="woCancel">Cancel</button>
       <button class="admin-btn-danger admin-btn-danger-solid" type="button" id="woSave" style="padding:6px 14px;border-radius:5px;cursor:pointer;font-weight:600;">Write off</button>
@@ -22607,13 +22608,10 @@ function showWriteOffModal_(blank, onDone){
     const sel = sizes[Number(ov.querySelector("#woSize").value)] || {}, qty = wholeNumber_(ov.querySelector("#woQty").value);
     if (!(qty > 0)) { err.textContent = "Enter how many to write off, as a whole number."; return; }
     try {
-      const r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({ action: "writeOffBlanks", key: adminKey, blankId: blank.id, color: sel.color || "", size: sel.size,
-          qty, note, reason: WRITEOFF_REASON_KEYS_[reasonKey] || "other", occurredAt: ov.querySelector("#woDate").value }) });
-      const d = await r.json();
-      if (!r.ok || d.status === "error") { err.textContent = (d && d.message) || "Couldn't write off stock."; return; }
-      close(); showToast("Written off." + (d.shortMessage ? " " + d.shortMessage : ""), !!d.shortMessage); onDone && onDone();
-    } catch (e) { err.textContent = "Couldn't reach the server."; }
+      const d = await recordOnce_("Write off", ["writeOffBlanks", blank.id, sel.color || "", sel.size, qty], { action: "writeOffBlanks", blankId: blank.id, color: sel.color || "", size: sel.size,
+        qty, note, reason: WRITEOFF_REASON_KEYS_[reasonKey] || "other", occurredAt: ov.querySelector("#woDate").value });
+      close(); showToast([d.already ? d.said : "Written off.", d.shortMessage].filter(Boolean).join(" "), !!(d.already || d.shortMessage)); onDone && onDone();
+    } catch (e) { err.textContent = e.message || "Couldn't write off stock."; }
   });
 }
 
@@ -22653,6 +22651,30 @@ const STILL_SAVING_ = "Still saving. Try again when it is done.";
 // server's own error). A refusal, and a sign-in that wasn't given, recorded nothing.
 const noSignIn_ = (e) => e.message === SESSION_ENDED_ || e.message === "Sign-in required";
 const maybeSaved_ = (e) => !(e.status && e.status < 500) && !noSignIn_(e);
+// A change that adds to stock or takes from it (received, adjusted, made for stock, written off), sent with a key: pressed
+// again because the answer was lost, it is recorded once (migrations/0158). what: the item and how many, so another number
+// is another change; the time, cost and note aren't part of it. The key is kept, whatever window asks, until an answer
+// says the change is on file. An answer with `already` means this press recorded nothing: `said` is what to tell.
+// button: the one to press again, for an answer that never came.
+const _recordKeys = new Map();
+async function recordOnce_(button, what, body){
+  // sent: its details, to say when they were changed between two presses. The time is filled in anew each time: the day counts.
+  const is = JSON.stringify(what), sent = JSON.stringify({ ...body, occurredAt: String(body.occurredAt || "").slice(0, 10) }), k = _recordKeys.get(is) || { id: newRequestId_(), sent, unsure: false };
+  _recordKeys.set(is, k);
+  let d;
+  try { d = await adminApi_({ ...body, requestId: k.id }); }
+  catch (e) {
+    if (maybeSaved_(e)) {
+      k.unsure = true; e.plain = e.message;
+      e.message = `The answer didn't come back (${e.plain}), so this may be recorded already. To make sure, choose ${button} again with the same number: it won't be recorded twice.`;
+    } else if (!k.unsure && _recordKeys.get(is) === k) _recordKeys.delete(is);   // refused, and nothing before it is in doubt
+    throw e;
+  }
+  if (_recordKeys.get(is) === k) _recordKeys.delete(is);
+  if (d && d.already) d.said = "This was already recorded the first time, so it wasn't recorded again." + (d.already.voided ? " It has been voided since." : "") +
+    (k.sent !== sent ? " If you changed its date, cost or note after that, the change wasn't saved: void it in History and enter it again." : "") + " If this is another one, enter it once more.";
+  return d;
+}
 // Draws html in root but leaves the element `at` where it is, the very same one, with the keyboard, the caret and half a
 // number in it. Everything around it is the new list's. twin: finds its place in the new list. False when it has none.
 function drawAround_(root, html, at, twin){
@@ -22990,15 +23012,14 @@ function showStockCount_(kind, onDone){
     let d = null, failed = null;
     const done = () => recorded(a, -got.qty, `${got.qty} ${got.qty === 1 ? "was" : "were"} written off.`);
     try {
-      d = isB ? await hoopApi_({ action: "writeOffBlanks", blankId: r.blankId, color: r.color, size: r.size, qty: got.qty, note: got.note, reason: got.reason, occurredAt: localDay_(at) })
-        : await hoopApi_({ action: "writeOffTransfers", transferId: r.transferId, qty: got.qty, note: got.note, occurredAt: at });
-      shift(a.key, -got.qty); done();
-      showToast("Written off.");
+      d = isB ? await recordOnce_("Write off…", ["writeOffBlanks", r.blankId, r.color, r.size, got.qty], { action: "writeOffBlanks", blankId: r.blankId, color: r.color, size: r.size, qty: got.qty, note: got.note, reason: got.reason, occurredAt: localDay_(at) })
+        : await recordOnce_("Write off…", ["writeOffTransfers", r.transferId, got.qty], { action: "writeOffTransfers", transferId: r.transferId, qty: got.qty, note: got.note, occurredAt: at });
+      if (!d.already) { shift(a.key, -got.qty); done(); showToast("Written off."); }
     } catch (e) { failed = e; }
-    let says = failed ? failed.message : (d && d.shortMessage) || "";
+    let says = failed ? failed.message : [d.already && d.said, d.shortMessage].filter(Boolean).join(" ");
     await end((fresh) => {
-      const now = fresh && failed && maybeSaved_(failed) && rows.find(x => x.key === a.key);
-      if (now && now.onHand === a.base - got.qty) { done(); says = `The answer didn't come back (${failed.message}), but the system now has ${got.qty} fewer. History shows whether they were written off.`; }
+      const now = fresh && (failed ? maybeSaved_(failed) : d.already) && rows.find(x => x.key === a.key);
+      if (now && now.onHand === a.base - got.qty) { done(); if (failed) says = `The answer didn't come back (${failed.plain || failed.message}), but the system now has ${got.qty} fewer. History shows whether they were written off.`; }
       // Done with only when the list shows it settled: unlike a correction, a write-off goes through whatever the stock was.
       const c = counts.get(a.key), row = rows.find(x => x.key === a.key);
       if (fresh && c && row && c.n === row.onHand && c.base === row.onHand) counts.delete(a.key);
@@ -32299,8 +32320,10 @@ async function renderTransfers(app){
       };
     });
     if (!got) return;
-    try { await hoopApi_({ action: "writeOffTransfers", transferId: t.id, qty: got.qty, note: got.note, occurredAt: got.at }); showToast("Written off."); await load(); }
-    catch (e) { showToast("Couldn't write off the transfers: " + e.message, true); }
+    try {
+      const d = await recordOnce_("Write off…", ["writeOffTransfers", t.id, got.qty], { action: "writeOffTransfers", transferId: t.id, qty: got.qty, note: got.note, occurredAt: got.at });
+      showToast(d.already ? d.said : "Written off.", !!d.already); await load();
+    } catch (e) { showToast(maybeSaved_(e) ? e.message : "Couldn't write off the transfers: " + e.message, true); if (maybeSaved_(e)) await load(); }
   };
   window.transferDelete_ = async (id) => {
     const t = transfers.find(x => x.id === Number(id)); if (!t) return;

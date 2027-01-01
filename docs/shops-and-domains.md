@@ -519,6 +519,11 @@ recorded, and what you typed is still there. In **Correct all remaining differen
 sent is left out, and the window says how many. Finished stock and a supply's **Count** keep a newer number the
 same way.
 
+**If an answer is lost.** When the connection drops after you press the button, the page can't know whether the change was
+recorded. Receiving or adjusting a supply, **Make for stock** and the write-offs then say so: press the same button
+again with the same number and it is recorded once, never twice. If the first press had worked, the page tells you. Another number counts as
+another change.
+
 **Counting only what's in stock.** **In stock only** in the count window hides the rows with 0 in the system. It
 changes what is listed and nothing else: a hidden row is never counted or changed, and **Correct all remaining
 differences** says how many are hidden. What you typed stays when you turn it on or off, and a row you typed in, or

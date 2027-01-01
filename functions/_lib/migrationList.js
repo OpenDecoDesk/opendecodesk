@@ -157,4 +157,5 @@ export const MIGRATIONS = [
   "0154_home_history.sql",
   "0156_checkout_email_alias.sql",
   "0157_cancelled_line_days.sql",
+  "0158_stock_recorded_once.sql",
 ];

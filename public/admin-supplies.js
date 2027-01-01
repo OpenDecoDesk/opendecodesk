@@ -219,7 +219,9 @@
         lock.forEach(x => { x.readOnly = true; }); saving = true;
         // The answer's stock goes on the row at once: a second count, before the list is back, is typed against it.
         try {
-          const d = await adminApi_(ask); if (d && d.supply) Object.assign(s, d.supply);
+          const d = kind === "count" ? await adminApi_(ask)
+            : await recordOnce_({ receive: "Receive", adjust: "Adjust" }[kind], [ask.action, s.id, ask.qty], ask);
+          if (d && d.supply) Object.assign(s, d.supply);
           const v = q("#supMQty").value;
           if (kind === "count" && v !== typed && toQty(v) !== n) {
             q("#supMNow").textContent = qty(s.quantity);
@@ -227,9 +229,10 @@
             btn.disabled = false; if (stillOn(root)) load();
             return;
           }
-          close(); showToast({ receive: "Received.", count: "Count saved.", adjust: "Adjusted." }[kind]); if (stillOn(root)) load(); }
+          close(); showToast(d && d.already ? d.said : { receive: "Received.", count: "Count saved.", adjust: "Adjusted." }[kind], !!(d && d.already)); if (stillOn(root)) load(); }
         catch (e) {
           err.textContent = e.message || "Couldn't save."; btn.disabled = false;
+          if (kind !== "count" && maybeSaved_(e) && stillOn(root)) load();   // it may have been recorded: the list behind shows it
           // Counted against a number that isn't the stock any more: the list behind takes the new one.
           if (kind === "count" && /changed while you were counting/.test(err.textContent)) { err.textContent += " Close this window and choose Count once more."; if (stillOn(root)) load(); }
         }

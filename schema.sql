@@ -669,8 +669,10 @@ CREATE TABLE IF NOT EXISTS supply_movements (
   at            TEXT NOT NULL,
   by            TEXT NOT NULL DEFAULT '',
   voidedAt      TEXT,
-  finishedMovementId INTEGER
+  finishedMovementId INTEGER,
+  requestKey    TEXT   -- 0158: the page's key for this change, so pressing again can't record it twice
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_supply_movements_request_key ON supply_movements(requestKey) WHERE requestKey IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_supply_movements_supply ON supply_movements(supplyId);
 CREATE INDEX IF NOT EXISTS idx_supply_movements_order ON supply_movements(orderId) WHERE orderId IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_supply_movements_finished ON supply_movements(finishedMovementId) WHERE finishedMovementId IS NOT NULL;
@@ -1366,8 +1368,10 @@ CREATE TABLE IF NOT EXISTS finished_goods_movements (
   voidedAt        TEXT,
   voidReason      TEXT    NOT NULL DEFAULT '',
   variant         TEXT    NOT NULL DEFAULT '',   -- migrations/0080: see ready_to_ship.variant
-  variantLabel    TEXT    NOT NULL DEFAULT ''
+  variantLabel    TEXT    NOT NULL DEFAULT '',
+  requestKey      TEXT                           -- 0158: the page's key for a Made for stock entry, so pressing again can't record it twice
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fgm_request_key ON finished_goods_movements(requestKey) WHERE requestKey IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_fgm_item ON finished_goods_movements (orgId, productId, size, variant, occurredAt);
 CREATE INDEX IF NOT EXISTS idx_fgm_occurred ON finished_goods_movements (occurredAt);
 -- Costs on orders not sold yet look finished stock up by order (migrations/0103).

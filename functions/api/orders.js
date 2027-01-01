@@ -195,7 +195,7 @@ import { buildQuickBooksExport, qbSummary } from "../_lib/quickbooks.js";
 import {
   getCapacitySettings, buildCapacitySettings, setCapacitySettings, listCapacityResources, saveCapacityResource, deleteCapacityResource,
   listCapacityExceptions, setCapacityException, getCapacityJobs, getShipEstimateInputs, slowestBlankLead, largeOrderQualifies, getPricingSettings, getShipSurchargeCents,
-  listSupplies, saveSupply, receiveSupply, countSupply, adjustSupply, listSupplyMovements, voidSupplyMovement, listSupplyUsage, saveSupplyUsage,
+  listSupplies, saveSupply, recordedAlready, receiveSupply, countSupply, adjustSupply, listSupplyMovements, voidSupplyMovement, listSupplyUsage, saveSupplyUsage,
   clockIn, clockOut, myTimeStatus, startJobTime_, stopJobTime_, listTimeEntries, saveTimeEntry, voidTimeEntry, getTimesheet,
   locationDecoration_,
 } from "../_lib/db.js";
@@ -1788,6 +1788,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   // payment row: a double click, a retried request or a second tab sends the same key, so the money is booked once.
   // Null when the request has none (older pages; scripts).
   const requestKeyOf = (b, kind) => /^[A-Za-z0-9_-]{8,64}$/.test(String((b && b.requestId) || "")) ? kind + ":" + b.requestId : null;
+  // The same for a change to stock (received, adjusted, made for stock, written off — migrations/0158): the item and how many
+  // are part of the key, so the same id with another number is another change.
+  const stockKeyOf = (b, ...what) => { const key = requestKeyOf(b, b.action); return key ? [key, ...what.map(x => x == null ? "" : typeof x === "object" ? JSON.stringify(x) : String(x))].join(":") : null; };
   const alreadyRecorded = async (key) => !!key && !!(await env.DB.prepare("SELECT 1 AS x FROM order_payments WHERE requestKey = ?").bind(key).first());
   // A line's refund paid back by Venmo, Zelle, check, cash or other, into the payments ledger as 💰 Payments →
   // Record refund would put it (the line's Record refund, and a line taken off in Edit items — review #15), so the
@@ -10268,10 +10271,11 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!(Number(body.qty) > 0)) return jsonResponse({ status: "error", message: "Enter how many to write off." }, 400);
       const when = actionTime(body, "occurredAt");   // a date and time, or a bare date (it used to be stored unchecked)
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
-      try { await writeOffTransfers(env.DB, { transferId: Number(body.transferId), qty: Number(body.qty), note: body.note, occurredAt: when ? when.at : undefined }); }
+      let done;
+      try { done = await writeOffTransfers(env.DB, { transferId: Number(body.transferId), qty: Number(body.qty), note: body.note, occurredAt: when ? when.at : undefined, requestKey: stockKeyOf(body, Number(body.transferId), Number(body.qty)) }); }
       catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
-      audit({ orgId: null, orderId: null, action: "transfer.writeoff", detail: { transferId: Number(body.transferId), qty: Number(body.qty), note: body.note || "" } });
-      return jsonResponse({ status: "ok", transfers: await listTransfers(env.DB, body.org || null) });
+      if (!done.already) audit({ orgId: null, orderId: null, action: "transfer.writeoff", detail: { transferId: Number(body.transferId), qty: Number(body.qty), note: body.note || "" } });
+      return jsonResponse({ status: "ok", ...done, transfers: await listTransfers(env.DB, body.org || null) });
     }
     // Count stock (transfers): the same as countBlankStock (setTransferCounts). rows: [{transferId, counted, onHand}].
     if (body.action === "countTransferStock") {
@@ -10618,7 +10622,7 @@ async function handleOrdersPost_(context, listBefore = null) {
           const row = await env.DB.prepare("SELECT avgCostCents FROM supplies WHERE id = ?").bind(supplyId).first().catch(() => null);
           total = Math.max(0, Math.round((Number(row && row.avgCostCents) || 0) * qty));
         }
-        run = () => receiveSupply(env.DB, { supplyId, qty, totalCostCents: total, note, by, at });
+        run = () => receiveSupply(env.DB, { supplyId, qty, totalCostCents: total, note, by, at, requestKey: stockKeyOf(body, supplyId, qty) });
         detail = { supplyId, qty, totalCostCents: total, note };
       } else if (body.action === "countSupply") {
         const counted = num(body.counted);
@@ -10629,13 +10633,14 @@ async function handleOrdersPost_(context, listBefore = null) {
         const qty = num(body.qty);
         if (!(Number.isFinite(qty) && qty !== 0 && Math.abs(qty) <= 1e7)) return jsonResponse({ status: "error", message: "Enter how much to add (+) or take off (−)." }, 400);
         if (!note) return jsonResponse({ status: "error", message: "Say why in the note." }, 400);
-        run = () => adjustSupply(env.DB, { supplyId, qty, note, by, at });
+        run = () => adjustSupply(env.DB, { supplyId, qty, note, by, at, requestKey: stockKeyOf(body, supplyId, qty) });
         detail = { supplyId, qty, note };
       }
       const got = await p9Call_(run);
       if (got.reply) return got.reply;
-      audit({ orgId: null, orderId: null, action: { receiveSupply: "supply.received", countSupply: "supply.counted", adjustSupply: "supply.adjusted" }[body.action], detail });
-      return jsonResponse({ status: "ok", supply: supplyCostsFor_((got.value && got.value.supply) || null), supplies: supplyCostsFor_(p9List_(await listSupplies(env.DB, { includeInactive: true }), "supplies")) });
+      const already = got.value && got.value.already;   // sent again: on file from the first time
+      if (!already) audit({ orgId: null, orderId: null, action: { receiveSupply: "supply.received", countSupply: "supply.counted", adjustSupply: "supply.adjusted" }[body.action], detail });
+      return jsonResponse({ status: "ok", ...(already ? { already } : {}), supply: supplyCostsFor_((got.value && got.value.supply) || null), supplies: supplyCostsFor_(p9List_(await listSupplies(env.DB, { includeInactive: true }), "supplies")) });
     }
     if (body.action === "listSupplyMovements") {
       const f = {};
@@ -11280,7 +11285,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         : ((await env.DB.prepare("SELECT color FROM blanks WHERE id=?").bind(blankId).first()) || {}).color || "";
       const sizeRow = await env.DB.prepare("SELECT quantity FROM blank_sizes WHERE blankId=? AND color=? AND size=?").bind(blankId, color, size).first();
       if (!sizeRow) return jsonResponse({ status: "error", message: "Choose a size on file for this blank." }, 400);
-      if (qty > sizeRow.quantity) return jsonResponse({ status: "error", message: sizeRow.quantity > 0 ? `There ${sizeRow.quantity === 1 ? "is" : "are"} only ${sizeRow.quantity} on hand in that size.` : "There are none on hand in that size." }, 400);
+      const requestKey = stockKeyOf(body, blankId, color, size, qty);
+      if (qty > sizeRow.quantity && !await recordedAlready(env.DB, "inventory_movements", requestKey)) return jsonResponse({ status: "error", message: sizeRow.quantity > 0 ? `There ${sizeRow.quantity === 1 ? "is" : "are"} only ${sizeRow.quantity} on hand in that size.` : "There are none on hand in that size." }, 400);
       let occurredAt;
       if (body.occurredAt) {
         if (!isRealDay(body.occurredAt)) return jsonResponse({ status: "error", message: "Enter a date like 2026-12-31." }, 400);
@@ -11292,10 +11298,11 @@ async function handleOrdersPost_(context, listBefore = null) {
       // that sends only the note gets the reason worked out from it.
       const reason = WRITEOFF_REASONS.includes(body.reason) ? body.reason
         : /test|sample|scrap/i.test(note) ? "testing" : /damage/i.test(note) ? "damaged" : /lost|miscount/i.test(note) ? "lost" : "other";
-      try { await writeOffBlanks(env.DB, { blankId, color, size, qty, note, occurredAt, reason }); }
+      let done;
+      try { done = await writeOffBlanks(env.DB, { blankId, color, size, qty, note, occurredAt, reason, requestKey }); }
       catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
-      audit({ orgId: null, orderId: null, action: "inventory.written_off", detail: { blankId, color, size, qty, note, reason, occurredAt: occurredAt || null } });
-      return withList_({ status: "ok", ...await blanksShortNote_(env.DB, [{ blankId, color, size }]) }, "blanks", "blanks", blankCostsFor_);
+      if (!done.already) audit({ orgId: null, orderId: null, action: "inventory.written_off", detail: { blankId, color, size, qty, note, reason, occurredAt: occurredAt || null } });
+      return withList_({ status: "ok", ...done, ...await blanksShortNote_(env.DB, [{ blankId, color, size }]) }, "blanks", "blanks", blankCostsFor_);
     }
     // Count stock (blanks): each row's counted number, recorded as a correction for the difference
     // (setBlankCounts). rows: [{blankId, color, size, counted, onHand}] — one row from a row's Correct count,
@@ -11622,8 +11629,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
       const occurredAt = when ? when.at : undefined;
       let r;
-      try { r = await makeForStock(env.DB, { orgId: org, productId: String(productId), size: size ?? "", qty, occurredAt, ...combo.args }); }
+      try { r = await makeForStock(env.DB, { orgId: org, productId: String(productId), size: size ?? "", qty, occurredAt, ...combo.args, requestKey: stockKeyOf(body, org, productId, size, qty, combo.args) }); }
       catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
+      if (r.already) return jsonResponse({ status: "ok", already: r.already });
       if (!r.claimed) return jsonResponse({ status: "error", message: "Those blanks were just used by something else — reopen the Stock window and try again." }, 409);
       audit({ orgId: org, orderId: null, action: "inventory.made_for_stock", detail: { productId, size: size ?? "", ...(r.variantLabel ? { combination: r.variantLabel } : {}), qty, unitCost: r.unitCost, blank: r.blank,
         ...(r.transfers.length ? { transfers: r.transfers.map(t => ({ transferId: t.transferId, name: t.name, used: t.used })) } : {}) } });

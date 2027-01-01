@@ -99,6 +99,13 @@ async function refuseNewer(db, migrations) {
   return new Set(had.map(r => r.name));
 }
 
+// Use the same file-by-file decision for the offline backup and the update. A release
+// may include a migration that sorts before one already installed.
+async function pendingMigrations(db, migrations) {
+  const done = await refuseNewer(db, migrations);
+  return migrations.filter(m => !done.has(m.name));
+}
+
 // Brings the database up to date. `beforeChange()` (optional) is called once, before the first
 // migration is applied to an EXISTING database — the program copies the database file there, so
 // an upgrade that goes wrong can be undone. Throws NEWER_DATA, having changed nothing, when a newer program has updated
@@ -121,8 +128,7 @@ async function migrate(db, { schema, migrations }, { beforeChange } = {}) {
     // both in one transaction), so guessing could damage it.
     throw new Error("This database has tables but no record of which updates were applied, so it can't be updated safely.");
   }
-  const done = await refuseNewer(db, migrations);
-  const todo = migrations.filter(m => !done.has(m.name));
+  const todo = await pendingMigrations(db, migrations);
   if (todo.length && beforeChange) await beforeChange(todo.map(m => m.name));
   const applied = [];
   for (const m of todo) {
@@ -135,4 +141,4 @@ async function migrate(db, { schema, migrations }, { beforeChange } = {}) {
   return { isNew: false, applied };
 }
 
-module.exports = { splitSql, readSources, migrate, refuseNewer };
+module.exports = { splitSql, readSources, migrate, refuseNewer, pendingMigrations };

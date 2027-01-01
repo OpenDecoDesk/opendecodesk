@@ -11,7 +11,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { readSources, migrate, refuseNewer } = require("./migrate.js");
+const { readSources, migrate, pendingMigrations } = require("./migrate.js");
 const { FileStore, copyFromR2 } = require("./files.js");
 const { Mailer, cleanSmtpSettings } = require("./mailer.js");
 const { newBindingKey, guard } = require("./binding-key.js");
@@ -420,12 +420,14 @@ async function startServer({ dataDir, port, protect, unprotect, migrateVault, no
     saveConfig(dataDir, cfg, secrets, { protect });
   const src = readSources(root);
   const latest = src.migrations[src.migrations.length - 1].name;
-  // Before a newer program updates an existing database, keep a copy of it as it was. (No lastMigration: desktop.json was
-  // lost and sign-in reset, so nothing says how old the database is.)
-  if (!(cfg.lastMigration >= latest) && hasDatabase(state)) {
-    await withDatabase_(state, (db) => refuseNewer(db, src.migrations));   // before the copy: it may be large, and isn't needed
-    copyBeforeUpdate_(dataDir, { secrets, log, asLeft, latest });
-  }
+  // Check the actual migration log, even when desktop.json already names the latest
+  // file. Close the database before copying, then verify the plan before the first write.
+  const pending = hasDatabase(state) ? await withDatabase_(state, (db) => pendingMigrations(db, src.migrations)) : [];
+  if (pending.length) copyBeforeUpdate_(dataDir, { secrets, log, asLeft, latest });
+  const beforeChange = (names) => {
+    if (names.length !== pending.length || names.some((name, i) => name !== pending[i].name))
+      throw new Error("The database changed during startup. No updates were applied. Open the program again.");
+  };
   const paths = statePaths(dataDir);
   const store = new FileStore(paths.files);
   // Website recovery archives outlive both the disposable database and its
@@ -514,7 +516,7 @@ async function startServer({ dataDir, port, protect, unprotect, migrateVault, no
   let db, result, written, adminMarks;
   try {
     db = await mf.getD1Database("DB");
-    result = await migrate(db, src);
+    result = await migrate(db, src, { beforeChange });
     await holdCampaigns(db, cfg, log);
     written = await recordDesktopEvents(db, cfg, log);   // menu resets, restores
     await holdHybridAfterRestore(db,cfg);

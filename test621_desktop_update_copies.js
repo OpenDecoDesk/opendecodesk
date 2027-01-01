@@ -177,6 +177,29 @@ const tick = () => new Promise((r) => setTimeout(r, 1100));   // the copies are 
   ok("a full disk: said in plain words, nothing half-written is left and nothing is updated", /did not finish: the disk is full/.test(noRoom) && !fs.readdirSync(full).some((f) => /\.tmp$|unfinished/.test(f)) && tables(path.join(full, "state")) === "");
   ok("…and with room again it goes through", (await why(full)) === "" && copies(full).length === 1);
 
+  // A later release adds a missing migration below the already recorded highest one.
+  const gap = path.join(tmp, "gap"), gapState = path.join(gap, "state");
+  as(FIXED); await why(gap); addShop(gap, "x1");
+  as(GOOD, FIXED);
+  const history = (dir) => database(dir, "SELECT name FROM d1_migrations WHERE name LIKE '09%' ORDER BY id").map(r => r.name).join();
+  let blocked;
+  try {
+    fs.cpSync = (from, to, o) => {
+      if (String(to).includes("before-update-")) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+      return copyFiles(from, to, o);
+    };
+    blocked = await why(gap);
+  } finally { fs.cpSync = copyFiles; }
+  ok("a missing earlier migration waits for a successful copy", /the disk is full/.test(blocked)
+    && copies(gap).length === 0 && history(gapState) === FIXED.name && tables(gapState) === "");
+  const updated = await why(gap), saved = copies(gap);
+  ok("one backup with the pre-update history and shop, even when the highest migration has not changed",
+    !updated && saved.length === 1 && history(path.join(gap, "backups", saved[0])) === FIXED.name
+    && tables(path.join(gap, "backups", saved[0])) === "" && shops(path.join(gap, "backups", saved[0])) === "Shop x1");
+  ok("the missing migration runs exactly once and the next start needs no copy",
+    history(gapState) === [FIXED.name, GOOD.name].join() && tables(gapState) === "update_first"
+    && (await why(gap)) === "" && copies(gap).join() === saved.join() && history(gapState) === [FIXED.name, GOOD.name].join());
+
   console.log("\n=== B. An older program and newer data ===");
   const newer = path.join(tmp, "newer");
   as(GOOD, FIXED); await why(newer); addShop(newer, "e1");

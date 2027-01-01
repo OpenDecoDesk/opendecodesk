@@ -433,6 +433,16 @@ are on the shelf for the color and size picked ("N ready to decorate") — what'
 aside. It's only a count: nothing is held for the customer. Finished stock ("N in stock") is shown
 instead when there is some.
 
+**In stock only** on the Blanks screen lists just what you have: it hides the sizes with 0 on hand, then the
+colors with no size left, then the blanks with no color left. "In stock" means on hand, so pieces set aside for
+orders count. A size below 0 is listed and marked **below 0**, because it's a mistake to put right. It works with
+the search, the filter beside it and **Show archived**; the search then looks at the listed colors and sizes only. A
+line above the list says how much is hidden, with **Show hidden sizes** to turn it off. Sizes with 0 on hand are worth
+nothing, so without a search the held value is the same with and without it. Archived blanks that still have stock aren't in the list or
+its totals until you tick **Show archived**; the line says how many pieces they hold, and the total says they are left
+out. Year-end inventory value comes from **Inventory & COGS**, which no filter here changes. It's off until you tick it,
+and off again when the page is reloaded.
+
 **Run order's transfer cards** know what's on the shelf too: a line whose transfers were already used, were
 marked received, or are covered by transfer stock is ready to press, and the card says which (or what's
 short). Stock is shared out soonest due first, and the gang sheet counts only what still has to be
@@ -500,6 +510,14 @@ item's stock changes while you are counting (an order was made, a sheet received
 window itself don't do that. Finished stock and supplies refuse an out-of-date count the same way.
 Corrections are audited as "Blank / Transfer stock count corrected". Writing off and correcting need
 full access to Blanks or Transfers, like a plain write-off.
+
+**Counting only what's in stock.** **In stock only** in the count window hides the rows with 0 in the system. It
+changes what is listed and nothing else: a hidden row is never counted or changed, and **Correct all remaining
+differences** says how many are hidden. What you typed stays when you turn it on or off, and a row you typed in, or
+that comes down to 0 while it's on, stays listed. A row below 0 is listed and marked. A line above the list says how
+many are hidden, and how many of those have pieces set aside for orders. Pieces on the shelf that the system has as 0
+are among the hidden ones, so before you finish a year-end count choose **Show hidden sizes** (or **Show hidden
+transfers**) and look at those too. It's off each time the window opens.
 
 **When less is left than orders hold.** A count, a write-off, a void or an edit that leaves fewer blanks
 than are set aside is recorded, and tells you which orders are short. **Blanks to order** lists every

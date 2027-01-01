@@ -18448,8 +18448,19 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
   const formTyped = () => ["#fsNewQty", "#fsNewCount"].some(q => { const x = ov.querySelector(q); return x && x.value !== ""; });
   const waiting = () => formTyped() || [...typed].some(([k, e]) => { const tr = rowOf(k); return !tr || !k.endsWith("|fsCount") || Number(tr.dataset.onhand) !== wholeNumber_(e.v); });
   const rowOf = (k) => [...ov.querySelectorAll("#fsBody tr[data-size]")].find(tr => k.startsWith(tr.dataset.size + "|" + tr.dataset.variant + "|"));
-  // A row's stock moved by delta with this save. A count typed since is against the stock as it is after it.
-  const shift = (tr, delta) => { const e = typed.get(keyOf(tr.querySelector(".fsCount"))); if (e) e.base += delta; tr.dataset.onhand = Number(tr.dataset.onhand) + delta; };
+  // A row's stock is n after this save, known before the list is read again (and it may not be): what the row shows, a box
+  // nobody typed in and the number a count is checked against all become n. counted: the save was a count of this row, so one
+  // typed since is against n. After anything else (pieces made) nobody knows whether a count typed before had them in it:
+  // it keeps the number it was typed against, and the row asks to count again.
+  const nowHas = (tr, n, counted) => {
+    const box = tr.querySelector(".fsCount"), e = typed.get(keyOf(box)), was = Number(tr.dataset.onhand);
+    if (e && counted && e.base === was) e.base = n;
+    tr.dataset.onhand = n;
+    tr.querySelector(".fsOnHand").textContent = n; tr.querySelector(".fsFree").textContent = n - Number(tr.dataset.aside);
+    if (!e && box.value !== "") box.value = n;
+    note(box);
+  };
+  let old = false;   // the last read failed: the list may be out of date, so it is read again before a count is corrected
   const recorded = (key, n) => { const e = typed.get(key); if (e && wholeNumber_(e.v) === n) typed.delete(key); };
   // One save at a time; the window closes once its request is answered (writing). After one that failed the list is read too:
   // it may have been recorded and only the answer lost. maybe(): what to make of that, once the list is in.
@@ -18471,11 +18482,13 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
     try {
       [d, mv] = await Promise.all([hoopApi_({ action: "getReadyToShip", org: orgId, productId }), hoopApi_({ action: "getFinishedGoodsMovements", org: orgId, productId })]);
     } catch (e) {
+      old = true;
       if (loads > 1 && ov.querySelector("#fsBody tr[data-size], #fsNew")) err.textContent = `The list couldn't be read again (${e.message}), so the numbers on hand may be out of date.`;
       else ov.querySelector("#fsBody").innerHTML = `<div style="color:#b03a2e;">${escapeHtml(e.message)}</div>`;
       return;
     }
     const f = d.finished;
+    old = false;
     if (!f) { ov.querySelector("#fsBody").textContent = "Product not found."; return; }
     // One row per size — and, for a product with choices, per combination (migrations/0080): data-variant is its key.
     const rowHtml = (r, comboLabel) => {
@@ -18483,12 +18496,12 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
       const made = r.blank
         ? `<div>${escapeHtml(r.blank.name)}${r.blank.color ? " · " + escapeHtml(r.blank.color) : ""}${r.blank.size && r.blank.size !== "OSFA" ? " · " + escapeHtml(r.blank.size) : ""}</div><div style="color:#6b6b6b;font-size:11px;" title="Blanks on hand less what's set aside for orders">${r.blank.free} ready to decorate · ${money(r.blank.avgCost)} each</div>`
         : `<span style="color:#b03a2e;font-size:12px;">Not linked to a blank</span>`;
-      return `<tr data-size="${escapeHtml(r.size)}" data-variant="${escapeHtml(r.variant || "")}" data-onhand="${Number(r.onHand)}">
+      return `<tr data-size="${escapeHtml(r.size)}" data-variant="${escapeHtml(r.variant || "")}" data-onhand="${Number(r.onHand)}" data-aside="${Number(r.setAside) || 0}">
         ${f.configurable ? `<td style="${td}">${escapeHtml(comboLabel || "")}</td>` : ""}
         <td style="${td}font-weight:600;">${escapeHtml(label)}</td>
-        <td style="${td}${num}">${r.onHand}</td>
+        <td class="fsOnHand" style="${td}${num}">${r.onHand}</td>
         <td style="${td}${num}" ${r.setAside ? `title="Set aside for ${escapeHtml(r.setAsideOrders.join(", "))}"` : ""}>${r.setAside || "—"}${r.setAside ? `<div style="font-size:10px;color:#6b6b6b;">${escapeHtml(r.setAsideOrders.join(", "))}</div>` : ""}</td>
-        <td style="${td}${num}font-weight:600;">${r.available}</td>
+        <td class="fsFree" style="${td}${num}font-weight:600;">${r.available}</td>
         <td style="${td}${num}">${money(r.avgCost)}</td>
         <td style="${td}${num}">${money(r.value)}</td>
         <td style="${td}">${made}</td>
@@ -18532,21 +18545,28 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
       await save(async () => {
         const r = await hoopApi_({ action: "makeForStock", org: orgId, productId, size: tr.dataset.size, qty, occurredAt: at, ...comboOf(tr) });
         showToast(madeForStockMsg_(qty, r, money));
-        recorded(keyOf(box), qty); shift(tr, qty);
+        recorded(keyOf(box), qty); nowHas(tr, Number(tr.dataset.onhand) + qty);
         if (wholeNumber_(box.value) === qty) box.value = "";
       });
     });
     ov.querySelectorAll("#fsBody tbody .fsCorrect").forEach(btn => btn.onclick = async () => {
       if (busy()) return;
-      const tr = btn.closest("tr"), box = tr.querySelector(".fsCount"), key = keyOf(box), quantity = wholeNumber_(box.value), base = Number(tr.dataset.onhand);
-      type(box);   // also when it is the number shown: counted again
+      if (old) {
+        await save(async () => {});
+        if (ov.isConnected) err.textContent = old ? err.textContent + " Nothing was corrected." : "The list was out of date, so it was read again. Check the number, then choose Correct count once more.";
+        return;
+      }
+      const tr = btn.closest("tr"), box = tr.querySelector(".fsCount"), key = keyOf(box), quantity = wholeNumber_(box.value), base = Number(tr.dataset.onhand), e = typed.get(key);
+      // Typed when there was another number: the button doesn't make it a count of this one. Typing does, the same number too.
+      if (e && e.base !== base) { err.textContent = `The stock changed after you typed ${e.v}. Count this one again and type the number, then choose Correct count.`; box.focus(); return; }
+      if (!e) type(box);   // the number shown, pressed on: counted again
       if (!(quantity >= 0)) { err.textContent = "Enter the count on hand: a whole number, 0 or more."; return; }
       const at = await askWhen_(`Correct the count to ${quantity}?`, { whenLabel: "When was it counted?" });
       if (!at) return;
       await save(async () => {
         const r = await hoopApi_({ action: "setReadyToShipQty", org: orgId, productId, size: tr.dataset.size, quantity, onHand: base, at, ...comboOf(tr) });
         showToast(r.delta ? "Count corrected." : "No change.");
-        recorded(key, quantity); shift(tr, quantity - base);
+        recorded(key, quantity); nowHas(tr, quantity, true);
       }, () => {   // no answer, and the system has the number that was sent: a newer one is against that
         const now = rowOf(key), e = typed.get(key);
         if (!now || Number(now.dataset.onhand) !== quantity) return false;
@@ -22796,7 +22816,7 @@ function showStockCount_(kind, onDone){
   function rowHtml(r){
     return `<tr data-sc="${escapeHtml(r.key)}">
       <td style="${td}${isB ? "padding-left:20px;" : ""}"><div style="font-weight:${isB ? 400 : 600};">${escapeHtml(r.label)}</div>${r.sub ? `<div style="font-size:11px;color:#6b6b6b;">${escapeHtml(r.sub)}</div>` : ""}<div class="sc-note" style="font-size:11px;">${noteHtml(r)}</div></td>
-      <td style="${td}text-align:right;">${r.onHand}${r.onHand < 0 && inStockOnly() ? `<div class="sc-below" style="font-size:11px;color:#b03a2e;">Below 0: count it</div>` : ""}${r.held ? `<div style="font-size:11px;color:#6b6b6b;">${r.held} set aside</div>` : ""}</td>
+      <td style="${td}text-align:right;"><span class="sc-sys">${r.onHand}</span>${r.onHand < 0 && inStockOnly() ? `<div class="sc-below" style="font-size:11px;color:#b03a2e;">Below 0: count it</div>` : ""}${r.held ? `<div style="font-size:11px;color:#6b6b6b;">${r.held} set aside</div>` : ""}</td>
       <td style="${td}text-align:right;"><input type="number" min="0" step="1" class="sc-count" id="sc_${escapeHtml(r.key.replace(/[^A-Za-z0-9_-]/g, "_"))}" data-key="${escapeHtml(r.key)}" value="${slips.has(r.key) ? escapeHtml(slips.get(r.key)) : stale(r) ? "" : counted(r)}" aria-label="Counted" style="width:72px;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;text-align:right;"></td>
       <td class="sc-diff" style="${td}text-align:right;">${diffHtml(r)}</td>
       <td class="sc-act" style="${td}text-align:right;">${actHtml(r)}</td></tr>`;
@@ -22866,13 +22886,19 @@ function showStockCount_(kind, onDone){
     kept.add(r.key);   // emptied to type again: still not a row to hide
     // Something typed that isn't a count (2.5, or a number still being typed) is said, never rounded.
     if (Number.isNaN(n) && (v !== "" || (inp.validity && inp.validity.badInput))) { failedMsg.set(r.key, "Type a whole number, 0 or more."); slips.set(r.key, v); } else { failedMsg.delete(r.key); slips.delete(r.key); }
-    const tr = inp.closest("tr");
+    showRow(r);
+    summary();
+  });
+  // One row as it is now, all but its box. Also when a save has changed its stock, before the list is read again: what is
+  // typed next is against the number the row shows.
+  function showRow(r){
+    const tr = ov.querySelector(`#scTable tr[data-sc="${attrSel_(r.key)}"]`); if (!tr) return;
+    tr.querySelector(".sc-sys").textContent = r.onHand;
     tr.querySelector(".sc-diff").innerHTML = diffHtml(r);
     tr.querySelector(".sc-act").innerHTML = actHtml(r);
     tr.querySelector(".sc-note").innerHTML = noteHtml(r);
     adminApplyPerms_(tr);
-    summary();
-  });
+  }
   ov.querySelector("#scSearch").addEventListener("input", () => draw());
   ov.querySelector("#scDiffOnly").addEventListener("change", () => draw());
   ov.querySelector("#scInStock").addEventListener("change", () => { kept = new Set(rows.filter(r => inStock_(r.onHand)).map(r => r.key)); draw(); });
@@ -22895,6 +22921,7 @@ function showStockCount_(kind, onDone){
     else if (c && a.count) counts.delete(a.key);   // a count that was recorded is done with: the row shows the stock on record
     else if (c) c.base += delta;
     kept.add(a.key);
+    const r = rows.find(x => x.key === a.key); if (r) showRow(r);
   }
   // The save is answered, or won't be: the window may close, and the list is read again. settle: as in read. says() is what
   // there is to tell, once the list is in; a window closed meanwhile can't show it, so a trouble is said on the page.

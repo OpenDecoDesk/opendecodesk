@@ -206,6 +206,10 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     await shutAll(); await u.open(); await press(7); ok("…after which each is another delivery", u.stock() === at + 24 && !asked.length && shut());
     await shutAll();
 
+    anew(); at = u.stock(); yes = true; await u.open(); await press(10, "lost"); await press(12, "lost"); await press(12); await shutAll(); await u.open(); await press(12);
+    ok("the refusal's answer lost, then recorded as another delivery: the next one is asked about nothing", u.stock() === at + 34 && shut() && !asked.length && !told.some(t => ALREADY.test(t)));
+    await shutAll();
+
     // Two in doubt and a changed number: it is asked about both, not only the newer one.
     anew(); at = u.stock(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); u.count(5); plan = [u.action, "held", 1]; u.save(); await settled(1);
     d.querySelectorAll(".admin-modal").forEach(x => x.remove()); await u.open(1); u.count(10); plan = [u.action, "lost", 0]; u.save(); await settled(1);
@@ -225,6 +229,13 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     ok("the first one is voided", u.stock() === at);
     await press(12); ok("…then the changed number is recorded without a question", u.stock() === at + 12 && shut() && !asked.length);
     await shutAll();
+  }
+  { // Found under another key than the one sent: that one is settled, and the one sent stays in doubt.
+    anew(); const b = sheet({ total: 77 }); await act({ ...b, requestId: "receive-key-page-1" }); w.__b = JSON.stringify(b);
+    w.eval('for (const [id, lost] of [["receive-key-page-1", []], ["receive-key-page-2", ["something else"]]]) _receiveKeys.push({ kind: "receiveTransferSheet", id, known: false, filed: "", lost: new Set(lost) });');
+    const q = sheets(), r = await w.eval('receiveKeyed_("Receive", JSON.parse(window.__b))'), left = w.eval('JSON.stringify(_receiveKeys.map(k => [k.id, k.known, [...k.lost]]))');
+    ok("found under another key in doubt: that key is done with, the other stays", !!r.already && sheets() === q && left === '[["receive-key-page-2",false,["something else"]]]');
+    anew();
   }
   { const x = await wrong({ averages: false }); ok("the books agree with the stock at the end", !x.length); if (x.length) console.error(x); }
   ended = true;

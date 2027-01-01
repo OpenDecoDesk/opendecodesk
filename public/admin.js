@@ -22690,29 +22690,36 @@ const maybeSaved_ = (e) => !(e.status && e.status < 500) && !noSignIn_(e);
 // button: the one to press again, for an answer that never came.
 const _recordKeys = new Map();
 async function recordOnce_(button, what, body){
-  const is = JSON.stringify(what), k = _recordKeys.get(is) || { id: newRequestId_(), unsure: false };
+  // onWay: presses without an answer yet (a window can be closed while one is). lost: how many answers were lost. filed: an
+  // answer said it is on file.
+  const is = JSON.stringify(what), k = _recordKeys.get(is) || { id: newRequestId_(), onWay: 0, lost: 0, filed: false };
   _recordKeys.set(is, k);
+  const lostBefore = k.lost, forget = () => { if (_recordKeys.get(is) === k) _recordKeys.delete(is); };
+  k.onWay++;
   let d;
   try { d = await adminApi_({ ...body, requestId: k.id }); }
   catch (e) {
+    k.onWay--;
+    if (maybeSaved_(e) && k.filed) { forget(); return { already: {}, said: RECORDED_ALREADY_ + " If this is another one, enter it once more." }; }   // the same change, pressed twice: the other press's answer came
     if (maybeSaved_(e)) {
-      k.unsure = true; e.plain = e.message;
+      k.lost++; e.plain = e.message;
       e.message = `The answer didn't come back${e.plain ? ` (${e.plain})` : ""}, so this may be recorded already. To make sure, choose ${button} again with the same number, without reloading the page: it won't be recorded twice.`;
-    } else if (!k.unsure && _recordKeys.get(is) === k) _recordKeys.delete(is);   // refused, and nothing before it is in doubt
+    } else if (!k.lost && !k.onWay) forget();   // refused, and no other press is in doubt
     throw e;
   }
-  if (_recordKeys.get(is) === k) _recordKeys.delete(is);
+  k.onWay--; k.filed = true;
+  if (k.lost === lostBefore) forget();   // else another press was told meanwhile that the same number again is safe: it stays so
   if (d && d.already) {
-    const a = d.already, asked = String(body.occurredAt || body.at || ""), bare = /^\d{4}-\d{2}-\d{2}$/.test(asked);
-    const day = (v) => bare ? String(v).slice(0, 10) : localDay_(new Date(v));
-    const other = [...(a.at && asked && day(a.at) !== day(asked) ? ["date"] : []), ...(a.differs || [])];
-    d.said = "This was already recorded the first time, so it wasn't recorded again." +
-      (a.at ? ` It's on file for ${bare ? adminDate_(a.at) : adminDateTime_(a.at, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}.` : "") + (a.voided ? " It has been voided since." : "") +
-      (other.length ? ` The ${other.length > 1 ? other.slice(0, -1).join(", ") + " and " + other.at(-1) : other[0]} entered this time ${other.length > 1 ? "weren't" : "wasn't"} saved: to change ${other.length > 1 ? "them" : "it"}, void the entry in History and enter it again.` : "") +
+    const a = d.already, asked = String(body.occurredAt || body.at || ""), bare = /^\d{4}-\d{2}-\d{2}$/.test(asked), day = (v) => localDay_(new Date(v));   // for a bare day the server compares
+    const other = a.voided ? [] : [...(a.at && asked && !bare && day(a.at) !== day(asked) ? ["date"] : []), ...(a.differs || [])], more = other.length > 1;
+    const when = !a.at ? "" : bare ? adminDate_((a.differs || []).includes("date") || a.voided ? a.at : asked) : adminDateTime_(a.at, { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
+    d.said = RECORDED_ALREADY_ + (when ? ` It's on file for ${when}.` : "") + (a.voided ? " It has been voided since." : "") +
+      (other.length ? ` The ${more ? other.slice(0, -1).join(", ") + " and " + other.at(-1) : other[0]} entered this time ${more ? "weren't" : "wasn't"} saved: to change ${more ? "them" : "it"}, the entry has to be voided in History and entered again.` : "") +
       " If this is another one, enter it once more.";
   }
   return d;
 }
+const RECORDED_ALREADY_ = "This was already recorded the first time, so it wasn't recorded again.";
 // A finished piece's combination, by its row's key or as the new-combination form says it: the same pieces give the same
 // key, so what was made from the form is known again from its new row. db.js's stockVariantKey builds the same string.
 function stockComboKey_(c){
@@ -32407,7 +32414,7 @@ async function renderTransfers(app){
     });
     if (!got) return;
     try {
-      const d = await recordOnce_("Write off…", ["writeOffTransfers", t.id, got.qty], { action: "writeOffTransfers", transferId: t.id, qty: got.qty, note: got.note, occurredAt: got.at });
+      const d = await recordOnce_("Write off", ["writeOffTransfers", t.id, got.qty], { action: "writeOffTransfers", transferId: t.id, qty: got.qty, note: got.note, occurredAt: got.at });
       showToast(d.already ? d.said : "Written off.", !!d.already); await load();
     } catch (e) { showToast(maybeSaved_(e) ? e.message : "Couldn't write off the transfers: " + e.message, true); if (maybeSaved_(e)) await load(); }
   };

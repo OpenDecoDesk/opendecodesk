@@ -22698,17 +22698,6 @@ async function stockVariantFor_(db, orgId, p, size, { color, picks, variant }, s
   } catch (e) { if (strict || !e.userFacing) throw e; }
   return v;
 }
-// What is made, as the request key names it: its stock size and combination. The same pieces, asked for by color and
-// graphics (the new-combination form) or by the key of their own row, are the same.
-export async function madeForStockKey(db, { orgId, productId, size, color, picks, variant }) {
-  const p = await stockProduct_(db, orgId, productId);
-  if (!p) return ["", ""];
-  const sz = stockSize_(p.pricingMode, size);
-  if (!Number(p.configurable)) return [sz, ""];
-  if (!Array.isArray(picks) && !color) return [sz, String(variant || "")];
-  try { return [sz, (await stockCombination_(db, orgId, p, sz, color, picks || [])).key]; }
-  catch (e) { if (!e.userFacing) throw e; return [sz, stockVariantKey(color, picks)]; }   // not offered any more
-}
 // `audit(result)`: the audit entry, from what is answered.
 export const makeForStock = (db, what) => takeStockTurn_(db, (seen) => makeForStockOnce_(db, what, seen));
 // `requestKey` (migrations/0158): made once under it; the same request again answers { already }. Two of them at the same

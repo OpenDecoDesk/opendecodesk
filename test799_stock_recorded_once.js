@@ -134,6 +134,12 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     ok("another cost or note is named", cost.differs.join() === "cost" && both.differs.sort().join() === "cost,note");
     ok("…and a role that isn't shown costs is told nothing about one", hidden.differs.length === 0);
     ok("another reason for a write-off is named", (await said(off, { reason: "damaged" })).differs.join() === "reason");
+    {
+      const requestId = "window-key-file-" + ++id; await act({ ...receive, requestId });
+      const i = one("SELECT max(id) i FROM supply_movements").i; await act({ action: "voidSupplyMovement", id: i, movementId: i });
+      const was = (await act({ ...receive, requestId })).body.already;
+      ok("voided since (which adds to its note): nothing is said to differ", was.voided === true && was.differs.length === 0);
+    }
     const sizes = await Promise.all([["A", "B:C"], ["A:B", "C"]].map(async ([color, size]) => { d1._raw.run("INSERT INTO blank_sizes (blankId, color, size, quantity, purchasePriceCents) VALUES (?, ?, ?, 5, 400)", [cap, color, size]); return { ...off, color, size, requestId: "window-key-colon" }; }));
     const one1 = await act(sizes[0]), one2 = await act(sizes[1]);
     ok("a color and size with a colon in them aren't taken for another pair", one1.status === 200 && one2.status === 200 && !one2.body.already);
@@ -214,7 +220,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     $("supMCancel").click(); await wait(() => !$("supMQty")); clear();
     d.querySelector('[data-sup="receive"]').click(); await wait(() => $("supMQty")); put($("supMCost"), "12.34");
     await supply("receive", 1)(7);
-    ok("the window closed and opened again, with a cost this time: still recorded once, and it says the cost wasn't saved", stock.film() === at + 7 && ALREADY.test(toasts()) && /The cost entered this time wasn't saved: to change it, void the entry in History and enter it again/.test(toasts()));
+    ok("the window closed and opened again, with a cost this time: still recorded once, and it says the cost wasn't saved", stock.film() === at + 7 && ALREADY.test(toasts()) && /The cost entered this time wasn't saved: to change it, the entry has to be voided in History and entered again/.test(toasts()));
     clear();
   }
 
@@ -268,6 +274,18 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     const requestId = "window-key-combo", a = await act({ action: "makeForStock", productId: "p1", size: "", qty: 2, color: "Navy", picks: [back], requestId });
     const b = await act({ action: "makeForStock", productId: "p1", size: "", qty: 2, variant: db.stockVariantKey("Navy", [back]), requestId });
     ok("the API as well: by color and graphics, then by the row's key", a.status === 200 && !a.body.already && !!b.body.already && n1() === 15);
+    // The graphic gets ink colors, or loses them, between the two presses.
+    for (const [how, from, to] of [["gets ink colors", "[]", '["Gold","White"]'], ["loses its ink colors", '["Gold","White"]', "[]"]]) {
+      const ink = (v) => d1._raw.run("UPDATE graphics SET inkColorsJson = ? WHERE id = ?", [v, mark]);
+      clear(); $("fsClose").click(); await wait(() => !d.querySelector(".admin-modal")); ink(from);
+      w.showStockModal("club", "p1", "Cap", "", null); await wait(() => $("fsNewMake")); await rest();
+      const at = n1(), press = async () => { const n = reads(); $("fsNewMake").click(); await wait(() => reads() > n); await rest(); };
+      $("fsNewColor").value = "Navy"; fire($("fsNewColor"), "change");
+      const sel = d.querySelector('.fsNewLoc[data-loc="back"]'); sel.value = String(mark); fire(sel, "change"); put($("fsNewQty"), 4);
+      next("makeForStock", "lost"); await press(); ink(to); clear(); await press();
+      ok(`its graphic ${how} between the presses: still made once`, n1() === at + 4 && ALREADY.test(toasts() + $("fsErr").textContent));
+    }
+    d1._raw.run("UPDATE graphics SET inkColorsJson = '[]' WHERE id = ?", [mark]);
     clear(); $("fsClose").click(); await wait(() => !d.querySelector(".admin-modal"));
   }
 
@@ -280,10 +298,57 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   await story("Write off stock (a blank)", "writeOffBlanks", stock.blanks, -1, writeOff, () => $("woError") ? $("woError").textContent : "");
   if ($("woCancel")) { $("woCancel").click(); await wait(() => !$("woQty")); }
 
+  {
+    // Its day is the business's, however far ahead of UTC that is.
+    await db.setLocaleSettings(d1, { timeZone: "Pacific/Auckland" }); w.eval('adminTimeZone = "Pacific/Auckland"');
+    const off = async () => { if (!$("woQty")) { w.showWriteOffModal_(await theBlank(), () => {}); await wait(() => $("woQty")); } $("woDate").value = "2026-10-15"; await writeOff(2); };
+    clear(); next("writeOffBlanks", "lost"); await off(); clear(); await off();
+    ok("the same day pressed again in a shop 13 hours ahead: that day, and nothing was entered differently", /It's on file for 10\/15\/2026\./.test(toasts()) && !/entered this time/.test(toasts()));
+    clear(); next("writeOffBlanks", "lost"); await off(); clear();
+    w.showWriteOffModal_(await theBlank(), () => {}); await wait(() => $("woQty")); $("woDate").value = "2026-10-16"; await writeOff(2);
+    ok("…and another day is named as not saved", /It's on file for 10\/15\/2026\. The date entered this time wasn't saved/.test(toasts()));
+    await db.setLocaleSettings(d1, { timeZone: "UTC" }); w.eval('adminTimeZone = "UTC"');
+  }
+
   await w.renderTransfers($("app"));
   await wait(() => typeof w.transferWriteOff_ === "function");
   const writeOffT = async (v) => { w.transferWriteOff_(crest); await wait(() => $("twQty")); put($("twQty"), v); $("twOk").click(); await wait(() => !$("twQty")); await rest(); };
   await story("Write off (a transfer)", "writeOffTransfers", stock.transfers, -1, writeOffT, toasts);
+
+  console.log("=== Two presses on their way at once ===");
+  {
+    // The window closes at once, so it can be pressed again while the first is on its way. hold(): the next write-off waits
+    // for its answer until letGo("ok" or "lost"), though it reaches the server at once.
+    const hold = () => { let letGo; const how = new Promise(r => { letGo = r; }); w.fetch = async (url, init) => {
+      if (!init || JSON.parse(init.body).action !== "writeOffTransfers") return real(url, init);
+      w.fetch = real;
+      const answer = await real(url, init), h = await how;
+      return h === "ok" ? answer : offline();
+    }; return letGo; };
+    const press = async (held = 0) => { w.transferWriteOff_(crest); await wait(() => $("twQty")); put($("twQty"), 3); $("twOk").click(); await wait(() => !$("twQty")); await settled(held); };
+    const now = stock.transfers, log = () => audits("transfer.writeoff"), PROMISE = /it won't be recorded twice/;
+    let at = now(), n = log(), letGo = hold();
+    clear(); await press(1); await press(1);
+    ok("the second is answered first: already recorded", now() === at - 3 && ALREADY.test(toasts()));
+    clear(); letGo("lost"); await settled();
+    ok("…then the first's answer is lost: it is known to be recorded, so nothing is promised", ALREADY.test(toasts()) && !PROMISE.test(toasts()) && now() === at - 3 && log() === n + 1);
+    clear(); await press();
+    ok("…and three more, as it says, are three more", now() === at - 6 && !ALREADY.test(toasts()));
+
+    at = now(); n = log(); letGo = hold();
+    clear(); await press(1); next("writeOffTransfers", "lost"); await press(1);
+    ok("the second's answer is lost while the first is on its way: pressing again is promised to be safe", PROMISE.test(toasts()) && now() === at - 3);
+    clear(); letGo("ok"); await settled(); await press();
+    ok("…the first is answered, and the promise holds", now() === at - 3 && ALREADY.test(toasts()) && log() === n + 1);
+
+    at = now(); n = log(); letGo = hold();
+    clear(); await press(1);
+    w.fetch = async (url, init) => { if (!init || JSON.parse(init.body).action !== "writeOffTransfers") return real(url, init); w.fetch = real; return { ok: false, status: 409, json: async () => ({ status: "error", message: "Not now" }) }; };
+    await press(1); letGo("lost"); await settled();
+    clear(); await press();
+    ok("the second refused while the first is on its way, and the first's answer lost: the next is still the same one", now() === at - 3 && ALREADY.test(toasts()) && log() === n + 1);
+    clear();
+  }
 
   console.log("=== Count stock: its own Write off… ===");
   for (const [kind, action, now, key] of [["blanks", "writeOffBlanks", stock.blanks, `${cap}|Navy|M`], ["transfers", "writeOffTransfers", stock.transfers, String(crest)]]) {

@@ -18349,7 +18349,7 @@ function stockNewComboHtml_(f) {
       <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="fsNewCorrect" data-need="inventory.blanks:full">Enter count</button>
     </div></div>`;
 }
-function wireStockNewCombo_(ov, f, { orgId, productId, err, money, save, busy }) {
+function wireStockNewCombo_(ov, f, { orgId, productId, err, money, save, busy, readFirst }) {
   const box = ov.querySelector("#fsNew"); if (!box) return;
   const o = f.options || { colors: [], sizes: [], locations: [], blocked: [] };
   const $ = (q) => box.querySelector(q);
@@ -18405,6 +18405,7 @@ function wireStockNewCombo_(ov, f, { orgId, productId, err, money, save, busy })
     if (busy()) return;
     const quantity = wholeNumber_($("#fsNewCount").value);
     if (!(quantity >= 0)) { err.textContent = "Enter the count on hand: a whole number, 0 or more."; return; }
+    if (await readFirst("Enter count")) return;
     const at = await askWhen_(`Set the count to ${quantity}?`, { whenLabel: "When was it counted?" });
     if (!at) return;
     const done = sending("#fsNewCount");
@@ -18457,10 +18458,16 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
     if (e && counted && e.base === was) e.base = n;
     tr.dataset.onhand = n;
     tr.querySelector(".fsOnHand").textContent = n; tr.querySelector(".fsFree").textContent = n - Number(tr.dataset.aside);
-    if (!e && box.value !== "") box.value = n;
+    if (box.value !== "" && (!e || box.value !== e.v)) box.value = n;
     note(box);
   };
   let old = false;   // the last read failed: the list may be out of date, so it is read again before a count is corrected
+  const readFirst = async (button) => {
+    if (!old) return false;
+    await save(async () => {});
+    if (ov.isConnected) err.textContent = old ? err.textContent + " Nothing was corrected." : `The list was out of date, so it was read again. Check the number, then choose ${button} once more.`;
+    return true;
+  };
   const recorded = (key, n) => { const e = typed.get(key); if (e && wholeNumber_(e.v) === n) typed.delete(key); };
   // One save at a time; the window closes once its request is answered (writing). After one that failed the list is read too:
   // it may have been recorded and only the answer lost. maybe(): what to make of that, once the list is in.
@@ -18530,7 +18537,8 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
     body.querySelectorAll("tr[data-size] input").forEach(i => {
       const e = typed.get(keyOf(i)), now = i.closest("tr").dataset.onhand, count = i.classList.contains("fsCount");
       if (e && (!count || String(e.base) === now)) { if (i.value !== e.v) i.value = e.v; }
-      else if (!e && i.value !== "" && i.value !== (count ? now : "")) i.value = count ? now : "";
+      // Not typed, or typed against another number and not in this box any more: the stock there is.
+      else if (i.value !== "" && !(e && i.value === e.v) && i.value !== (count ? now : "")) i.value = count ? now : "";
       if (count) note(i);
     });
     // The combination a row or the new-combination form is about.
@@ -18551,15 +18559,10 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
     });
     ov.querySelectorAll("#fsBody tbody .fsCorrect").forEach(btn => btn.onclick = async () => {
       if (busy()) return;
-      if (old) {
-        await save(async () => {});
-        if (ov.isConnected) err.textContent = old ? err.textContent + " Nothing was corrected." : "The list was out of date, so it was read again. Check the number, then choose Correct count once more.";
-        return;
-      }
+      if (await readFirst("Correct count")) return;
       const tr = btn.closest("tr"), box = tr.querySelector(".fsCount"), key = keyOf(box), quantity = wholeNumber_(box.value), base = Number(tr.dataset.onhand), e = typed.get(key);
       // Typed when there was another number: the button doesn't make it a count of this one. Typing does, the same number too.
       if (e && e.base !== base) { err.textContent = `The stock changed after you typed ${e.v}. Count this one again and type the number, then choose Correct count.`; box.focus(); return; }
-      if (!e) type(box);   // the number shown, pressed on: counted again
       if (!(quantity >= 0)) { err.textContent = "Enter the count on hand: a whole number, 0 or more."; return; }
       const at = await askWhen_(`Correct the count to ${quantity}?`, { whenLabel: "When was it counted?" });
       if (!at) return;
@@ -18567,14 +18570,14 @@ async function showStockModal(orgId, productId, productName, pricingMode, sizePr
         const r = await hoopApi_({ action: "setReadyToShipQty", org: orgId, productId, size: tr.dataset.size, quantity, onHand: base, at, ...comboOf(tr) });
         showToast(r.delta ? "Count corrected." : "No change.");
         recorded(key, quantity); nowHas(tr, quantity, true);
-      }, () => {   // no answer, and the system has the number that was sent: a newer one is against that
-        const now = rowOf(key), e = typed.get(key);
+      }, () => {   // no answer, and the system has the number that was sent. It may have it for another reason: a newer one is typed again
+        const now = rowOf(key);
         if (!now || Number(now.dataset.onhand) !== quantity) return false;
-        recorded(key, quantity); if (e && e.base === base) e.base = quantity;
+        recorded(key, quantity);
         return true;
       });
     });
-    if (f.configurable) wireStockNewCombo_(ov, f, { orgId, productId, err, money, save, busy });
+    if (f.configurable) wireStockNewCombo_(ov, f, { orgId, productId, err, money, save, busy, readFirst });
     if (!waiting()) markClean();   // drawn from the answer, and nothing typed is waiting
     const list = mv.movements || [], canVoid = adminCan_("inventory.blanks", "full");
     ov.querySelector("#fsHistory").innerHTML = list.length ? `<table style="width:100%;border-collapse:collapse;color:#1a1a1a;">${list.map(m => `
@@ -22923,6 +22926,13 @@ function showStockCount_(kind, onDone){
     kept.add(a.key);
     const r = rows.find(x => x.key === a.key); if (r) showRow(r);
   }
+  // The answer never came, and the list shows the stock this save would have left. It may also be there for another reason, so
+  // a number that isn't the stock keeps what it was typed against: its row asks to count again.
+  function foundSo(a, now){
+    const c = counts.get(a.key);
+    if (c && c.n === now) counts.delete(a.key);
+    kept.add(a.key);
+  }
   // The save is answered, or won't be: the window may close, and the list is read again. settle: as in read. says() is what
   // there is to tell, once the list is in; a window closed meanwhile can't show it, so a trouble is said on the page.
   // signIn: nobody signed in again, so nothing was sent, and the list can't be read either.
@@ -22951,7 +22961,7 @@ function showStockCount_(kind, onDone){
     const at = when(); if (!at || busy()) return;
     const big = list.length > COUNT_ROWS_GROUP_, short = [], flash = [];
     begin(list, big ? `Correcting… 0 of ${list.length} rows done` : "Saving…");
-    let n = 0, bad = 0, sent = 0, stopped = "", unsure = [], found = 0, signIn = false;
+    let n = 0, bad = 0, sent = 0, stopped = "", unsure = [], unknown = 0, found = 0, signIn = false;
     const turn = new Set();   // the rows that were sent
     const done = (a) => { recorded(a, a.n - a.base, `${a.n} was saved.`); if (!since.has(a.key)) flash.push(a.key); };
     for (let i = 0; i < list.length; i += COUNT_ROWS_GROUP_) {
@@ -22974,12 +22984,17 @@ function showStockCount_(kind, onDone){
     }
     if (!stopped || sent) showToast(bad ? `${n} corrected; ${bad} couldn't be — see the rows marked in red.` : `${n} ${n === 1 ? "count" : "counts"} corrected.`, !!bad);
     await end((fresh) => {
-      if (fresh) for (const a of unsure) { const r = rows.find(x => x.key === a.key); if (r && r.onHand === a.n) { done(a); found++; } }
+      // Still the number before: it wasn't recorded. Another number, or a list that can't be read: nobody can tell.
+      for (const a of unsure) {
+        const r = fresh && rows.find(x => x.key === a.key);
+        if (r && r.onHand === a.n) { foundSo(a, r.onHand); flash.push(a.key); found++; } else if (!r || r.onHand !== a.base) unknown++;
+      }
     }, () => {
       const skipped = (rows) => rows.filter(a => !turn.has(a.key) && typedSince(a)).length, left = skipped(list), rest = list.length - sent - found;
       return [
         !stopped ? "" : found && rest === skipped(list.slice(sent)) ? `The answer didn't come back (${stopped}), but the system now has ${found === 1 ? "the number you counted" : "the numbers you counted"}.`
           : !sent && !found ? stopped
+          : unknown ? `It stopped after ${sent + found} of ${list.length} rows (${stopped}). ${countOf_(unknown, "row")} may have been corrected or not: the answer didn't come back. ${rest > unknown ? `The other ${rest - unknown} ${rest - unknown === 1 ? "was" : "were"} not. ` : ""}Check the numbers, then choose Correct all remaining differences again.`
           : `It stopped after ${sent + found} of ${list.length} rows (${stopped}) — the other ${rest} were not corrected. Choose Correct all remaining differences again.`,
         left ? `${countOf_(left, "row")} ${left === 1 ? "was" : "were"} changed before ${left === 1 ? "it was" : "they were"} sent, so ${left === 1 ? "it isn't" : "they aren't"} corrected yet.` : "",
         ...short];
@@ -23025,7 +23040,7 @@ function showStockCount_(kind, onDone){
     let says = failed ? failed.message : (d && d.shortMessage) || "";
     await end((fresh) => {
       const now = fresh && failed && maybeSaved_(failed) && rows.find(x => x.key === a.key);
-      if (now && now.onHand === a.base - got.qty) { done(); says = `The answer didn't come back (${failed.message}), but the system now has ${got.qty} fewer. History shows whether they were written off.`; }
+      if (now && now.onHand === a.base - got.qty) { foundSo(a, now.onHand); says = `The answer didn't come back (${failed.message}), but the system now has ${got.qty} fewer. History shows whether they were written off.`; }
       // Done with only when the list shows it settled: unlike a correction, a write-off goes through whatever the stock was.
       const c = counts.get(a.key), row = rows.find(x => x.key === a.key);
       if (fresh && c && row && c.n === row.onHand && c.base === row.onHand) counts.delete(a.key);

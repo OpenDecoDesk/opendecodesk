@@ -93,7 +93,10 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("…and can be saved", qty("S") === 8);
   type("S", 3);
   await save("S", "lost", async () => { type("S", 6); });
-  ok("recorded but never answered: the page finds the 3 on record, and 6 is a difference of +3 from it", qty("S") === 3 && box("S").value === "6" && /\+3/.test(diff("S")));
+  ok("recorded but never answered: the page finds the 3, and the 6 typed since has to be typed again, because nobody knows whether the 3 is that count", qty("S") === 3 && /You typed 6 when there were 8 in the system\. It's 3 now: count this one again/.test(text("S")) &&
+    !/was saved/.test(text("S")) && !row("S").querySelector('[data-sc-act="correct"]') && /the system now has the number you counted/.test($("scErr").textContent));
+  type("S", 6);
+  ok("…typed again, it is a difference of +3", /\+3/.test(diff("S")));
   await correct("S");
   ok("…saved once, not twice", qty("S") === 6 && moves("S") === "-6,5,-1,-5,3");
   type("S", 2);
@@ -101,7 +104,12 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("the same with nothing typed since: it isn't asked for again", qty("S") === 2 && diff("S") === "0" && !/count this one again/.test(text("S")) && /the system now has the number you counted/.test($("scErr").textContent));
   type("S", 1);
   await save("S", "cut", async () => { type("S", 2); });
-  ok("an answer cut off halfway is a lost one too: 1 is on record, and 2 is a difference of +1 from it", qty("S") === 1 && box("S").value === "2" && /\+1/.test(diff("S")) && /the system now has the number you counted/.test($("scErr").textContent));
+  ok("an answer cut off halfway is a lost one too", qty("S") === 1 && /You typed 2 when there were 2 in the system\. It's 1 now: count this one again/.test(text("S")) && /the system now has the number you counted/.test($("scErr").textContent));
+  type("S", 2); await correct("S");
+  // It never got there, and somebody else's change made it the very same number.
+  type("S", 4);
+  await save("S", "down", async () => { type("S", 1); await act({ action: "receiveBlanks", blankId: cap, lines: [{ color: "Navy", size: "S", qty: 2, unitCost: 4 }] }); });
+  ok("a count that never arrived, and the same number there for another reason: the one typed since isn't offered against it", qty("S") === 4 && /You typed 1 when there were 2 in the system\. It's 4 now: count this one again/.test(text("S")) && !/was saved/.test(text("S")) && !row("S").querySelector('[data-sc-act="correct"]'));
   type("S", 2); await correct("S");
   // Offline: the list can't be read again either.
   type("S", 5);
@@ -255,6 +263,16 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("…and it says how many", /2 rows were changed before they were sent/.test($("scErr").textContent));
   const ng2 = lists(); $("scAll").click(); await idle(ng2);
   ok("…Correct all again settles them", zq(5) === 6 && zq(120) === 7 && zq(121) === 10);
+  // The first 100 are recorded and the answer is lost, and more of one of them comes in before the list is read.
+  for (let i = 0; i < 130; i++) zt(i, 8);
+  const gl = hold("countBlankStock", "lost"), nl = lists();
+  $("scAll").click(); await wait(() => gl.there);
+  await act({ action: "receiveBlanks", blankId: big, lines: [{ color: "Navy", size: "Z003", qty: 5, unitCost: 4 }] });
+  gl.go(); await idle(nl);
+  ok("a group whose answer is lost: a row with another number by now isn't said to be corrected, nor not to be", zq(3) === 13 && zq(4) === 8 && zq(110) === 9 &&
+    /stopped after 99 of 130 rows/.test($("scErr").textContent) && /1 row may have been corrected or not: the answer didn't come back\. The other 30 were not\./.test($("scErr").textContent) && /count this one again/.test(zk(3).textContent));
+  const nl2 = lists(); $("scAll").click(); await idle(nl2);
+  ok("…Correct all again does the rest, and leaves that one to be counted", zq(3) === 13 && zq(110) === 8 && zq(129) === 8 && /count this one again/.test(zk(3).textContent));
   await shut();
 
   console.log("=== Count stock: transfers ===");
@@ -266,7 +284,8 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   await save(crest, "late", async () => { type(crest, 9); }, "countTransferStock");
   ok("the same for a transfer: 4 on record, 9 kept as a difference", tq() === 4 && box(crest).value === "9" && /\+5/.test(diff(crest)));
   await save(crest, "lost", async () => { type(crest, 8); }, "countTransferStock");
-  ok("…and when the answer is lost", tq() === 9 && box(crest).value === "8" && /−1/.test(diff(crest)));
+  ok("…and when the answer is lost: to be typed again", tq() === 9 && /You typed 8 when there were 4 in the system\. It's 9 now: count this one again/.test(text(crest)));
+  type(crest, 8);
   await correct(crest);
   ok("…saved once each", tq() === 8 && d1.q("SELECT qtyDelta q FROM transfer_movements WHERE kind = 'adjust' AND transferId = ? ORDER BY id", Number(crest)).map(r => r.q).join() === "-6,5,-1");
   await shut();
@@ -292,8 +311,9 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("…then saved", shelf() === 9 && fs1().value === "9" && !/isn't saved yet/.test(fsRow()));
   fsType(".fsCount", 5); fsType(".fsMakeQty", 3);
   await fsSave("lost", async () => { fsType(".fsCount", 6); });
-  ok("…an answer that never comes: nothing typed is lost, the one to make neither", shelf() === 5 && d.querySelector("#fsBody .fsMakeQty").value === "3" && (fs1().value === "6" || /You typed 6/.test(fsRow())) && /didn't come back \(Failed to fetch\), but the system now has/.test($("fsErr").textContent));
-  ok("…and what was typed is against what is on record now", fs1().value === "6" && /The 6 typed here isn't saved yet/.test(fsRow()));
+  ok("…an answer that never comes: nothing typed is lost, the one to make neither", shelf() === 5 && d.querySelector("#fsBody .fsMakeQty").value === "3" && /You typed 6 when there were 9\. It's 5 now: count this one again/.test(fsRow()) && /didn't come back \(Failed to fetch\), but the system now has/.test($("fsErr").textContent));
+  fsType(".fsCount", 6);
+  ok("…typed again, it is against what is on record now", fs1().value === "6" && /The 6 typed here isn't saved yet/.test(fsRow()));
   await fsSave("late", async () => { fsType(".fsCount", 5); });
   ok("…typed back to the number shown before the save: kept, and said", shelf() === 6 && fs1().value === "5" && /The 5 typed here isn't saved yet/.test(fsRow()));
   asked = ""; answer((t) => { asked = t; return false; });
@@ -343,6 +363,21 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("a count typed before pieces were made isn't carried over to the new number: nobody knows if it had them", shelf() === 23 && /You typed 18 when there were 21\. It's 23 now/.test(fsRow()));
   w.fetch = real; await fsPress();
   ok("…nor once the list is read again", (await fsPress()) === "" && shelf() === 23 && /You typed 18 when there were 21/.test(fsRow()));
+  // Typed against another number, and the box shows the stock by now: it goes on showing it.
+  await db.setFinishedCount(d1, { orgId: "club", productId: "p3", size: "", quantity: 30 }); d.querySelector("#fsBody .fsMakeQty").focus();
+  noList(); fsType(".fsMakeQty", 1); d.querySelector("#fsBody .fsMake").click(); await wait(() => shelf() === 31); await settled();
+  w.fetch = real; await fsPress();
+  ok("a row to be counted again never shows a number that was neither typed nor in stock", fs1().value === "31" && /You typed 18 when there were 21\. It's 31 now/.test(fsRow()));
+  fsType(".fsCount", ""); await fsShut();
+  // The button pressed on the number shown, and the save refused: nobody typed it, so it follows the stock.
+  await fsOpen(5);
+  await db.setFinishedCount(d1, { orgId: "club", productId: "p3", size: "", quantity: 8 });
+  ok("Correct count on a box nobody typed in, while the stock changed: refused, and the row doesn't say it was typed", (await fsPress()) === "5>5" && shelf() === 8 && shown() === "8,8|8|8" && !/You typed/.test(fsRow()) && /changed while you were counting/.test($("fsErr").textContent));
+  ok("…and the button isn't blocked afterwards", (await fsPress()) === "8>8");
+  // It never got there, and somebody else's change made it the very same number.
+  fsType(".fsCount", 12);
+  await fsSave("down", async () => { fsType(".fsCount", 9); await db.setFinishedCount(d1, { orgId: "club", productId: "p3", size: "", quantity: 12 }); });
+  ok("a count that never arrived, and the same number there for another reason: the one typed since has to be typed again", /You typed 9 when there were 8\. It's 12 now/.test(fsRow()) && (await fsPress()) === "" && shelf() === 12);
   fsType(".fsCount", ""); await fsShut();
 
   // A product with choices: a row for each combination in stock, and a form to add another.
@@ -386,6 +421,14 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   $("fsNewColor").value = "Navy"; fire($("fsNewColor"), "change");
   hc.go(); await wait(() => fsReads() > nc); await settled();
   ok("a combination entered while the next one is typed with the same count: the next one stays", stocked() === 3 && $("fsNewColor").value === "Navy" && $("fsNewCount").value === "12" && d.querySelector('.fsNewLoc[data-loc="front"]').value === String(mark));
+  // The form reads a list that is out of date first too.
+  noList(); ft(0, ".fsCount", 2); fr(0).querySelector(".fsCorrect").click(); await settled();
+  const entered = () => corrections().filter(x => x === "0>12").length, was = entered();
+  ok("the list can't be read: Enter count doesn't send anything either", /couldn't be read again/.test($("fsErr").textContent) && ($("fsNewCorrect").click(), await settled(), entered() === was) && /Nothing was corrected/.test($("fsErr").textContent));
+  w.fetch = real; $("fsNewCorrect").click(); await settled();
+  ok("…back online, it reads the list, keeps the form and asks to press again", entered() === was && $("fsNewCount").value === "12" && $("fsNewColor").value === "Navy" && /read again.*choose Enter count/.test($("fsErr").textContent));
+  $("fsNewCorrect").click(); await settled();
+  ok("…then it is entered", entered() === was + 1 && stocked() === 4 && $("fsNewCount").value === "");
   $("fsClose").click(); await wait(() => !d.querySelector(".admin-modal"));
 
   console.log("=== A supply's Count ===");

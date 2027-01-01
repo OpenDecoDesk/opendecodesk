@@ -16,8 +16,12 @@ SELECT 'Gift card payment', COUNT(*), MIN(p.orderId)
 FROM order_payments p JOIN orders o ON o.orderId = p.orderId
 WHERE o.isTest = 0 AND p.giftCardId IS NOT NULL HAVING COUNT(*) > 0
 UNION ALL
-SELECT 'Pending design approval', COUNT(*), NULL FROM design_verifications
-WHERE status='pending' HAVING COUNT(*) > 0
+SELECT 'Pending design approval', COUNT(*), NULL
+FROM design_verifications v JOIN orders o ON o.orderId = v.orderId
+WHERE v.status = 'pending' AND o.isTest = 0 AND v.rowid = (
+  SELECT newer.rowid FROM design_verifications newer WHERE newer.orderId = v.orderId
+  ORDER BY newer.sentAt DESC, newer.rowid DESC LIMIT 1)
+HAVING COUNT(*) > 0
 UNION ALL
 SELECT 'Open quote', COUNT(*), NULL FROM estimates
 WHERE status IN ('draft','sent','changes','accepted') HAVING COUNT(*) > 0;

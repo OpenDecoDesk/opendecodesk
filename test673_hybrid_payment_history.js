@@ -34,7 +34,15 @@ async function setup(mixed=false) {
   if(mixed) run(web,`INSERT INTO order_payments(orderId,amountCents,method,receivedAt,accountId,externalRef)
     VALUES('venmo',400,'card','2026-02-10',5,'pi_mixed');
     INSERT INTO checkout_sessions VALUES('other','cs_pending',900,'t','t');`);
-  assert.equal(web.DB.q(fs.readFileSync("docs/hybrid-pairing-check.sql","utf8")).length,0);
+  const check=fs.readFileSync("docs/hybrid-pairing-check.sql","utf8");
+  run(web,`INSERT INTO design_verifications(token,orderId,orgId,customerEmail,sentAt,status) VALUES
+    ('sample','test','store','test@example.org','2026-01-01','pending'),
+    ('first','cash','store','buyer@example.org','2026-01-02','pending'),
+    ('current','cash','store','buyer@example.org','2026-01-02','pending'),
+    ('earlier','cash','store','buyer@example.org','2026-01-01','approved')`);
+  assert.deepEqual(web.DB.q(check),[{blocker:"Pending design approval",records:1,example:null}]);
+  run(web,"UPDATE design_verifications SET status='approved' WHERE token='current'");
+  assert.deepEqual(web.DB.q(check),[]);
   const {token}=await sendOrderInvoice(web.DB,{orderId:"venmo",orgId:"store",sentTo:"customer@example.com"});
   const invoice=async()=>{
     const {onRequestGet}=require("./functions/api/invoice.js");

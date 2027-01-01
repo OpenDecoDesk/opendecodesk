@@ -1,6 +1,6 @@
 OpenDecoDesk keeps orders, production, inventory and the books on your computer. You can run it on its own or pair it with a web shop.
 
-**Back up before updating** with File → Back up…. If you use Website connection, back up the web database and files too. Update desktop first, then web. Both installations need migration 0148.
+**Back up before updating** with File → Back up…. If you use Website connection, back up the web database and files too. Update desktop first, then web, and update both before you start a new connection.
 
 ## Changes since 2026.12.29.02
 
@@ -8,7 +8,40 @@ OpenDecoDesk keeps orders, production, inventory and the books on your computer.
 - **Payments** now look up payment status and the date paid for just the order you're working on.
 - **Checkout** finds email addresses from merged customer records faster, especially in larger customer lists.
 
-Finish or cancel any website migration before updating. Desktop applies database updates 0154 and 0156 when you open the new version.
+**Backups**
+
+- **New backups are encrypted,** database and files together, both the ones you make and the daily ones. They open with
+  your recovery key, so **save it under File → Recovery key… before you rely on them**. Earlier versions of the program
+  can't open them. Older backups still restore.
+- Every file is checked when a backup is made and again before a restore replaces anything.
+- **Restoring an older backup keeps your current recovery key.** A key you had replaced no longer comes back. Keep each
+  old key for the backups made with it.
+- Daily backups no longer freeze the window while they copy, and can keep just the last seven.
+- The program now makes its own copy before every database update, including one that fills in an earlier step.
+
+**Security**
+
+- If the computer's keychain can't be used, the program asks for a settings passphrase at each start instead of leaving
+  saved passwords unprotected. If one of its two settings files is damaged, the other is used.
+
+**Orders and books**
+
+- **Design approval follows the newest proof,** and Orders includes older open orders by default.
+- **Customers** opens a page at a time and searches by the start of a name, company, email or phone number.
+- **Accountant files** download in parts, with progress and retry, and the QuickBooks page warns about overlapping exports.
+- Expense imports look for duplicates across all your expenses, and Deposits shows pending payments for each payment method.
+- **United Kingdom (USD)** in Region: postcode checks and A4 invoices. Amounts stay in US dollars, with no VAT returns.
+
+**Website connection**
+
+- Only the newest design proof on an order asks for a follow-up. Older payments with no account are grouped by method, and
+  you choose where each group goes.
+- Customer follow-ups, archived records and closed-month questions are kept in lists you can work through and download.
+- A large website is checked before the move. If it looks too big for Cloudflare's Free plan, the move stops with sales
+  still open.
+
+Finish or cancel any website migration before updating. The program applies database updates 0149, 0150, 0151, 0153, 0154
+and 0156 when you open the new version. With a long history, the first start can take longer.
 
 ## Changes since 2026.12.29.01
 

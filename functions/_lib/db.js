@@ -22702,7 +22702,7 @@ async function stockVariantFor_(db, orgId, p, size, { color, picks, variant }, s
 export const makeForStock = (db, what) => takeStockTurn_(db, (seen) => makeForStockOnce_(db, what, seen));
 // `requestKey` (migrations/0158): made once under it; the same request again answers { already }. Two of them at the same
 // moment: the second loses its turn (takeStockTurn_), starts over and finds the first.
-async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, color, picks, variant, requestKey = null, requestStart = null, audit = null }, seen) {
+async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, color, picks, variant, requestKey = null, requestStarts = [], audit = null }, seen) {
   const was = await recordedAlready(db, "finished_goods_movements", requestKey);
   if (was) return { already: was };
   const q = Math.floor(Number(qty) || 0);
@@ -22714,10 +22714,13 @@ async function makeForStockOnce_(db, { orgId, productId, size, qty, occurredAt, 
   const sz = stockSize_(p.pricingMode, size);
   const combo = await stockVariantFor_(db, orgId, p, sz, { color, picks, variant }, true);
   // The same pieces under the same page's key, asked for in other words: with no ink named, they are in the graphic's first
-  // one. requestStart: the key up to its combination.
+  // one. requestStarts: the keys to look under, up to their combination.
   const sameMade = async () => {
-    const row = requestStart && await db.prepare("SELECT requestKey FROM finished_goods_movements WHERE requestKey >= ?1 AND requestKey < ?2 AND variant = ?3 LIMIT 1").bind(requestStart, requestStart + "\uffff", combo.key).first();
-    return row ? recordedAlready(db, "finished_goods_movements", row.requestKey) : null;
+    for (const start of requestStarts) {
+      const row = await db.prepare("SELECT requestKey FROM finished_goods_movements WHERE requestKey >= ?1 AND requestKey < ?2 AND variant = ?3 LIMIT 1").bind(start, start + "\uffff", combo.key).first();
+      if (row) return recordedAlready(db, "finished_goods_movements", row.requestKey);
+    }
+    return null;
   };
   const same = await sameMade();
   if (same) return { already: same };

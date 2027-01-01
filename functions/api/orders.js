@@ -11656,14 +11656,16 @@ async function handleOrdersPost_(context, listBefore = null) {
       // product is set up now: that may have changed since the first press.
       const asked = picks || color ? stockVariantKey(color, picks) : variant || "";
       const requestKey = stockKeyOf(body, org, what.productId, qty, what.size === "OSFA" ? "" : what.size, asked);
-      const requestStart = requestKey && requestKey.slice(0, -JSON.stringify(asked).length - 1);
+      // The keys up to their combination: this press's, and those of others still in doubt that may be the same pieces.
+      const others = Array.isArray(body.otherRequestIds) ? body.otherRequestIds.slice(0, 10) : [];
+      const requestStarts = requestKey ? [body.requestId, ...others].map(requestId => stockKeyOf({ ...body, requestId }, org, what.productId, qty, what.size === "OSFA" ? "" : what.size, "")).filter(Boolean).map(x => x.slice(0, -3)) : [];
       return recordedOnce_("finished_goods_movements", requestKey, {}, async (more) => jsonResponse({ status: "ok", ...more }), async () => {
         const locked = await periodGuard(body); if (locked) return locked;
         // When they were made: a date and time (or a bare date = that day), default now.
         const when = actionTime(body, "occurredAt");
         if (when && when.error) return jsonResponse({ status: "error", message: when.error }, 400);
         let r;
-        try { r = await makeForStock(env.DB, { ...what, qty, occurredAt: when ? when.at : undefined, requestKey, requestStart,
+        try { r = await makeForStock(env.DB, { ...what, qty, occurredAt: when ? when.at : undefined, requestKey, requestStarts,
           audit: (m) => auditEntry({ orgId: org, orderId: null, action: "inventory.made_for_stock", detail: { productId, size: size ?? "", ...(m.variantLabel ? { combination: m.variantLabel } : {}), qty, unitCost: m.unitCost, blank: m.blank,
             ...(m.transfers.length ? { transfers: m.transfers.map(t => ({ transferId: t.transferId, name: t.name, used: t.used })) } : {}) } }) }); }
         catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }

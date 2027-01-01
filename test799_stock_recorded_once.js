@@ -316,12 +316,29 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     ok("…or gets there after the row's: once all the same", made("Gold") === g + 8);
     g = made("Gold"); clear(); next("makeForStock", "lost"); await rowMake("Gold", 9); await form(9, "none");
     ok("the row's answer lost, then made from such a form: once", made("Gold") === g + 9);
+    // A form that can't be drawn again, so it still names no ink, while presses of the rows are in doubt.
+    const old = JSON.stringify(["Navy", [["back", mark, ""]]]), ask = (combo, v, how) => { if (how) next("makeForStock", how);
+      const [color, list] = JSON.parse(combo);
+      return w.eval("recordOnce_")("Make for stock", ["makeForStock", "club", "p1", "", v, combo], { action: "makeForStock", org: "club", productId: "p1", size: "", qty: v, color, picks: list.map(([location, graphicId, ink]) => ({ location, graphicId, ink })) }).then(r => r.already ? "already" : "made", () => "lost"); };
+    await refill(); await refill();
+    for (const how of ["lost", "down"]) {
+      g = made("Gold"); wh = made("White"); const v = how === "lost" ? 3 : 5, sent1 = how === "lost" ? v : 0;
+      await ask(key("White"), v, how);
+      ok(`White in doubt (${how}): the form's are Gold, and each time another one`, await ask(old, v) === "made" && await ask(old, v) === "made" && made("Gold") === g + 2 * v);
+      ok("…while White, pressed again, is still made once", await ask(key("White"), v) === (sent1 ? "already" : "made") && made("White") === wh + v);
+    }
+    g = made("Gold"); wh = made("White");
+    await ask(key("White"), 2, "lost"); await ask(key("Gold"), 2, "lost");
+    ok("White and Gold both in doubt: the form's Gold is found under Gold's key", await ask(old, 2) === "already" && made("Gold") === g + 2);
+    ok("…the next is another one, and White is still known", await ask(old, 2) === "made" && made("Gold") === g + 4 && await ask(key("White"), 2) === "already" && made("White") === wh + 2);
+    g = made("Gold"); await ask(old, 4, "down"); await ask(key("Gold"), 4);
+    ok("the form's never got there and the row's was made: the row's next is another one at once", await ask(key("Gold"), 4) === "made" && made("Gold") === g + 8);
     // At the API, all there are taken by the first, landing in the middle of the second.
     {
-      const all = stock.blanks(), ask = { action: "makeForStock", productId: "p1", size: "", qty: all, requestId: "window-key-inks" }, at = made("Gold");
+      const all = stock.blanks(), req = { action: "makeForStock", productId: "p1", size: "", qty: all, requestId: "window-key-inks" }, at = made("Gold");
       let landed = false;
-      const after = (st) => ({ ...st, bind: (...b) => after(st.bind(...b)), all: async () => { const r = await st.all(); if (!landed) { landed = true; await asEnv(realDb, () => act({ ...ask, color: "Navy", picks: [{ location: "back", graphicId: mark, ink: "" }] })); } return r; } });
-      const r = await asEnv(likeDb({ prepare: (sql) => /requestKey >= /.test(sql) ? after(d1.prepare(sql)) : d1.prepare(sql) }), () => act({ ...ask, variant: key("Gold") }));
+      const after = (st) => ({ ...st, bind: (...b) => after(st.bind(...b)), all: async () => { const r = await st.all(); if (!landed) { landed = true; await asEnv(realDb, () => act({ ...req, color: "Navy", picks: [{ location: "back", graphicId: mark, ink: "" }] })); } return r; } });
+      const r = await asEnv(likeDb({ prepare: (sql) => /requestKey >= /.test(sql) ? after(d1.prepare(sql)) : d1.prepare(sql) }), () => act({ ...req, variant: key("Gold") }));
       ok("the first lands in the middle of the second and takes all the blanks: already recorded", landed && r.status === 200 && !!r.body.already && made("Gold") === at + all && stock.blanks() === 0);
       await refill();
     }

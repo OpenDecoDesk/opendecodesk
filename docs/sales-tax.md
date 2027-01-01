@@ -204,7 +204,8 @@ for ([operations.md](operations.md#gift-cards)).
 
 Things to know when reading it:
 
-- It is on an **accrual basis**: an order counts in the month it was **placed**, paid or not.
+- It is on an **accrual basis**: an order counts in the month it was **placed**, paid or not. The
+  [tax accounting method](tax-packet.md#cash-or-accrual) doesn't change this report.
 - **Sales and refunds use the business calendar.** Region sets the time zone, falling back to
   `TIMEZONE` and then UTC. A sale at 11:30 pm December 31 in Los Angeles counts in December.
   A refund issued in January appears in January. Expense dates stay as entered.

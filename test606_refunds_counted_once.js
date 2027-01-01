@@ -76,7 +76,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   ok("a line cancelled before it was ever paid for doesn't hide a later goodwill refund", await line1("05") === 6000 && await line2("05") === 1000);
   {
     const src = read("public/admin.js"), api = read("functions/api/orders.js");
-    ok("the report answers the returns, and the packet's line 2 reads them", /returned: Math\.round\(refunds\.reduce/.test(api) && /const line2 = taxTotals\.returned != null \? num\(taxTotals\.returned\)/.test(src));
+    ok("the report answers the returns, and the packet's line 2 reads them", /returned: Math\.round\(refunds\.reduce/.test(api) && /const accrual2 = taxTotals\.returned != null \? num\(taxTotals\.returned\)/.test(src) && /line2 = method === "cash" \? num\(cashT\.returns\) : accrual2;/.test(src));
   }
 
   console.log("\n=== QuickBooks: a line cancelled and refunded ===");

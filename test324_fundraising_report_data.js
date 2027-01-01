@@ -375,15 +375,15 @@ const fig = (s) => s && [s.orders, s.pieces, s.sales, s.raised, s.paidOut, s.owe
   console.log("=== A payout shows wherever expenses show ===");
   const listed = (await lib.listExpenses(fresh, "2027-03-01", "2027-03-31")).find(x => x.id === r1.id);
   ok("it is in the Expenses list for its date", !!listed);
-  ok("…in the built-in category, by name, with that category's Schedule C line (Other expenses, 27a)",
-    listed.category === cat.name && cat.name === "Fundraiser payouts" && listed.scheduleCLine === "27a" && listed.categoryId === cat.id);
+  ok("…in the built-in category, by name, with that category's Schedule C line (Other expenses, 27b for 2027)",
+    listed.category === cat.name && cat.name === "Fundraiser payouts" && listed.scheduleCLine === "27b" && listed.categoryId === cat.id);
   ok("…fully deductible, as the category says", listed.deductible === 40.25 && listed.deductionType === "deductible" && listed.deductiblePct === 100);
   ok("…with its amount, account and shop", listed.amount === 40.25 && listed.accountId === fAcct && listed.paidPersonally === false && listed.fundraiserOrgId === "club");
   const ex = await lib.getAccountantExport(fresh, "2027-03-01T00:00:00.000Z", "2027-03-31T23:59:59.999Z");
   const exRow = ex.expenses.find(x => x.description === "Fundraiser payout — Example Boosters — Check 1001");
   ok("it is in the accountant export's expenses", !!exRow);
-  ok("…as an expense in its category, on Schedule C line 27a (Other expenses)",
-    exRow.type === "Expense" && exRow.category === "Fundraiser payouts" && exRow.scheduleCLine === "27a" && exRow.scheduleCLabel === "Other expenses");
+  ok("…as an expense in its category, on Schedule C line 27b (Other expenses)",
+    exRow.type === "Expense" && exRow.category === "Fundraiser payouts" && exRow.scheduleCLine === "27b" && exRow.scheduleCLabel === "Other expenses");
   ok("…paid from its account, by name, not deleted", exRow.paidFrom === "Example Checking" && exRow.status === "" && exRow.amount === 40.25 && exRow.date === "2027-03-15");
   ok("…and it counts in the month's deductible expenses (the two March payouts, $40.25 + $10 + $10)",
     (ex.summary.find(m => m.month === "2027-03") || {}).expensesDeductible === 60.25);

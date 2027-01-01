@@ -1397,6 +1397,7 @@ CREATE INDEX IF NOT EXISTS idx_prod_blank_link ON product_blank_links(orgId, pro
 CREATE INDEX IF NOT EXISTS idx_prod_blank_link_blank ON product_blank_links(blankId, blankColor, blankSize);   -- migrations/0112: which products use a blank
 CREATE INDEX IF NOT EXISTS idx_rts_org         ON ready_to_ship(orgId, productId);
 CREATE INDEX IF NOT EXISTS idx_items_from_stock ON order_items (orgId, productId, size, stockVariant) WHERE fromStock = 1;
+CREATE INDEX IF NOT EXISTS idx_items_cancelled_day ON order_items(cancelDate) WHERE cancelDate IS NOT NULL;   -- migrations/0157
 
 -- Default global settings
 INSERT OR IGNORE INTO global_settings (key, value)
@@ -1550,7 +1551,8 @@ CREATE TABLE IF NOT EXISTS digitizing_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_digitizing_order ON digitizing_jobs(orderId);
 
--- Business expenses + categories (migrations/0012). Seeds included.
+-- Business expenses + categories (migrations/0012). Seeds included. scheduleCLine is a key for the kind of expense, not
+-- always the line printed on the form: '27a' is other expenses, line 27b from the 2025 form (scheduleCLineFor, db.js).
 CREATE TABLE IF NOT EXISTS expense_categories (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   name          TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (length(trim(name)) > 0),

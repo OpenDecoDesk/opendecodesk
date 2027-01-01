@@ -293,15 +293,59 @@ export async function setSalesTaxSettings(db, p) {
 // stays on the order date either way: when tax is due is a state rule, not a bookkeeping choice.
 export const SALE_DATE_BASES = ["shipped", "placed"];
 const saleDateBasis_ = (b) => (b === "placed" ? "placed" : "shipped");
-export async function getAccountingSettings(db) {
-  const raw = await getSettingRaw(db, "accounting").catch(() => null);
+// The tax accounting method the tax packet follows (docs/tax-packet.md): "accrual" (what the packet always did, so the
+// default) counts income when it is earned, "cash" when the money is received. It changes only how the packet and the
+// accountant's monthly summary count income; no record, sales tax figure or other report goes by it.
+// `taxMethodYears` ({ "2026": "accrual" }): when the method is changed, years with a closed month are left on the one they
+// had, so a year already worked on never changes by itself. Each entry is for that year and the ones before it (back to
+// the entry before): { "2026": "accrual" } with taxMethod "cash" is accrual up to 2026 and cash from 2027.
+export const TAX_METHODS = ["accrual", "cash"];
+const taxMethod_ = (m) => (m === "cash" ? "cash" : "accrual");
+// `strict`: a read that fails is an error, not "never saved": a save must not put the default method in place of the
+// shop's own, nor the tax packet go by it.
+export async function getAccountingSettings(db, { strict = false } = {}) {
+  const raw = await getSettingRaw(db, "accounting").catch((e) => { if (strict) throw e; return null; });
   const v = tryParse_(raw, {}) || {};
-  return { saleDate: saleDateBasis_(v.saleDate) };
+  const taxMethod = taxMethod_(v.taxMethod);
+  return { saleDate: saleDateBasis_(v.saleDate), taxMethod, taxMethodYears: taxMethodYears_(v.taxMethodYears, taxMethod) };
+}
+// The entries that say something: each on another method than the years after it.
+function taxMethodYears_(years, taxMethod) {
+  const kept = {};
+  let after = taxMethod;
+  for (const [y, m] of Object.entries((years && typeof years === "object" && years) || {}).sort(([a], [b]) => b.localeCompare(a))) {
+    if (/^\d{4}$/.test(y) && TAX_METHODS.includes(m) && m !== after) after = kept[y] = m;
+  }
+  return kept;
+}
+// The method one tax year is on.
+export function taxMethodFor(accounting, year) {
+  const a = accounting || {};
+  const entry = Object.keys(a.taxMethodYears || {}).sort().find(y => y >= String(year));
+  return taxMethod_(entry ? a.taxMethodYears[entry] : a.taxMethod);
+}
+// The tax years with a closed month, oldest first.
+export async function getClosedTaxYears(db) {
+  try {
+    const { results } = await db.prepare("SELECT DISTINCT substr(month, 1, 4) AS y FROM closed_periods ORDER BY y").all();
+    return results.map(r => String(r.y));
+  } catch (e) { if (!/no such table/i.test(String(e && e.message))) throw e; return []; }
 }
 export async function getSaleDateBasis(db) { return (await getAccountingSettings(db)).saleDate; }
-export async function buildAccountingSettings(db, { saleDate }) {
-  const prev = await getAccountingSettings(db);
+// `taxMethod` is changed only when given. Up to the last year with a closed month, each year stays on the method it had, unless
+// `taxMethodClosedYears` is true: then every year goes by the new one.
+export async function buildAccountingSettings(db, { saleDate, taxMethod, taxMethodClosedYears }) {
+  const prev = await getAccountingSettings(db, { strict: true });
   const next = { ...prev, saleDate: saleDateBasis_(saleDate) };
+  if (taxMethod !== undefined) {
+    next.taxMethod = taxMethod_(taxMethod);
+    const kept = {};
+    if (taxMethodClosedYears !== true) {
+      const held = next.taxMethod === prev.taxMethod ? [] : await getClosedTaxYears(db);
+      for (const y of new Set([...Object.keys(prev.taxMethodYears), ...held])) kept[y] = taxMethodFor(prev, y);
+    }
+    next.taxMethodYears = taxMethodYears_(kept, next.taxMethod);
+  }
   const stmts = [db.prepare("INSERT OR REPLACE INTO global_settings (key, value) VALUES (?, ?)").bind("accounting", JSON.stringify(next))];
   // A new basis restates every month's COGS: no month-end stock snapshot (migrations/0103) is kept across it. Deleted
   // in the same write as the setting, so the two can't disagree.
@@ -19561,12 +19605,15 @@ export async function reopenPeriod(db, month) {
 // Test orders' card charges are listed separately (they're real Stripe
 // charges and appear on the 1099-K). Dollars out.
 export async function getCashReport(db, dateFrom, dateTo) {
-  const { results } = await db.prepare(`
+  // A gift card spent, or a refund put back on one, moves no money: it came in when the card was sold (as Home and the
+  // accountant export count it).
+  const read = (gc) => db.prepare(`
     SELECT o.orgId, o.isTest, p.kind, p.method, SUM(p.amountCents) AS cents, SUM(p.feeCents) AS fees, COUNT(*) AS n
     FROM order_payments p JOIN orders o ON o.orderId = p.orderId
-    WHERE p.receivedAt >= ? AND p.receivedAt <= ? AND p.voidedAt IS NULL
+    WHERE p.receivedAt >= ? AND p.receivedAt <= ? AND p.voidedAt IS NULL${gc ? " AND p.giftCardId IS NULL" : ""}
     GROUP BY o.orgId, o.isTest, p.kind, p.method
   `).bind(dateFrom, dateTo).all();
+  const { results } = await read(true).catch(e => { if (!noGiftCardsYet_(e)) throw e; return read(false); });
   const byOrg = {}, byMethod = {};
   let testCard = 0, testFees = 0;
   for (const r of results) {
@@ -19582,6 +19629,115 @@ export async function getCashReport(db, dateFrom, dateTo) {
     net: fromCents(x.received - x.refunded) });
   return { orgs: Object.values(byOrg).map(out), methods: Object.values(byMethod).map(out),
     testCardCharges: fromCents(testCard), testCardFees: fromCents(testFees) };
+}
+
+// ---- Income on the cash method (the tax packet, docs/tax-packet.md) ------------------------------------------------
+// Schedule C lines 1 and 2 when income counts on the day the money is received: every payment in the range, whatever
+// became of its order since (deposits, part payments, Net 30, an order voided later), less the sales tax in it, and
+// every refund on the day it was paid, less its sales tax. Test orders and voided payments are left out.
+//   Gift cards: the money counts when the card is SOLD. Spending one brings no money in, but the order it pays for owes
+//   its sales tax, so that comes off line 1 then (and goes back on for a refund put back on a card).
+//   Sales tax: an order's payments and refunds are walked in order, keeping what it holds and the tax in that. A payment
+//   brings its share of the tax still to come (beyond what the order comes to, the order's own share). A refund first
+//   gives back what is beyond the order, with its tax, then money of the order itself: its goods carry their share of
+//   the tax, shipping none, and giving everything back takes all of it. Each step goes by the lines as they were that
+//   day (one cancelled on a later day still counted), so what happens in a later year doesn't change an earlier one: a line
+//   cancelled after it was paid for in part puts the tax right in the month it is cancelled. The one thing not kept is an
+//   edit (a price, a discount, shipping, a rush fee, an item added): the order is read as it is today.
+// Each order is walked from its first payment on, so two ranges side by side add up to the whole.
+// Dollars out: { months: [{ month, … }], total }, see CASH_INCOME_KEYS_; receipts is line 1 and returns line 2.
+const CASH_INCOME_KEYS_ = ["received", "salesTax", "giftCardPaid", "giftCardTax", "refunded", "refundTax", "giftCardRefunded", "giftCardTaxBack", "receipts", "returns", "giftCardsSold", "giftCardsGiven"];
+export async function getCashIncome(db, dateFrom, dateTo) {
+  const tz = await termsZone_(db);
+  // The orders with money moved, or a line cancelled, in the range: each by its own index (migrations/0157 for the lines),
+  // so a short range doesn't read the whole history. A database without it reads every line once instead.
+  const inRange = (id) => `${id} IN (SELECT orderId FROM order_payments WHERE kind IN ('payment', 'refund', 'dispute') AND receivedAt >= ? AND receivedAt <= ? AND voidedAt IS NULL
+      UNION SELECT orderId FROM order_items WHERE cancelDate >= ? AND cancelDate <= ?)`;
+  const span = [dateFrom, dateTo, dateFrom, dateTo];
+  const read = (gc) => withTaxMode_((tm) => db.prepare(rushSql_(tm, `
+    SELECT p.orderId, p.receivedAt, p.kind, p.amountCents, COALESCE(p.shippingCents, 0) AS refundShipCents, ${gc ? "p.giftCardId" : "NULL"} AS giftCardId,
+           o.voidedAt AS orderVoidedAt, ${ORDER_AMOUNT_COLS_.replace("o.taxMode", tm + " AS taxMode")}
+    FROM order_payments p JOIN orders o ON o.orderId = p.orderId
+    WHERE +p.kind IN ('payment', 'refund', 'dispute') AND p.voidedAt IS NULL AND +p.receivedAt <= ? AND +o.isTest = 0 AND ${inRange("p.orderId")}   -- + : by order, not through every payment there ever was
+    ORDER BY p.receivedAt, p.amountCents < 0, p.id`)).bind(dateTo, ...span).all());
+  const [{ results: rows }, { results: off }] = await Promise.all([
+    read(true).catch(e => { if (!noGiftCardsYet_(e)) throw e; return read(false); }),
+    db.prepare(`SELECT orderId, lineTotalCents, taxCents, cancelDate FROM order_items WHERE cancelDate IS NOT NULL AND ${inRange("orderId")}`).bind(...span).all()]);
+  const byOrder = new Map(), cancelled = new Map(), months = {}, dayOf = (ms) => businessDayOf_(new Date(ms).toISOString(), tz);
+  const push = (map, k, v) => (map.get(k) || map.set(k, []).get(k)).push(v);
+  for (const r of rows) push(byOrder, r.orderId, r);
+  // By the day it was cancelled, never its refundDate: that can be noted later, with a day in a period that is over.
+  for (const l of off) { const at = Date.parse(l.cancelDate); push(cancelled, l.orderId, { ...l, at: Number.isFinite(at) ? at : -Infinity }); }
+  const M = (iso) => { if (iso < dateFrom || iso > dateTo) return null;   // outside the range it only says where the order stood
+    const m = monthOf(iso, tz); return (months[m] = months[m] || { month: m, ...Object.fromEntries(CASH_INCOME_KEYS_.map(k => [k, 0])) }); };
+  const part = (tax, money, of) => (of > 0 ? Math.round(tax * money / of) : 0);
+  for (const [id, list] of byOrder) {
+    const r0 = list[0], lines = (cancelled.get(id) || []).sort((a, b) => a.at - b.at), voided = r0.orderVoidedAt ? Date.parse(r0.orderVoidedAt) : Infinity;
+    const withLines = (ls) => orderAmountsOfRow_({ ...r0, itemsCents: ls.reduce((n, l) => n + Number(l.lineTotalCents), Number(r0.itemsCents)), itemsTaxCents: ls.reduce((n, l) => n + Number(l.taxCents), Number(r0.itemsTaxCents)) });
+    let held = 0, heldTax = 0, shipBack = 0, next = 0;
+    // The order as it was at a moment: what it came to (less shipping given back), and `like`, the share of tax its money has.
+    const then = (at) => {
+      const a = withLines(lines.filter(l => l.at > at)), gone = a.owedCents <= 0 || voided <= at;
+      return { owed: gone ? 0 : Math.max(0, a.owedCents - shipBack), ship: gone ? 0 : Math.max(0, a.shippingCents - shipBack), tax: gone ? 0 : a.taxCents, like: a.owedCents > 0 ? a : withLines(lines) };
+    };
+    // A refund is often entered a little before the cancelling or voiding it is for, so it goes by the order as it stood at
+    // the end of its own business day. Never later: what happens the next day must not change a month or year that is over.
+    const dayEnd = (at) => { const day = dayOf(at); return Math.max(at, ...[...lines.map(l => l.at), voided].filter(x => x > at && Number.isFinite(x) && dayOf(x) === day)); };
+    // Lines cancelled by `until`: money that now only pays for what is left carries that much tax.
+    const cancels = (until) => {
+      for (; next < lines.length && lines[next].at <= until; next++) {
+        if (held <= 0 || lines[next].at === -Infinity) continue;
+        const o = then(lines[next].at);
+        if (held > o.owed) continue;   // what is beyond it is still to be given back, with its tax
+        const fix = part(o.tax, held, o.owed) - heldTax, m = M(new Date(lines[next].at).toISOString());
+        heldTax += fix;
+        if (m) m.salesTax += fix;
+      }
+    };
+    for (const r of list) {
+      cancels(Date.parse(r.receivedAt));
+      const gift = r.giftCardId != null, m = M(r.receivedAt), cents = Math.abs(Number(r.amountCents));
+      let t = 0;
+      if (Number(r.amountCents) >= 0) {
+        const o = then(Date.parse(r.receivedAt)), made = Math.min(cents, Math.max(0, -held));   // makes up a refund entered before its payment
+        if (made) { const x = part(heldTax, made, -held); t -= x; heldTax -= x; held += made; }
+        const due = Math.max(0, o.owed - held), own = Math.min(cents - made, due), x = part(o.tax - heldTax, own, due) + part(o.like.taxCents, cents - made - own, o.like.owedCents);
+        t += x; heldTax += x; held += cents - made;
+        if (m && gift) { m.giftCardPaid += cents; m.giftCardTax += t; } else if (m) { m.received += cents; m.salesTax += t; }
+      } else {
+        const o = then(dayEnd(Date.parse(r.receivedAt)));
+        const has = Math.max(0, held), back = Math.min(cents, has), over = Math.max(0, has - o.owed), extra = Math.min(back, over), own = back - extra;
+        const ship = Math.min(own, o.ship, Math.max(0, Number(r.refundShipCents) || 0));
+        t = part(heldTax - o.tax, extra, over) + part(o.tax, own - ship, o.owed - o.ship);
+        if (back && (back >= has || t > heldTax)) t = heldTax;
+        shipBack = back >= has ? 0 : shipBack + ship;   // all given back: paid again, it is the whole order again
+        t += part(o.like.taxCents, cents - back, o.like.owedCents);   // more than was ever paid
+        heldTax -= t; held -= cents;
+        if (m && gift) { m.giftCardRefunded += cents; m.giftCardTaxBack += t; } else if (m) { m.refunded += cents; m.refundTax += t; }
+      }
+    }
+    cancels(Date.parse(dateTo));
+  }
+  // Cards an order paid for, and cards staff issued (no order, so no payment the records know of).
+  try {
+    const { results } = await db.prepare(`SELECT l.at, l.deltaCents, o.orderId IS NOT NULL AS sold FROM gift_card_ledger l JOIN gift_cards g ON g.id = l.cardId LEFT JOIN orders o ON o.orderId = g.sourceOrderId
+      WHERE l.kind = 'issue' AND l.at >= ? AND l.at <= ? AND COALESCE(o.isTest, 0) = 0`).bind(dateFrom, dateTo).all();
+    for (const l of results) M(l.at)[Number(l.sold) ? "giftCardsSold" : "giftCardsGiven"] += Number(l.deltaCents) || 0;
+  } catch (e) { if (!noGiftCardsYet_(e)) throw e; }
+  const list = Object.values(months).sort((a, b) => a.month.localeCompare(b.month));
+  for (const m of list) { m.receipts = m.received - m.salesTax - m.giftCardTax + m.giftCardTaxBack; m.returns = m.refunded - m.refundTax; }
+  const out = (m) => Object.fromEntries(CASH_INCOME_KEYS_.map(k => [k, fromCents(m[k])]));
+  return { months: list.map(m => ({ month: m.month, ...out(m) })), total: out(Object.fromEntries(CASH_INCOME_KEYS_.map(k => [k, list.reduce((n, m) => n + m[k], 0)]))) };
+}
+// The tax years of a range (ISO times) and the method each is on: { method (the last year's), years: { "2026": "cash" },
+// mixed (they differ), changed (the year before the range was on the other method), saleDate }.
+export async function getTaxMethods(db, dateFrom, dateTo) {
+  const [accounting, tz] = await Promise.all([getAccountingSettings(db, { strict: true }), termsZone_(db)]);
+  const first = Number(businessDayOf_(dateFrom, tz).slice(0, 4)), last = Number(businessDayOf_(dateTo, tz).slice(0, 4)), years = {};
+  for (let y = Math.max(first, last - 100); y <= last; y++) years[y] = taxMethodFor(accounting, y);
+  const method = taxMethodFor(accounting, last);
+  return { method, years, mixed: Object.values(years).some(m => m !== method), changed: taxMethodFor(accounting, first - 1) !== taxMethodFor(accounting, first),
+    saleDate: accounting.saleDate };
 }
 
 // ---- Accountant export -------------------------------------------------------
@@ -19618,9 +19774,14 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
     FROM shipping_labels l JOIN orders o ON o.orderId = l.orderId
     WHERE l.purchasedAt >= ? AND l.purchasedAt <= ? ORDER BY l.purchasedAt
   `).bind(dateFrom, dateTo).all();
-  const [taxRows, refundRows, cogs, transferCogs] = await Promise.all([
+  const [taxRows, refundRows, cogs, transferCogs, methods] = await Promise.all([
     getSalesTaxReport(db, dateFrom, dateTo), getSalesTaxRefunds(db, dateFrom, dateTo), getCogsReport(db, dateFrom, dateTo), getTransferCogs(db, dateFrom, dateTo),
+    getTaxMethods(db, dateFrom, dateTo),
   ]);
+  // Schedule C lines 1 and 2 by month, each month on its own tax year's accounting method: the tax packet's figures.
+  const uses = (m) => Object.values(methods.years).includes(m);
+  const [cashIncome, soldRows] = await Promise.all([uses("cash") ? getCashIncome(db, dateFrom, dateTo) : { months: [] },
+    uses("accrual") ? getRevenueData(db, dateFrom, dateTo, { basis: methods.saleDate }) : []]);
 
   // Monthly summary, every figure in cents while summing.
   const months = {};
@@ -19633,14 +19794,19 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
     cogsBlanks: 0, cogsFinished: 0, writeoffsTesting: 0, writeoffsDamagedLost: 0, writeoffsOther: 0, toFinishedStock: 0, inventoryCorrections: 0,
     // Transfer sheets (migrations/0036): their part of cogs, write-offs and corrections, what was bought, and what was
     // pressed onto finished stock.
-    cogsTransfers: 0, transferPurchases: 0, writeoffsTransfers: 0, transfersToFinishedStock: 0 });
+    cogsTransfers: 0, transferPurchases: 0, writeoffsTransfers: 0, transfersToFinishedStock: 0,
+    scheduleCReceipts: 0, scheduleCReturns: 0 });
+  const methodOf = (month) => methods.years[month.slice(0, 4)] || methods.method;
   for (const r of taxRows) {
     const m = M(r.month);
     m.grossSales += toCents(r.grossSales); m.taxCollected += toCents(r.taxCollected);
     m.netSales += toCents(r.netSales); m.shippingIncome += toCents(r.shipping); m.rushFeeIncome += toCents(r.rushFees || 0);
     if (r.exempt) m.exemptSales += toCents(r.netSales);
   }
-  for (const r of refundRows) { const m = M(r.month); m.refunds += toCents(r.refunded); m.taxRefunded += toCents(r.taxRefunded); m.salesReturned += toCents(r.returned); }
+  for (const r of refundRows) { const m = M(r.month); m.refunds += toCents(r.refunded); m.taxRefunded += toCents(r.taxRefunded); m.salesReturned += toCents(r.returned);
+    if (methodOf(r.month) === "accrual") m.scheduleCReturns += toCents(r.returned); }
+  for (const r of soldRows) { const month = monthOf(r.saleAt, tz); if (methodOf(month) === "accrual") M(month).scheduleCReceipts += r.netSalesCents + r.shippingCents + r.rushNetCents; }
+  for (const r of cashIncome.months) if (methodOf(r.month) === "cash") { const m = M(r.month); m.scheduleCReceipts += toCents(r.receipts); m.scheduleCReturns += toCents(r.returns); }
   for (const p of ledger) {
     if (p.voidedAt) continue;
     const m = M(monthOf(p.receivedAt, tz));
@@ -19679,7 +19845,10 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
   for (const i of incomeRows) M(i.date.slice(0, 7))[i.type === "service" ? "serviceIncome" : i.type === "interest" ? "interestIncome" : "otherIncome"] += toCents(i.amount);
   for (const o of ownerRows) M(o.date.slice(0, 7))[o.kind === "contribution" ? "ownerContributions" : "ownerDraws"] += toCents(o.amount);
   const summary = Object.values(months).sort((a, b) => a.month.localeCompare(b.month))
-    .map(m => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, k === "month" ? v : fromCents(v)])));
+    .map(m => ({ ...Object.fromEntries(Object.entries(m).map(([k, v]) => [k, k === "month" ? v : fromCents(v)])), taxMethod: methodOf(m.month) }));
+  // Postage is no expense record, so it has no category: proposed as other expenses, on each year's own line.
+  const postageLines = scheduleCSums_(["amount"]);
+  for (const m of summary) if (m.postage) postageLines.add("27a", m.month.slice(0, 4), { amount: toCents(m.postage) });
 
   const status = (r) => r.voidedAt ? "void" : r.isTest ? "test" : "";
   // Inventory by group at the start and end of the period (migrations/0060): blanks for sale, blanks for
@@ -19699,6 +19868,9 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
   ];
   return {
     summary,
+    taxMethods: methods,
+    ...(methods.method === "cash" ? { cashIncome: { months: cashIncome.months, total: cashIncome.total } } : {}),   // for the tax packet, which then needn't ask again
+    postageLines: postageLines.rows().map(r => ({ ...r, amount: fromCents(r.amount) })),
     inventoryGroups,
     sales: lines.map(r => ({
       date: r.placedAt, orderId: r.orderId, orgId: r.orgId, customer: r.customerName, paymentMethod: r.paymentMethod,
@@ -19727,7 +19899,7 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
       openingBalance: a.openingBalance, balanceAtEnd: a.balance })),
     reconciliations: (await listReconciliations(db)).filter(r => r.month >= d0.slice(0, 7) && r.month <= d1.slice(0, 7)),
     expenses: expenseRows.slice().reverse().map(x => ({ date: x.date, description: x.description, vendor: x.vendor, category: x.category, type: x.isRefund ? "Refund" : "Expense",
-      scheduleCLine: x.scheduleCLine, scheduleCLabel: SCHEDULE_C_LINES[x.scheduleCLine] || "", deductionType: x.deductionType,
+      scheduleCLine: x.scheduleCLine, scheduleCLabel: x.scheduleCLabel, deductionType: x.deductionType,
       amount: x.amount, businessUsePct: x.businessUsePct, deductiblePct: x.deductiblePct, deductible: x.deductible,
       placedInService: x.deductionType === "depreciation" ? (x.placedInService || x.date) : "",
       method: x.deductionType === "depreciation" ? (DEPRECIATION_METHODS[x.depMethod] || "Ask CPA") : "",
@@ -19849,17 +20021,70 @@ function parseLabel_(row) {
 }
 
 // ---- Business expenses (migrations/0012) ------------------------------------
-// Schedule C Part II lines an expense category can map to.
+// What an expense category goes on in Schedule C Part II. Each key is the app's own name for a kind of expense, NOT
+// always the line printed on the form: the IRS has renumbered some lines, and a category keeps its key whatever year it
+// is. Never show a key: scheduleCLineFor(key, year) gives the line and its name on that tax year's form.
+//   27a  Other expenses: line 27a up to the 2024 form, 27b from the 2025 form (27a is then the energy efficient
+//        commercial buildings deduction, Form 7205, which is worked out on its own form, so no category goes there)
+//   16b  Interest, other: line 16b up to the 2025 form, 16c from the 2026 form
+//   16v  Interest on a vehicle loan: part of 16b up to the 2025 form, a line of its own (16b) from the 2026 form
+// Checked against the IRS forms for 2018 to 2026 (docs/tax-packet.md). A new form: add its changes below, and set
+// SCHEDULE_C_LATEST_FORM; later years go by the latest form known.
 export const SCHEDULE_C_LINES = {
   "8": "Advertising", "9": "Car and truck expenses", "10": "Commissions and fees", "11": "Contract labor",
   "12": "Depletion", "13": "Depreciation and section 179", "14": "Employee benefit programs",
-  "15": "Insurance (other than health)", "16a": "Interest — mortgage", "16b": "Interest — other",
+  "15": "Insurance (other than health)", "16a": "Interest — mortgage", "16v": "Interest — vehicle loan", "16b": "Interest — other",
   "17": "Legal and professional services", "18": "Office expense", "19": "Pension and profit-sharing plans",
   "20a": "Rent or lease — vehicles, machinery, equipment", "20b": "Rent or lease — other business property",
   "21": "Repairs and maintenance", "22": "Supplies", "23": "Taxes and licenses", "24a": "Travel",
   "24b": "Deductible meals", "25": "Utilities", "26": "Wages", "27a": "Other expenses",
   "30": "Business use of home",   // Form 8829 or the simplified method (the Shop rate's home office, phase 10)
 };
+export const SCHEDULE_C_LATEST_FORM = 2026;
+// The key for what a caller sent or a row holds: a newer form's number for the same kind of expense is taken too.
+// "" when it is none of them.
+export function scheduleCKey(v) {
+  const k = { "27b": "27a", "16c": "16b" }[String(v || "")] || String(v || "");
+  return Object.prototype.hasOwnProperty.call(SCHEDULE_C_LINES, k) ? k : "";
+}
+// { line, label } of a key on one tax year's form ("" for a category with no line).
+export function scheduleCLineFor(key, year) {
+  const k = scheduleCKey(key), y = Number(year) || SCHEDULE_C_LATEST_FORM;
+  if (!k) return { line: "", label: "" };
+  if (k === "27a") return { line: y >= 2025 ? "27b" : "27a", label: SCHEDULE_C_LINES[k] };
+  if (k === "16b" && y >= 2026) return { line: "16c", label: SCHEDULE_C_LINES[k] };
+  if (k === "16v") return { line: "16b", label: SCHEDULE_C_LINES[y >= 2026 ? "16v" : "16b"] };
+  return { line: k, label: SCHEDULE_C_LINES[k] };
+}
+// The form's order: 8, 9, … 16a, 16b, … 30.
+const scheduleCOrder_ = (a, b) => (parseInt(a, 10) || 99) - (parseInt(b, 10) || 99) || String(a).localeCompare(String(b));
+// The lines a category can be put on, as that year's form numbers them: [{ key, line, label }]. Before the 2026 form the
+// two kinds of interest share line 16b, so the vehicle loan says which it is.
+export function scheduleCChoices(year) {
+  return Object.keys(SCHEDULE_C_LINES).map(key => ({ key, line: scheduleCLineFor(key, year).line, label: SCHEDULE_C_LINES[key] }))
+    .sort((a, b) => scheduleCOrder_(a.line, b.line));
+}
+// Amounts by line over a range that may cross tax years: each goes on its own year's line. add(key, year, {…cents});
+// rows() → [{ line, label, …cents }] in the form's order. When the years in it put one kind of expense on different
+// lines, each such row's name says which years it is for.
+function scheduleCSums_(fields) {
+  const rows = new Map();
+  return {
+    add(key, year, amounts) {
+      const k = scheduleCKey(key) || "27a", at = scheduleCLineFor(k, year), id = at.line + "|" + at.label;
+      const r = rows.get(id) || { line: at.line, label: at.label, years: new Set(), ...Object.fromEntries(fields.map(f => [f, 0])) };
+      r.years.add(String(year));
+      for (const f of fields) r[f] += Number(amounts[f]) || 0;
+      rows.set(id, r);
+    },
+    rows() {
+      const list = [...rows.values()].sort((a, b) => scheduleCOrder_(a.line, b.line) || a.label.localeCompare(b.label));
+      const moved = (r) => list.some(x => x !== r && (x.label === r.label || x.line === r.line));
+      return list.map(row => { const { years, ...r } = row, y = [...years].sort(), last = y[y.length - 1];
+        return { ...r, label: moved(row) ? `${r.label} (${y[0] === last ? last : y[0] + "–" + last})` : r.label }; });
+    },
+  };
+}
 export const DEDUCTION_TYPES = ["depreciation", "deductible", "none"];
 export const DEPRECIATION_METHODS = { section179: "Section 179", bonus: "100% bonus", macrs5: "MACRS 5-year", macrs7: "MACRS 7-year", ask_cpa: "Ask CPA" };
 
@@ -19886,7 +20111,7 @@ async function capitalRows_(db, sql, binds) {
   catch (e) { if (/no such column: c\.capital|no such column: capital/i.test(String(e && e.message))) return run("(c.deductionType = 'depreciation')"); throw e; }
 }
 function parseExpenseCategory_(r) {
-  return { id: Number(r.id), name: r.name, deductionType: r.deductionType, scheduleCLine: r.scheduleCLine || "",
+  return { id: Number(r.id), name: r.name, deductionType: r.deductionType, scheduleCLine: scheduleCKey(r.scheduleCLine),   // the key (SCHEDULE_C_LINES), for the category editor
     deductiblePct: Number(r.deductiblePct), useTaxable: !!r.useTaxable, systemKey: r.systemKey || "",
     capital: isCapitalCategory_(r), expenseCount: Number(r.expenseCount || 0), recurringCount: Number(r.recurringCount || 0),
     sharedHome: Number(r.sharedHome) === 1 };   // a shared home cost (migrations/0123): counts only in the Shop rate's home office
@@ -19895,7 +20120,9 @@ function parseExpense_(r) {
   return {
     id: Number(r.id), date: r.expenseDate, description: r.description, vendor: r.vendor || "",
     categoryId: Number(r.categoryId), category: r.categoryName || "", deductionType: r.deductionType || "", capital: isCapitalCategory_(r),
-    scheduleCLine: r.scheduleCLine || "", deductiblePct: Number(r.deductiblePct ?? 100),
+    // The line on the form for the expense's own tax year.
+    scheduleCLine: scheduleCLineFor(r.scheduleCLine, String(r.expenseDate).slice(0, 4)).line,
+    scheduleCLabel: scheduleCLineFor(r.scheduleCLine, String(r.expenseDate).slice(0, 4)).label, deductiblePct: Number(r.deductiblePct ?? 100),
     amount: fromCents(r.amountCents), businessUsePct: Number(r.businessUsePct), deductible: fromCents(expenseDeductibleCents_(r)),
     receiptKey: r.receiptKey || "", receiptName: r.receiptName || "",
     placedInService: r.placedInService || "", depMethod: r.depMethod || "", deletedAt: r.deletedAt || "",
@@ -20393,20 +20620,21 @@ export async function previewExpenseRows(db, rows) {
 export async function getExpenseSummary(db, dateFrom, dateTo) {
   const { results } = await db.prepare(`${EXPENSE_SELECT_}
     WHERE e.expenseDate >= ? AND e.expenseDate <= ? AND e.deletedAt IS NULL ORDER BY e.expenseDate`).bind(dateFrom, dateTo).all();
-  const byLine = {}, byCategory = {};
+  const byLine = scheduleCSums_(["amount", "deductible"]), byCategory = {};
   const t = { amount: 0, deductible: 0, capital: 0, nonDeductible: 0 };
   const assets = [];
   for (const r of results) {
     const amt = Number(r.amountCents), ded = expenseDeductibleCents_(r);
     t.amount += amt;
+    const year = String(r.expenseDate).slice(0, 4), line = scheduleCLineFor(r.scheduleCLine, year).line;
     const c = (byCategory[r.categoryId] = byCategory[r.categoryId] || { categoryId: Number(r.categoryId), category: r.categoryName,
-      deductionType: r.deductionType, scheduleCLine: r.scheduleCLine, amount: 0, deductible: 0, count: 0 });
+      deductionType: r.deductionType, scheduleCLine: line, amount: 0, deductible: 0, count: 0 });
+    // A range that crosses tax years whose forms number it differently names both lines.
+    if (line && !c.scheduleCLine.split(" / ").includes(line)) c.scheduleCLine += " / " + line;
     c.amount += amt; c.deductible += ded; c.count++;
     if (r.deductionType === "deductible") {
       t.deductible += ded; t.nonDeductible += amt - ded;
-      const key = r.scheduleCLine || "27a";
-      const l = (byLine[key] = byLine[key] || { line: key, label: SCHEDULE_C_LINES[key] || "Other expenses", amount: 0, deductible: 0 });
-      l.amount += amt; l.deductible += ded;
+      byLine.add(r.scheduleCLine, year, { amount: amt, deductible: ded });   // no line chosen: Other expenses
     } else if (r.deductionType === "depreciation") {
       t.capital += amt;
       assets.push({ id: Number(r.id), date: r.expenseDate, description: r.description, vendor: r.vendor || "", category: r.categoryName,
@@ -20416,11 +20644,10 @@ export async function getExpenseSummary(db, dateFrom, dateTo) {
       t.nonDeductible += amt;
     }
   }
-  const lineOrder = Object.keys(SCHEDULE_C_LINES);
   const money = (o) => ({ ...o, amount: fromCents(o.amount), deductible: fromCents(o.deductible) });
   return {
     totals: { amount: fromCents(t.amount), deductible: fromCents(t.deductible), capital: fromCents(t.capital), nonDeductible: fromCents(t.nonDeductible) },
-    byLine: Object.values(byLine).sort((a, b) => lineOrder.indexOf(a.line) - lineOrder.indexOf(b.line)).map(money),
+    byLine: byLine.rows().map(money),
     byCategory: Object.values(byCategory).sort((a, b) => a.category.localeCompare(b.category)).map(money),
     assets,
   };
@@ -22736,7 +22963,7 @@ export async function getRevenueData(db, dateFrom, dateTo, { basis, exclusiveEnd
   const { results } = await withTaxMode_((tm) => db.prepare(rushSql_(tm, `
     SELECT
       o.orderId,
-      o.orgId,
+      o.orgId, ${sale} AS saleAt,
       o.discountCents, o.discountTaxCents, o.shippingCostCents, o.shippingDiscountCents, o.rushFeeCents, o.rushFeeTaxCents, ${tm} AS taxMode,
       -- A gift card sold online is a liability, not a sale (GIFT_CARD_PRODUCT_ID): its line is left out of the goods.
       COALESCE(SUM(CASE WHEN oi.cancelDate IS NULL AND oi.productId <> '__giftcard__' THEN oi.lineTotalCents ELSE 0 END), 0) AS itemsCents,
@@ -22760,7 +22987,7 @@ export async function getRevenueData(db, dateFrom, dateTo, { basis, exclusiveEnd
   // it charges. owedTotal is what the customer owes in all, gift cards included — a balance (received against it) uses it.
   return results.map(r => {
     const a = orderAmountsOfRow_(r), owed = orderAmountsOfRow_({ ...r, itemsCents: r.allItemsCents, itemsTaxCents: r.allItemsTaxCents });
-    return { orderId: r.orderId, orgId: r.orgId, itemSubtotal: fromCents(r.itemsCents), discountAmount: fromCents(r.discountCents),
+    return { orderId: r.orderId, orgId: r.orgId, saleAt: r.saleAt, itemSubtotal: fromCents(r.itemsCents), discountAmount: fromCents(r.discountCents),
       shippingCost: fromCents(a.shippingCents), rushFee: fromCents(a.rushCents), salesTax: fromCents(a.taxCents), effectiveTotal: fromCents(a.owedCents),
       owedTotal: fromCents(owed.owedCents), received: r.received, balanceDue: fromCents(Math.max(0, owed.owedCents - Number(r.balanceReceivedCents))),
       netSalesCents: a.netSalesCents, rushNetCents: a.rushNetCents, shippingCents: a.shippingCents };
@@ -24015,6 +24242,9 @@ export async function getSalesTaxReturn(db, dateFrom, dateTo) {
 //                  list FOR REVIEW: nothing here is added to the use tax any other report shows.
 //   receivables    orders placed by the end date that still had money owing at the end date
 //   exempt         tax-exempt sales in the range, by shop, with whether a certificate is on file
+//   accounting     the accounting method of the range's tax year (getTaxMethods)
+//   cash           income on the cash method (getCashIncome), when that is the method; left out with `cash: false` (the
+//                  packet has it from the accountant export, its cashIncome, for the same range)
 //   firstSaleDate  the first real (not test, not void) order ever — expenses before it may be start-up costs
 // The Shop rate's home office for the tax packet — only when its "Include in the tax packet" is ticked (else null): the
 // method, square footage and share, a year's amounts by line (the typed costs, and the packet range's shared home
@@ -24031,10 +24261,10 @@ async function taxPacketHomeOffice_(db, dateFrom, dateTo) {
   ];
   return { method: b.method, share: b.share, sharePct: b.sharePct, sqFt: { total: b.totalSqFt, business: b.businessSqFt, simplified: b.simplifiedSqFt },
     yearlyCents: b.yearlyCents, actualCents: b.actualCents, simplifiedCents: b.simplifiedCents, totalYearlyCents: b.totalYearlyCents,
-    lines, scheduleCLine: "30", scheduleCLabel: SCHEDULE_C_LINES["30"] };
+    lines, scheduleCLine: "30", scheduleCLabel: scheduleCLineFor("30").label };
 }
 // dateFrom / dateTo are ISO times (the start and end of the days). Dollars out (homeOffice: cents).
-export async function getTaxPacketExtras(db, dateFrom, dateTo) {
+export async function getTaxPacketExtras(db, dateFrom, dateTo, { cash: withCash = true } = {}) {
   const settings = await getSalesTaxSettings(db), tz = await termsZone_(db), day = (t) => businessDayOf_(t, tz);   // the business's days
   const rate = Number(settings.rateBps) || 0;
   const useTaxOf = (cents) => Math.round(Math.max(0, cents) * rate / 10000);
@@ -24114,8 +24344,9 @@ export async function getTaxPacketExtras(db, dateFrom, dateTo) {
     certificateOnFile: !!r.certificate, certificateExpires: r.expires || "", certificateExpired: !!r.expires && String(r.expires).slice(0, 10) < end }));
 
   const first = await db.prepare("SELECT MIN(placedAt) AS d FROM orders WHERE isTest = 0 AND voidedAt IS NULL").first();
-  const homeOffice = await taxPacketHomeOffice_(db, dateFrom, dateTo);
-  return { ...(homeOffice ? { homeOffice } : {}), selfUsed, receivables, exempt, firstSaleDate: first && first.d ? String(first.d).slice(0, 10) : "",
+  const homeOffice = await taxPacketHomeOffice_(db, dateFrom, dateTo), accounting = await getTaxMethods(db, dateFrom, dateTo);
+  const cash = withCash && accounting.method === "cash" ? await getCashIncome(db, dateFrom, dateTo) : null;
+  return { ...(homeOffice ? { homeOffice } : {}), accounting, ...(cash ? { cash } : {}), selfUsed, receivables, exempt, firstSaleDate: first && first.d ? String(first.d).slice(0, 10) : "",
     ratePct: rate / 100, jurisdiction: settings.jurisdiction || "" };
 }
 

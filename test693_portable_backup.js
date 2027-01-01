@@ -59,6 +59,19 @@ async function test(root) {
   assert.equal(fs.readFileSync(path.join(b,"state/d1/test.sqlite"),"utf8"),"private ledger");
   assert.equal(fs.readFileSync(path.join(b,"state/files/artwork.png"),"utf8"),"private artwork");
   assert.equal(fs.readFileSync(path.join(b,"state/files/receipt.pdf"),"utf8"),"private receipt");
+  server.noteRestored(b);
+  // A separate installation was restored here after the original key was rotated.
+  // Returning to the earlier data must use its remembered new key.
+  const replacement=newRecoveryKey();
+  const other={...secrets, PASSWORD_PEPPER:"other", RECOVERY_KEY:newRecoveryKey(),
+    EARLIER_SECRETS:[{...secrets,RECOVERY_KEY:replacement,shown:true}]};
+  write(b,"desktop.json",JSON.stringify({secrets:other}));
+  assert.equal(server.recoveryKey(b,{},opened.secrets).restore,"remembered");
+  const again=await restore(opened.key);
+  server.adoptSecrets(b,opened,again.aside);
+  server.noteRestored(b);
+  assert.deepEqual(server.recoveryKey(b),{key:replacement,shown:true});
+  assert(server.openWithKey(again.aside,other.RECOVERY_KEY).secrets);
   console.log("Encrypted portable restore and refusal before replacement passed");
 }
 const root = fs.mkdtempSync(path.join(os.tmpdir(),"odd-portable-"));

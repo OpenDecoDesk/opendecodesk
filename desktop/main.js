@@ -335,7 +335,7 @@ const RECOVERY_ASK_HTML = `<!DOCTYPE html><html lang="en"><head><meta charset="u
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"></head>
 <body style="font:15px/1.5 system-ui,sans-serif;margin:22px;color:#111;background:#fff;"><form id="form">
 <label for="key" style="font-weight:700;font-size:17px;">Type this backup's recovery key</label>
-<p style="margin:8px 0;">This backup was made on another computer, or before sign-in was reset here. Its key is the 25 letters and digits shown under File → Recovery key in the program that made it.</p>
+<p style="margin:8px 0;">Enter the 25 letters and digits saved when this backup was made. If you changed your recovery key, use the earlier one.</p>
 <input id="key" autocomplete="off" spellcheck="false" aria-describedby="msg" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" style="box-sizing:border-box;width:100%;padding:9px;font:16px Menlo,Consolas,monospace;border:1px solid #767676;border-radius:4px;">
 <p id="msg" role="alert" style="min-height:3em;margin:8px 0;color:#991b1b;"></p>
 <div style="display:flex;gap:8px;flex-wrap:wrap;"><button id="go" style="font:inherit;padding:7px 14px;">Go on</button><button id="cancel" type="button" style="font:inherit;padding:7px 14px;">Cancel</button>
@@ -402,14 +402,24 @@ async function restore() {
     await dialog.showMessageBox(win, { message:"This encrypted backup needs the recovery key. Your data is unchanged." });
     return;
   }
-  const mine = recoveryKey(dataDir, crypt());
+  const mine = recoveryKey(dataDir, crypt(), opened?.secrets);
+  let keyNote = "";
+  if (opened?.key) {
+    if (mine?.restore === "current") {
+      keyNote = "Keep the key you entered for this backup. New backups will still use your current recovery key.";
+    } else {
+      keyNote = mine?.restore === "remembered"
+        ? "Keep the key you entered for this backup. New backups will use the last key saved here for the restored data. Check File → Recovery key after restoring."
+        : "New backups will use the key you entered.";
+      if (mine && mine.key !== opened.key) keyNote += " Earlier backups still open on this computer with their original key. Save it for use on another computer:\n" + showKey(mine.key);
+    }
+  }
   const ok = await dialog.showMessageBox(win, { type: "warning", buttons: ["Restore", "Cancel"], defaultId: 1, cancelId: 1,
     message: "Replace everything with this backup?",
     detail: (details.encrypted ? "" : "Older or internal copy. The files are unencrypted and attachment coverage may be incomplete. Check the source before restoring.\n\n") +
       "What is here now is not deleted: it is moved to the backups folder inside the data folder first.\n\nYou sign in with the password that was in use when the backup was made." + (needs === "same" || (opened && opened.key) ? ""
       : " If no Admin in the backup can sign in on this computer (a backup from another computer, or one made before Reset sign-in or Start fresh → Delete everything), the only way back in is Start fresh on the sign-in screen.")
-      + (opened && opened.key ? "\n\nThe key you typed is this program's recovery key from now on. Earlier backups still open on this computer with their original key. Save that key too." + (mine && mine.key !== opened.key
-        ? " On another computer they need the key this program had until now, so write it down if you haven't:\n" + showKey(mine.key) : "") : "") });
+      + (keyNote ? "\n\n" + keyNote : "") });
   if (ok.response !== 0) return;
   let put = null;
   await whileStopped(async () => {
@@ -780,7 +790,7 @@ ipcMain.handle("odd:daily-backup", async (event, enable) => {
   const confirm=await dialog.showMessageBox(win,{type:"question",buttons:[enable?"Turn on daily backups":"Stop daily backups","Cancel"],defaultId:1,cancelId:1,
     ...(enable ? {checkboxLabel:"Keep the last 7 verified copies and delete older unchanged copies from this schedule",checkboxChecked:false} : {}),
     message:enable?"Save a complete backup every 24 hours?":"Stop saving daily backups?",
-    detail:enable ? folder+"\n\nEach copy includes readable business records and files. Keep this folder private. A marker file identifies the destination. The app pauses briefly while idle or minimized. Keep all copies unless you select automatic cleanup. Earlier schedules stay untouched. Save your recovery key separately." : "Existing copies will stay where they are."});
+    detail:enable ? folder+"\n\nNew daily backups encrypt your records and files. Older backups and internal rollback copies may be readable. Keep this folder private and save your recovery key separately. A marker file identifies the destination. The app pauses briefly while idle or minimized. All copies stay unless you choose cleanup. Earlier schedules stay untouched." : "Existing copies will stay where they are."});
   if (confirm.response!==0) return {};
   if (busy || !source || server!==source || !(await menuActionMayRun()) || server!==source || busy)
     return {error:"The desktop changed. Review the schedule again."};

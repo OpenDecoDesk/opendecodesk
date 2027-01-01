@@ -65,7 +65,6 @@ async function selectVault(dataDir, storage, ask) {
   if (os && !values.length) return os;
   const saved = values.filter(v=>v.startsWith(prefix));
   if (!saved.length && values.length) throw Error(locked);
-  const salt = saved.length ? Buffer.from(saved[0].slice(prefix.length),"base64").subarray(0,16) : crypto.randomBytes(16);
   const message = saved.length ? "Enter your local settings passphrase." :
     "The system keychain is unavailable. Create a local settings passphrase of at least 16 characters. Save it separately. You will need it at startup. No login required is disabled.";
   const password = await ask(message);
@@ -76,10 +75,22 @@ async function selectVault(dataDir, storage, ask) {
     if (!repeat) return null;
     if (repeat !== password) throw Error("The passphrases do not match. Reopen OpenDecoDesk to try again.");
   }
-  const local = byPassword(password,salt);
-  if (saved.length && !saved.some(v=>{
-    try { return !!JSON.parse(local.unprotect(v)); } catch { return false; }
-  })) throw Error("The settings passphrase did not open either copy. Check it and reopen OpenDecoDesk.");
+  // A damaged primary salt must not prevent opening the independent settings copy.
+  let local;
+  if (!saved.length) local = byPassword(password,crypto.randomBytes(16));
+  for (const value of saved) {
+    const bytes = Buffer.from(value.slice(prefix.length),"base64");
+    if (bytes.length < 16 + 12 + 16) continue;
+    const candidate = byPassword(password,bytes.subarray(0,16));
+    try {
+      const secrets = JSON.parse(candidate.unprotect(value));
+      if (secrets && typeof secrets === "object" && !Array.isArray(secrets)) {
+        local = candidate;
+        break;
+      }
+    } catch { /* Try the next copy. */ }
+  }
+  if (!local) throw Error("The settings passphrase did not open either copy. Check it and reopen OpenDecoDesk.");
   return {
     protect: (os || local).protect,
     unprotect: value => value.startsWith(prefix) ? local.unprotect(value) : os ? os.unprotect(value) : local.unprotect(value),

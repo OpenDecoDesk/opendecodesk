@@ -22560,6 +22560,9 @@ function showWriteOffModal_(blank, onDone){
 // What was typed is kept while the window is open; the numbers on record reload after each step (and whenever a
 // window opened from this one closes), so a settled row's difference goes to 0. A row whose stock changed any other
 // way since it was typed asks to be counted again. kind: "blanks" | "transfers".
+// In stock only hides the rows with 0 in the system, and says how many: pieces on the shelf that are recorded as 0 are
+// among them. It only changes what is listed. A row with something typed in it is never hidden, nor is one that came down
+// to 0 while the option was on, so a row doesn't vanish under the person counting it.
 // Tells an open Count stock window about stock changed from one of the windows it opens (Past orders, History), so a count
 // typed there still stands. key: "<blankId>|<color>|<size>", or a transfer's id.
 function stockCountMoved_(kind, key, delta){ if (typeof window._stockCountMoved === "function") window._stockCountMoved(kind, String(key), delta); }
@@ -22568,6 +22571,10 @@ function stockCountMoved_(kind, key, delta){ if (typeof window._stockCountMoved 
 const HISTORY_MAX_ = 500;
 const historyCut_ = (list) => (list || []).length >= HISTORY_MAX_ ? `<div style="margin-top:8px;font-size:12px;color:#555;">Only the newest ${HISTORY_MAX_} entries are shown. Older ones still count toward stock and cost.</div>` : "";
 const wholeNumber_ = (v) => /^\s*\d+\s*$/.test(String(v)) ? Number(v) : NaN;
+// "In stock only" (Blanks, and the Count stock window): anything but 0 on hand. Pieces set aside for orders are still on
+// the shelf, so they count. Below zero is a mistake to put right in a count, so it is shown (and marked), never hidden.
+const inStock_ = (onHand) => (Number(onHand) || 0) !== 0;
+const countOf_ = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
 function showStockCount_(kind, onDone){
   const isB = kind === "blanks", perm = isB ? "inventory.blanks" : "inventory.transfers", noun = isB ? "blank" : "transfer";
   const { ov, dismiss, markClean } = inventoryModal_(isB ? "Count stock — blanks" : "Count stock — transfers", `
@@ -22579,6 +22586,11 @@ function showStockCount_(kind, onDone){
     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:2px 0 10px;">
       <input type="search" id="scSearch" data-no-dirty placeholder="Search ${isB ? "blanks, colors, sizes" : "transfers"}…" aria-label="Search" style="font-size:13px;padding:6px 10px;border:1px solid #ccc;border-radius:4px;min-width:220px;">
       <label style="font-size:13px;cursor:pointer;"><input type="checkbox" id="scDiffOnly" data-no-dirty> Only rows with a difference</label>
+      <label style="font-size:13px;cursor:pointer;" title="Hides the ${isB ? "sizes" : "transfers"} with 0 in the system. What is hidden isn't counted or changed."><input type="checkbox" id="scInStock" data-no-dirty> In stock only</label>
+    </div>
+    <div style="display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;font-size:13px;color:#555;line-height:1.5;">
+      <span id="scHidden" role="status"></span>
+      <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="scShowHidden" style="margin-bottom:8px;" hidden>Show hidden ${isB ? "sizes" : "transfers"}</button>
     </div>
     <div id="scTable" data-keep-scroll="stockcount" style="max-height:55vh;overflow:auto;border:1px solid #ddd;border-radius:6px;"><div style="padding:12px;color:#6b6b6b;font-size:13px;">Loading…</div></div>
     <div id="scErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;white-space:pre-line;"></div>
@@ -22594,7 +22606,10 @@ function showStockCount_(kind, onDone){
   // now (an order made, a sheet received), the count doesn't say anything about it any more: the row is marked, left out of
   // every correction, and counted again. A change made from this window moves the base along (moved).
   const counts = new Map(), failedMsg = new Map();
-  let closed = false;
+  // In stock only: the rows it keeps listed although they have 0 now — in stock when it was ticked, or typed in since.
+  let kept = new Set();
+  const slips = new Map();   // key → what was typed that isn't a count (2.5), so a redraw shows it again beside its message
+  let closed = false, loaded = false;
   const moved = (key, delta) => { const c = counts.get(key); if (c && Number(delta)) c.base += Number(delta); };
   window._stockCountMoved = (k, key, delta) => { if (k === kind) moved(key, delta); };
   function finish(){ if (closed) return; closed = true; window._stockCountMoved = null; watch.disconnect(); if (typeof onDone === "function") onDone(); }
@@ -22634,6 +22649,8 @@ function showStockCount_(kind, onDone){
         rows = (d.transfers || []).map(t => ({ key: String(t.id), transferId: t.id, group: "", label: t.name || "Transfer " + t.id, sub: t.description || "",
           onHand: Number(t.quantity) || 0, held: 0, find: [t.name, t.description].join(" ").toLowerCase() }));
       }
+      loaded = true;
+      for (const r of rows) if (inStock_(r.onHand)) kept.add(r.key);
       await keepView_(async () => draw());
     } catch (e) { ov.querySelector("#scTable").innerHTML = `<div style="padding:12px;color:#b03a2e;font-size:13px;">${escapeHtml(e.message)}</div>`; }
   }
@@ -22660,24 +22677,45 @@ function showStockCount_(kind, onDone){
   function rowHtml(r){
     return `<tr data-sc="${escapeHtml(r.key)}">
       <td style="${td}${isB ? "padding-left:20px;" : ""}"><div style="font-weight:${isB ? 400 : 600};">${escapeHtml(r.label)}</div>${r.sub ? `<div style="font-size:11px;color:#6b6b6b;">${escapeHtml(r.sub)}</div>` : ""}<div class="sc-note" style="font-size:11px;">${noteHtml(r)}</div></td>
-      <td style="${td}text-align:right;">${r.onHand}${r.held ? `<div style="font-size:11px;color:#6b6b6b;">${r.held} set aside</div>` : ""}</td>
-      <td style="${td}text-align:right;"><input type="number" min="0" step="1" class="sc-count" id="sc_${escapeHtml(r.key.replace(/[^A-Za-z0-9_-]/g, "_"))}" data-key="${escapeHtml(r.key)}" value="${stale(r) ? "" : counted(r)}" aria-label="Counted" style="width:72px;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;text-align:right;"></td>
+      <td style="${td}text-align:right;">${r.onHand}${r.onHand < 0 && inStockOnly() ? `<div class="sc-below" style="font-size:11px;color:#b03a2e;">Below 0: count it</div>` : ""}${r.held ? `<div style="font-size:11px;color:#6b6b6b;">${r.held} set aside</div>` : ""}</td>
+      <td style="${td}text-align:right;"><input type="number" min="0" step="1" class="sc-count" id="sc_${escapeHtml(r.key.replace(/[^A-Za-z0-9_-]/g, "_"))}" data-key="${escapeHtml(r.key)}" value="${slips.has(r.key) ? escapeHtml(slips.get(r.key)) : stale(r) ? "" : counted(r)}" aria-label="Counted" style="width:72px;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;text-align:right;"></td>
       <td class="sc-diff" style="${td}text-align:right;">${diffHtml(r)}</td>
       <td class="sc-act" style="${td}text-align:right;">${actHtml(r)}</td></tr>`;
   }
+  const inStockOnly = () => ov.querySelector("#scInStock").checked;
+  const hides = (r) => !inStock_(r.onHand) && !counts.has(r.key) && !failedMsg.has(r.key) && !kept.has(r.key) && inStockOnly();
+  const searched = () => (ov.querySelector("#scSearch").value || "").toLowerCase().trim();
   function shownRows(){
-    const q = (ov.querySelector("#scSearch").value || "").toLowerCase().trim(), only = ov.querySelector("#scDiffOnly").checked;
-    return rows.filter(r => (!q || r.find.includes(q)) && (!only || diffOf(r) !== 0 || stale(r)));
+    const q = searched(), only = ov.querySelector("#scDiffOnly").checked;
+    return rows.filter(r => (!q || r.find.includes(q)) && (!only || diffOf(r) !== 0 || stale(r)) && !hides(r));
+  }
+  const unit = isB ? "size" : "transfer";
+  // What In stock only leaves out, said above the list whatever else narrows it.
+  function hiddenNote(){
+    const q = searched(), found = rows.filter(r => !q || r.find.includes(q)), out = found.filter(hides), n = out.length;
+    const below = found.filter(r => r.onHand < 0).length, held = out.filter(r => r.held).length;
+    const text = !inStockOnly() || !rows.length ? "" : [
+      n ? `${countOf_(n, unit)}${q ? " in this search" : ""} with 0 in the system ${n === 1 ? "is" : "are"} hidden and not counted. Pieces on the shelf that are recorded as 0 won't show here, so look at the hidden ones too before you finish.`
+        : `In stock only hides nothing${q ? " in this search" : ""}.`,
+      held ? `${held} of them ${held === 1 ? "has" : "have"} pieces set aside for orders, though the system has none.` : "",
+      below ? `${countOf_(below, unit)} ${below === 1 ? "is" : "are"} below 0, which is a mistake to put right: count ${below === 1 ? "it" : "them"}.` : "",
+    ].filter(Boolean).join(" ");
+    const box = ov.querySelector("#scHidden");
+    if (box.textContent !== text) box.textContent = text;   // a screen reader says it only when it changes
+    ov.querySelector("#scShowHidden").hidden = !n || !inStockOnly();
+    return n;
   }
   function summary(){
     const off = rows.filter(r => diffOf(r) !== 0), net = off.reduce((t, r) => t + diffOf(r), 0), again = rows.filter(stale).length;
-    ov.querySelector("#scSum").textContent = `${rows.length} ${isB ? "sizes" : "transfers"} · ${off.length} differ${off.length ? ` · net ${signed(net)}` : ""}${again ? ` · ${again} to count again (the stock changed)` : ""}`;
+    const hid = rows.filter(hides).length;
+    ov.querySelector("#scSum").textContent = `${rows.length} ${isB ? "sizes" : "transfers"}${hid ? ` (${hid} hidden)` : ""} · ${off.length} differ${off.length ? ` · net ${signed(net)}` : ""}${again ? ` · ${again} to count again (the stock changed)` : ""}`;
     ov.querySelector("#scAll").style.visibility = off.length ? "" : "hidden";
   }
   function draw(){
-    const list = shownRows(), box = ov.querySelector("#scTable");
+    if (!loaded) return;   // Loading…, or why it couldn't, stays until there is a list
+    const list = shownRows(), box = ov.querySelector("#scTable"), hid = hiddenNote();
     if (!rows.length) { box.innerHTML = `<div style="padding:12px;color:#6b6b6b;font-size:13px;">No ${noun}s on file yet.</div>`; summary(); return; }
-    if (!list.length) { box.innerHTML = `<div style="padding:12px;color:#6b6b6b;font-size:13px;">Nothing matches.</div>`; summary(); return; }
+    if (!list.length) { box.innerHTML = `<div style="padding:12px;color:#6b6b6b;font-size:13px;">${hid ? "Nothing in stock matches." : "Nothing matches."}</div>`; summary(); return; }
     let body = "", group = null;
     for (const r of list) {
       if (isB && r.group !== group) { group = r.group; body += `<tr><td colspan="5" style="${td}background:#fafafa;font-weight:700;">${escapeHtml(group)}</td></tr>`; }
@@ -22696,8 +22734,9 @@ function showStockCount_(kind, onDone){
     const v = inp.value.trim();
     const n = wholeNumber_(v);
     if (Number.isNaN(n)) counts.delete(r.key); else counts.set(r.key, { n, base: r.onHand });
+    kept.add(r.key);   // emptied to type again: still not a row to hide
     // Something typed that isn't a count (2.5, or a number still being typed) is said, never rounded.
-    if (Number.isNaN(n) && (v !== "" || (inp.validity && inp.validity.badInput))) failedMsg.set(r.key, "Type a whole number, 0 or more."); else failedMsg.delete(r.key);
+    if (Number.isNaN(n) && (v !== "" || (inp.validity && inp.validity.badInput))) { failedMsg.set(r.key, "Type a whole number, 0 or more."); slips.set(r.key, v); } else { failedMsg.delete(r.key); slips.delete(r.key); }
     const tr = inp.closest("tr");
     tr.querySelector(".sc-diff").innerHTML = diffHtml(r);
     tr.querySelector(".sc-act").innerHTML = actHtml(r);
@@ -22707,6 +22746,8 @@ function showStockCount_(kind, onDone){
   });
   ov.querySelector("#scSearch").addEventListener("input", draw);
   ov.querySelector("#scDiffOnly").addEventListener("change", draw);
+  ov.querySelector("#scInStock").addEventListener("change", () => { kept = new Set(rows.filter(r => inStock_(r.onHand)).map(r => r.key)); draw(); });
+  ov.querySelector("#scShowHidden").onclick = () => { const c = ov.querySelector("#scInStock"); c.checked = ov.querySelector("#scDiffOnly").checked = false; draw(); c.focus(); };   // a hidden row has no difference, so that box would go on hiding it
 
   // Corrections for the given rows (one, or every row still off). Rows the server refuses — their stock changed
   // since this window read it — are marked and the rest still apply.
@@ -22737,7 +22778,7 @@ function showStockCount_(kind, onDone){
           if (r) failedMsg.set(r.key, f.error);
         }
         // A count that was recorded is done with: the row shows the stock on record from here on.
-        for (const r of part) if (!failedMsg.has(r.key)) counts.delete(r.key);
+        for (const r of part) if (!failedMsg.has(r.key)) { counts.delete(r.key); kept.add(r.key); }
         if (d.shortMessage) short.push(d.shortMessage);
         n += (d.corrected || []).length; bad += (d.failed || []).length; sent += part.length;
       }
@@ -22805,8 +22846,8 @@ function showStockCount_(kind, onDone){
   ov.querySelector("#scAll").onclick = async () => {
     const off = rows.filter(r => diffOf(r) !== 0);
     if (!off.length) return;
-    const lines = off.slice(0, 15).map(r => `${nameOf(r)}: ${r.onHand} → ${counted(r)} (${signed(diffOf(r))})`).join("\n");
-    if (!await askConfirm_(`Record corrections for ${off.length} ${off.length === 1 ? "row" : "rows"}?\n\n${lines}${off.length > 15 ? `\n…and ${off.length - 15} more` : ""}\n\nShort stock that orders used is better taken out with Past orders…, and damaged or lost stock with Write off…, so the reports show why.`)) return;
+    const lines = off.slice(0, 15).map(r => `${nameOf(r)}: ${r.onHand} → ${counted(r)} (${signed(diffOf(r))})`).join("\n"), hid = rows.filter(hides).length;
+    if (!await askConfirm_(`Record corrections for ${off.length} ${off.length === 1 ? "row" : "rows"}?\n\n${lines}${off.length > 15 ? `\n…and ${off.length - 15} more` : ""}${hid ? `\n\n${countOf_(hid, unit)} hidden by In stock only ${hid === 1 ? "isn't" : "aren't"} counted and ${hid === 1 ? "stays" : "stay"} at 0.` : ""}\n\nShort stock that orders used is better taken out with Past orders…, and damaged or lost stock with Write off…, so the reports show why.`)) return;
     await correct(off);
   };
 
@@ -28426,6 +28467,7 @@ async function renderAdminBlanks(app) {
           <option value="">All blanks</option><option value="sale">For sale</option><option value="testing">For testing / shop use</option>
           <option value="onsale">On a product for sale</option><option value="unlinked">Not linked to any product</option><option value="low">Below reorder point</option></select>
         <label style="font-size:13px;display:inline-flex;gap:4px;align-items:center;" title="Archived blanks are retired: off this list, product linking and vendor matching. Their stock and history stay."><input type="checkbox" id="blankShowArchived"${blanksView_().archived ? " checked" : ""}> Show archived</label>
+        <label style="font-size:13px;display:inline-flex;gap:4px;align-items:center;" title="Hides the sizes with 0 on hand, then the colors and blanks with nothing left. Pieces set aside for orders are still on hand."><input type="checkbox" id="blankInStock"${blanksView_().inStock ? " checked" : ""}> In stock only</label>
         <button type="button" class="admin-btn" id="blankAddBtn" data-need="inventory.blanks:edit">+ New blank</button>
         <button type="button" class="admin-btn admin-btn-secondary" id="blankOrderBtn" data-need="inventory.blanks:edit" title="Record a whole vendor order: several blanks, shipping, R&amp;D and personal items">Receive order</button>
         ${adminMenuHtml_("Import", [
@@ -28446,6 +28488,10 @@ async function renderAdminBlanks(app) {
         <input type="file" id="blankImportPdfFile" accept="application/pdf" style="display:none;">
         <input type="file" id="blankImportCsvFile" accept=".csv,text/csv" style="display:none;">
       </div>
+      <div style="display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;font-size:13px;color:#555;line-height:1.5;">
+        <span id="blankHidden" role="status"></span>
+        <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="blankShowHidden" style="margin-bottom:8px;" hidden>Show hidden sizes</button>
+      </div>
       <div id="blanksPanel" data-keep-scroll="blanks" style="overflow:auto;max-height:66vh;border:1px solid var(--card-line);border-radius:4px;"><div class="admin-summary">Loading&hellip;</div></div>
     </div>
   `;
@@ -28453,6 +28499,8 @@ async function renderAdminBlanks(app) {
   document.getElementById("blankSearch").addEventListener("input", () => drawBlanks_(app));
   document.getElementById("blankGroup").addEventListener("change", () => drawBlanks_(app));
   document.getElementById("blankShowArchived").addEventListener("change", () => drawBlanks_(app));
+  document.getElementById("blankInStock").addEventListener("change", () => drawBlanks_(app));
+  document.getElementById("blankShowHidden").onclick = () => { const c = document.getElementById("blankInStock"); c.checked = false; drawBlanks_(app); c.focus(); };
   const refresh = () => refreshBlanks_(app);
   document.getElementById("blankAddBtn").onclick = () => showBlankModal(null, refresh);
   document.getElementById("blankOrderBtn").onclick = () => showReceiveOrderModal(refresh);
@@ -28715,6 +28763,51 @@ async function loadBlanksPanel(app) {
   }
 }
 
+// A blank's colors, each with its own sizes (migrations/0037). Falls back to the flat sizes list (grouped by color) for
+// any blank not yet carrying a colors[] array.
+function blankColors_(b) {
+  if (b.colors && b.colors.length) return b.colors;
+  const byColor = {};
+  (b.sizes || []).forEach(s => (byColor[s.color || ""] = byColor[s.color || ""] || { color: s.color || "", sizes: [] }).sizes.push(s));
+  return Object.values(byColor);
+}
+// In stock only: a copy of the blank with just the sizes in stock, and the colors that have one; null when none has. For
+// the list alone: its buttons take the whole blank from _blanksCache, so Edit never saves a blank without its other sizes.
+function blankInStock_(b) {
+  const colors = blankColors_(b).map(c => ({ ...c, sizes: (c.sizes || []).filter(s => inStock_(s.quantity)) })).filter(c => c.sizes.length);
+  return colors.length ? { ...b, whole: b, colors, sizes: colors.flatMap(c => c.sizes.map(s => s.color != null ? s : { ...s, color: c.color || "" })) } : null;
+}
+// What In stock only leaves out, said above the list. `listed`: the blanks the other filters show without it; `shown`: the
+// ones it leaves; `archived`: blanks with stock that are off the list because they are archived — still pieces on the
+// shelf, and in no total here.
+function blanksHiddenNote_(on, listed, shown, archived) {
+  const text = document.getElementById("blankHidden"), btn = document.getElementById("blankShowHidden");
+  if (!text || !btn) return;
+  const sizesOf = (b) => blankColors_(b).flatMap(c => (c.sizes || []).map(s => ({ n: Number(s.quantity) || 0, key: [b.id, s.color != null ? s.color : (c.color || ""), s.size].join("|") })));
+  const out = on ? listed.flatMap(sizesOf).filter(z => !inStock_(z.n)) : [], sizes = out.length;
+  const held = out.reduce((t, z) => t + (Number((window._blanksReserved || {})[z.key]) || 0), 0);
+  let colors = 0, blanks = 0;
+  if (on) listed.forEach(b => {
+    const cols = blankColors_(b), none = cols.filter(c => !(c.sizes || []).some(s => inStock_(s.quantity)));
+    colors += none.length;
+    if (none.length === cols.length) blanks++;
+  });
+  // In stock, but found only by a color or size it has none of.
+  const missed = on ? listed.length - blanks - shown.length : 0;
+  const below = on ? shown.flatMap(sizesOf).filter(z => z.n < 0).length : 0;
+  const arch = archived.flatMap(sizesOf), pieces = arch.reduce((t, z) => t + Math.max(0, z.n), 0), archBelow = arch.filter(z => z.n < 0).length;
+  const whole = [colors ? countOf_(colors, "whole color") : "", blanks ? countOf_(blanks, "whole blank") : ""].filter(Boolean).join(" and ");
+  const say = !on ? "" : [
+    sizes ? `Hidden, with 0 on hand: ${countOf_(sizes, "size")}${whole ? `, leaving out ${whole}` : ""}.` : whole ? `Hidden: ${whole} with no sizes.` : listed.length ? "In stock only hides nothing." : "",
+    held ? `${countOf_(held, "piece")} set aside for orders ${held === 1 ? "is" : "are"} of hidden sizes, though none are on hand.` : "",
+    missed ? `${countOf_(missed, "blank")} with stock ${missed === 1 ? "is" : "are"} left out as well: only a hidden size matches.` : "",
+    below ? `${countOf_(below, "size")} ${below === 1 ? "is" : "are"} below 0, which is a mistake to put right in Count stock.` : "",
+    archived.length ? `Not listed or in the totals: ${countOf_(archived.length, "archived blank")} with ${[pieces || !archBelow ? `${countOf_(pieces, "piece")} on hand` : "", archBelow ? `${countOf_(archBelow, "size")} below 0` : ""].filter(Boolean).join(" and ")}. Tick Show archived to see ${archived.length === 1 ? "it" : "them"}.` : "",
+  ].filter(Boolean).join(" ");
+  if (text.textContent !== say) text.textContent = say;   // a screen reader says it only when it changes
+  btn.hidden = !(sizes || whole);
+}
+
 // Filters the loaded blanks by the search box (same idea as Threads) and draws the table. Matches
 // name, vendor, brand, SKU, color, type and size names, case-insensitively; totals cover what's shown.
 function drawBlanks_(app) {
@@ -28725,33 +28818,45 @@ function drawBlanks_(app) {
   view.q = (document.getElementById("blankSearch") || {}).value || "";
   view.group = (document.getElementById("blankGroup") || {}).value || "";
   view.archived = !!(document.getElementById("blankShowArchived") || {}).checked;
+  view.inStock = !!(document.getElementById("blankInStock") || {}).checked;
   const q = view.q.toLowerCase().trim();
   // For sale vs for testing / shop use (migrations/0060) — the blank type's flag.
   const grp = view.group;
   // …and on a product for sale (a visible product uses it) / not linked to any product.
   const uses = (b) => (window._blankProducts || {})[b.id] || [];
-  // Archived blanks (migrations/0104) only with Show archived.
-  const inGroup = all.filter(b => view.archived || !b.archivedAt).filter(b => !grp ? true : grp === "testing" ? b.forTesting : grp === "sale" ? !b.forTesting
+  // With In stock only, the search and Below reorder point look at the sizes still listed, not the hidden ones.
+  const isLow = (b) => b.whole ? b.sizes.some(s => (window._blanksLow || {})[[b.id, s.color, s.size].join("|")])
+    : Object.keys(window._blanksLow || {}).some(k => k.split("|")[0] === String(b.id));
+  // A blank from before each held many colors has one of its own: not searched once that color is among the hidden ones.
+  const own = (b) => { const has = (x) => blankColors_(x).some(c => c.color === b.color); return b.whole && has(b.whole) && !has(b) ? "" : b.color; };
+  const fits = (b) => (!grp ? true : grp === "testing" ? b.forTesting : grp === "sale" ? !b.forTesting
     : grp === "onsale" ? uses(b).some(p => p.visible) : grp === "unlinked" ? !uses(b).length && !(b.standsInForIds || []).length
-    : grp === "low" ? Object.keys(window._blanksLow || {}).some(k => k.split("|")[0] === String(b.id)) : true);
-  const shown = !q ? inGroup : inGroup.filter(b => [b.name, b.vendor, b.brand, b.sku, b.color, b.productType, b.needleType,
+    : grp === "low" ? isLow(b) : true)
+    && (!q || [b.name, b.vendor, b.brand, b.sku, own(b), b.productType, b.needleType,
       ...(b.colors || []).map(c => c.color), ...(b.sizes || []).map(z => z.size), ...uses(b).map(p => p.name)]
     .some(v => String(v || "").toLowerCase().includes(q)));
+  // Archived blanks (migrations/0104) only with Show archived.
+  const current = all.filter(b => view.archived || !b.archivedAt), stocked = (list) => list.map(blankInStock_).filter(b => b && fits(b));
+  const shown = view.inStock ? stocked(current) : current.filter(fits);
+  const archivedStock = view.inStock && !view.archived ? stocked(all.filter(b => b.archivedAt)) : [];
+  blanksHiddenNote_(view.inStock, view.inStock ? current.filter(fits) : shown, shown, archivedStock);
   const hidden = view.archived ? 0 : all.filter(b => b.archivedAt).length;
-  if (!shown.length && hidden && !q && !grp) {
+  if (!current.length && hidden && !q && !grp) {
     window._blanksCache = all;
     panel.innerHTML = `<div class="admin-empty">Every blank is archived. Tick Show archived to see the ${hidden}.</div>`;
     return;
   }
-  renderBlanksTable(panel, app, shown, q || grp);
+  renderBlanksTable(panel, app, shown, q || grp, { inStock: view.inStock, archivedStock: archivedStock.length });
 }
 
-function renderBlanksTable(panel, app, blanks, query) {
+function renderBlanksTable(panel, app, blanks, query, only = {}) {
   // The row buttons look blanks up by id here — always the FULL list, not just the filtered rows.
   window._blanksCache = window._blanksAll || blanks;
 
   if (blanks.length === 0) {
-    panel.innerHTML = query
+    panel.innerHTML = only.inStock && (window._blanksAll || []).length
+      ? `<div class="admin-empty">${query ? "Nothing in stock matches." : "No blanks are in stock."}</div>`
+      : query
       ? `<div class="admin-empty">No blanks match &ldquo;${escapeHtml(query)}&rdquo;.</div>`
       : `<div class="admin-empty">No blanks yet. Click "+ New blank" to add one.</div>`;
     return;
@@ -28791,10 +28896,7 @@ function renderBlanksTable(panel, app, blanks, query) {
 
     byType[type].forEach(b => {
       const setAside = (sz, c) => Number((window._blanksReserved || {})[[b.id, sz.color != null ? sz.color : (c.color || ""), sz.size].join("|")]) || 0;
-      // A blank now holds many colors, each with its own sizes (migrations/0037). Fall back to the
-      // flat sizes list (grouped by color) for any blank not yet carrying a colors[] array.
-      let cols = (b.colors && b.colors.length) ? b.colors : null;
-      if (!cols) { const byColor = {}; (b.sizes || []).forEach(s => (byColor[s.color || ""] = byColor[s.color || ""] || { color: s.color || "", sizes: [] }).sizes.push(s)); cols = Object.values(byColor); }
+      let cols = blankColors_(b);
       if (!cols.length) cols = [{ color: b.color || "", sizes: [] }];
       const colorBlocks = cols.map(c => {
         const cells = (c.sizes || []).length
@@ -28807,7 +28909,7 @@ function renderBlanksTable(panel, app, blanks, query) {
                 low ? `Below its reorder point: keep ${low.keep}, ${Math.max(0, low.free)} free${low.onOrder ? ` (counting ${low.onOrder} on order)` : ""} — see Blanks to order.` : ""].filter(Boolean);
               const tip = tips.length ? ` title="${escapeHtml(tips.join(" "))}"` : "";
               const bg = out ? "#fef2f2" : low ? "#fffbeb" : "var(--surface,#fff)", fg = out ? "#b03a2e" : low ? "#92400e" : "var(--ink)";
-              return `<span class="blank-size-cell${low ? " blank-size-low" : ""}"${tip} style="display:inline-block;margin:1px 3px 1px 0;padding:1px 6px;border:1px solid ${low && !out ? "#fcd34d" : "var(--border,#ccc)"};border-radius:3px;font-size:11px;white-space:nowrap;background:${bg};color:${fg}">${escapeHtml(s.size)}: ${s.quantity}${held ? ` <span style="color:#b45309;">· ${held} set aside</span>` : ""}${low ? ` <span style="color:#92400e;">· keep ${low.keep}</span>` : ""}${costs ? " · " + blankSizePrices_(s) : ""}</span>`;
+              return `<span class="blank-size-cell${low ? " blank-size-low" : ""}"${tip} style="display:inline-block;margin:1px 3px 1px 0;padding:1px 6px;border:1px solid ${low && !out ? "#fcd34d" : "var(--border,#ccc)"};border-radius:3px;font-size:11px;white-space:nowrap;background:${bg};color:${fg}">${escapeHtml(s.size)}: ${s.quantity}${only.inStock && s.quantity < 0 ? " · below 0" : ""}${held ? ` <span style="color:#b45309;">· ${held} set aside</span>` : ""}${low ? ` <span style="color:#92400e;">· keep ${low.keep}</span>` : ""}${costs ? " · " + blankSizePrices_(s) : ""}</span>`;
             }).join("")
           : `<span style="color:var(--ink-soft);font-size:12px;">No sizes</span>`;
         const firstImg = (c.images && c.images[0]) ? (typeof c.images[0] === "object" ? c.images[0].url : c.images[0]) : "";
@@ -28816,7 +28918,7 @@ function renderBlanksTable(panel, app, blanks, query) {
       }).join("");
       const totalStock = cols.reduce((s, c) => s + (c.sizes || []).reduce((t, r) => t + r.quantity, 0), 0);
       const totalValue = costs ? cols.reduce((s, c) => s + (c.sizes || []).reduce((t, r) => t + r.quantity * (Number(r.purchasePrice) || 0), 0), 0) : 0;
-      const totalHeld = cols.reduce((s, c) => s + (c.sizes || []).reduce((t, r) => t + setAside(r, c), 0), 0);
+      const totalHeld = (b.whole ? blankColors_(b.whole) : cols).reduce((s, c) => s + (c.sizes || []).reduce((t, r) => t + setAside(r, c), 0), 0);
       sectionStock += totalStock;
       sectionValue += totalValue;
       if (b.forTesting) { testingValue += totalValue; testingStock += totalStock; }
@@ -28851,9 +28953,12 @@ function renderBlanksTable(panel, app, blanks, query) {
     html += `<div style="text-align:right;font-size:12px;color:var(--ink-soft);padding:3px 10px 12px;border-bottom:1px solid var(--card-line);">${escapeHtml(label)} ${costs ? "held value" : "in stock"}: <strong style="color:var(--ink);">${sectionStock} units${costs ? ` · ${adminMoney_(sectionValue)}` : ""}</strong></div>`;
   });
 
-  html += costs ? `<div style="text-align:right;font-size:13px;font-weight:700;padding:12px 10px;border-top:2px solid var(--border,#ccc);margin-top:4px;">${query ? "Matching blanks' held value" : "Total held inventory value"}: ${adminMoney_(grandTotalValue)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${grandTotalStock} units)</span>
+  // In stock only leaves out sizes with 0 on hand, which are worth nothing, so the totals are the same with and without it.
+  // An archived blank's stock is another matter: then it isn't the total, and doesn't say so.
+  const part = only.archivedStock ? " (archived blanks not included)" : "";
+  html += costs ? `<div style="text-align:right;font-size:13px;font-weight:700;padding:12px 10px;border-top:2px solid var(--border,#ccc);margin-top:4px;">${query ? "Matching blanks' held value" : part ? "Held value" : "Total held inventory value"}${part}: ${adminMoney_(grandTotalValue)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${grandTotalStock} units)</span>
     <div class="blank-group-totals" style="font-weight:400;font-size:12px;color:var(--ink-soft);margin-top:2px;">For sale ${adminMoney_((grandTotalValue - testingValue))} (${grandTotalStock - testingStock} units) · For testing / shop use ${adminMoney_(testingValue)} (${testingStock} units)</div></div>`
-    : `<div style="text-align:right;font-size:13px;font-weight:700;padding:12px 10px;border-top:2px solid var(--border,#ccc);margin-top:4px;">${query ? "Matching blanks in stock" : "Total blanks in stock"}: ${grandTotalStock} units
+    : `<div style="text-align:right;font-size:13px;font-weight:700;padding:12px 10px;border-top:2px solid var(--border,#ccc);margin-top:4px;">${query ? "Matching blanks in stock" : part ? "Blanks in stock" : "Total blanks in stock"}${part}: ${grandTotalStock} units
     <div class="blank-group-totals" style="font-weight:400;font-size:12px;color:var(--ink-soft);margin-top:2px;">For sale ${grandTotalStock - testingStock} units · For testing / shop use ${testingStock} units</div></div>`;
   panel.innerHTML = html;
 

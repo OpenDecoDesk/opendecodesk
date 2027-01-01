@@ -110,6 +110,40 @@ test("Count stock settles a difference with a correction", async ({ page }) => {
   await expect(blankRow(page)).toContainText("M: 6");
 });
 
+test("In stock only hides the sizes with none, on Blanks and in Count stock, with the keyboard alone", async ({ page }) => {
+  await openBlanks(page);
+  const only = page.getByRole("checkbox", { name: "In stock only" });
+  await only.focus();
+  await page.keyboard.press("Space");
+  await expect(blankRow(page)).toContainText("M: 6");
+  await expect(blankRow(page)).not.toContainText("L: 0");
+  await expect(page.getByRole("status").filter({ hasText: "Hidden, with 0 on hand: 1 size." })).toBeVisible();
+  // The same in the count window: a count typed is there before, during and after, and nothing is recorded.
+  await page.getByRole("button", { name: "Count stock…" }).click();
+  const dlg = page.getByRole("dialog", { name: "Count stock — blanks" });
+  await dlg.getByRole("searchbox", { name: "Search" }).fill(BLANK);
+  const m = dlg.getByRole("row", { name: /^Navy · M 6/ }), l = dlg.getByRole("row", { name: /^Navy · L 0/ });
+  await expect(l).toBeVisible();
+  await m.getByRole("spinbutton", { name: "Counted" }).fill("0");
+  await dlg.getByRole("checkbox", { name: "In stock only" }).focus();
+  await page.keyboard.press("Space");
+  await expect(l).toHaveCount(0);
+  await expect(m.getByRole("spinbutton", { name: "Counted" })).toHaveValue("0");
+  const show = dlg.getByRole("button", { name: "Show hidden sizes" });
+  await show.focus();
+  await page.keyboard.press("Enter");
+  await expect(l).toBeVisible();
+  await expect(m.getByRole("spinbutton", { name: "Counted" })).toHaveValue("0");
+  await expect(dlg.getByRole("checkbox", { name: "In stock only" })).toBeFocused();
+  await m.getByRole("spinbutton", { name: "Counted" }).fill("6");
+  await dlg.getByRole("button", { name: "Close" }).last().click();
+  await page.getByRole("dialog", { name: /Discard/ }).getByRole("button", { name: /Discard/ }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect(blankRow(page)).toContainText("M: 6");
+  await page.getByRole("button", { name: "Show hidden sizes" }).click();
+  await expect(blankRow(page)).toContainText("L: 0");
+});
+
 test("a reorder point below stock puts a restock on Blanks to order", async ({ page }) => {
   await openBlanks(page);
   await blankRow(page).getByRole("button", { name: "Edit" }).click();

@@ -62,10 +62,10 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   await db.setFinishedCount(d1, { orgId: "club", productId: "p3", size: "", quantity: 4 });
 
   console.log("=== The Count stock window ===");
-  const { w, d, wait, sent } = await require("./testlib/stock-page")(S);
+  const { w, d, wait, settled, sent } = await require("./testlib/stock-page")(S);
   const row = (id) => [...d.querySelectorAll("#scTable tr[data-sc]")].find(t => t.dataset.sc.split("|")[0] === String(id));
   const type = (id, v) => { const i = row(id).querySelector(".sc-count"); i.value = String(v); i.dispatchEvent(new w.Event("input", { bubbles: true })); };
-  const reload = async (f) => { const n = sent.filter(x => x.action === "getBlanks" || x.action === "listTransfers").length; await f(); await wait(() => sent.filter(x => x.action === "getBlanks" || x.action === "listTransfers").length > n); await new Promise(z => setTimeout(z, 60)); };
+  const reload = async (f) => { const n = sent.filter(x => x.action === "getBlanks" || x.action === "listTransfers").length; await f(); await wait(() => sent.filter(x => x.action === "getBlanks" || x.action === "listTransfers").length > n); await settled(); };
   w.showStockCount_("blanks", () => {});
   await wait(() => row(a) && row(b));
   type(a, 7); type(b, 8);

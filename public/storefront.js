@@ -628,6 +628,10 @@ function focusConfirmation_(){
   if(title.scrollIntoView) title.scrollIntoView({ block: "start" });
   title.focus({ preventScroll: true });
 }
+// Email availability tells us nothing about delivery of an individual receipt.
+function orderContactHtml_(){
+  return `${business.supportEmail ? `Email <a href="mailto:${escapeHtml(business.supportEmail)}">${escapeHtml(business.supportEmail)}</a>` : "Contact the shop"} and give your order number.`;
+}
 function renderStripeSuccess(app, orgId, org, orderId){
   document.title = org.name + " — Payment received";
   // Whether this install can email (the order's answer, remembered with the pending order). Not known, as in another
@@ -645,11 +649,9 @@ function renderStripeSuccess(app, orgId, org, orderId){
       <h2 id="confirmationTitle" tabindex="-1">Thank you — your payment went through.</h2>
       <div class="order-number">${escapeHtml(orderId || "")}</div>
       ${gift && emailOn === false ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is paid for, but this shop can't email it. Save your order number and contact the shop to get the gift card. A gift card never expires.</p>`
-      : gift ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is on its way: we're emailing it to ${escapeHtml(gift.recipientEmail || "them")} now. Stripe emails you a receipt for the card payment. A gift card never expires.</p>`
-      : emailOn === true ? `<p>Your order for ${escapeHtml(org.name)} is in. Stripe emails you a receipt for the card payment, and we'll email you once we've confirmed your order.</p>`
+      : gift ? `<p>Your gift card for ${escapeHtml(gift.recipientName || "your recipient")} is paid for. Save your order number in case the gift card doesn’t reach ${escapeHtml(gift.recipientEmail || "them")}. A gift card never expires.</p>`
       : `<p>Your order for ${escapeHtml(org.name)} is in. ${emailOn === false ? "This shop doesn't send order emails, so please save your order number." : "Please save your order number."}</p>`}
-      <p>Questions about your order? ${emailOn === true ? "Reply to your order email."
-        : `${business.supportEmail ? `Email <a href="mailto:${escapeHtml(business.supportEmail)}">${escapeHtml(business.supportEmail)}</a>` : "Contact the shop"} and give your order number.`}</p>
+      <p>Questions about your order? ${orderContactHtml_()}</p>
       <br>
       <button class="confirmation-back" data-action="go-org" data-org="${orgId}" style="background:none; border:none; margin-top:12px;">&larr; Back to ${escapeHtml(org.name)}</button>
     </div>
@@ -2538,6 +2540,14 @@ function sfViewerExtra_(link){
   return `<label class="lb-pick"><input type="checkbox" data-sf-design="${escapeHtml(k)}"${sf_.designs.has(k) ? " checked" : ""}> Show items with this design</label>`;
 }
 
+// A blank size still has a starting price. Include all selected extras without choosing a size for the shopper.
+function plainPriceLabel_(p, size, extras){
+  const prices = productIsSized_(p) && !size ? Object.values(p.sizePricing).map(Number).filter(Number.isFinite) : [];
+  const base = prices.length ? Math.min(...prices) : Number(priceFor(p, size) || 0);
+  const from = prices.length && Math.max(...prices) > base;
+  return (from ? "from $" : "$") + (base + extras).toFixed(2);
+}
+
 function renderProductRow(p, org){
   if(p.configurable) return renderConfigurableProduct(p, org);
   // Not every garment supports the full XS–4XL range — restrict the dropdown
@@ -2546,15 +2556,8 @@ function renderProductRow(p, org){
   const isSized = productIsSized_(p);
   const sizeChoices = isSized ? productSizes_(p.sizePricing) : [];
   const defaultSize = sizeChoices[0];
-  // A design the customer must upload (migrations/0054) is part of the price from the start.
-  const requiredAddOn = p.customDesign && p.customDesign.required ? customDesignAddOnCents_(p) / 100 : 0;
-  // Sizes priced differently: "from" the lowest until a size is picked (updateProductPrice then shows that size's).
-  const sizePrices = isSized ? sizeChoices.map(s => Number(p.sizePricing[s])).filter(Number.isFinite) : [];
-  const pricesVary = sizePrices.length > 1 && Math.min(...sizePrices) !== Math.max(...sizePrices);
-  const priceLabel = !isSized
-    ? `$${(Number(p.flatPrice || 0) + requiredAddOn).toFixed(2)}`
-    : pricesVary ? `from $${(Math.min(...sizePrices) + requiredAddOn).toFixed(2)}`
-    : `$${((priceFor(p, defaultSize) || Math.min(...Object.values(p.sizePricing))) + requiredAddOn).toFixed(2)}`;
+  const ownDesign = p.customDesign && (p.customDesign.required || customDesignUploads_[p.id + "|" + CUSTOM_PLAIN_LOC]);
+  const priceLabel = plainPriceLabel_(p, "", ownDesign ? customDesignAddOnCents_(p) / 100 : 0);
 
   const sizeOptions = isSized
     ? `<select id="size-${p.id}" aria-label="Size for ${escapeHtml(p.name)}" data-pid="${p.id}">${sizeChoices.length > 1 ? '<option value="" disabled selected>Choose size</option>' : ""}${sizeChoices.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")}</select>`
@@ -3124,7 +3127,7 @@ function unpaidCardBannerHtml_(){
   return `<div class="unpaid-bar" id="unpaidBar" role="alert">
     <strong>Your card payment wasn't finished.</strong> Order <span class="mono">${escapeHtml(u.orderId)}</span>${amount} is saved but not paid — you don't need to order again.
     ${u.token ? `<div><button type="button" data-action="retry-card">Pay${amount ? " $" + Number(u.total).toFixed(2) : ""} by card</button><button type="button" class="link" data-action="dismiss-unpaid">Close</button></div>` : `<div><button type="button" class="link" data-action="dismiss-unpaid">Close</button></div>`}
-    <div style="font-size:13px;margin-top:6px;">To pay another way or change the order, contact the shop${u.emailOn === false ? " and give this order number" : " — your order email has the details"}.</div>
+    <div style="font-size:13px;margin-top:6px;">To pay another way or change the order, contact the shop and give this order number.</div>
   </div>`;
 }
 let leftForCard_ = false;   // this page sent the shopper to Stripe; Back can show it again just as it was left
@@ -4902,7 +4905,7 @@ async function placeOrder(orgId){
   checkoutError_("");
   if(!name){ checkoutError_("Please add your name.", "custName"); return; }
   if(!contact || !contact.includes("@") || !contact.includes(".")){
-    checkoutError_("Please add a valid email address — your order details are sent there.", "custContact");
+    checkoutError_("Please add a valid email address so the shop can contact you.", "custContact");
     return;
   }
   const enabledPayments = (currentOrg && currentOrg.enabledPayments) || [];
@@ -5066,8 +5069,6 @@ async function placeOrder(orgId){
       });
       order.giftTaken = Math.round(order.giftCardUse.reduce((s, u) => s + Math.round(u.taken * 100), 0)) / 100;
     }
-    // No email set up on this install: the confirmation doesn't promise a copy by email.
-    if(saved && saved.emailOn === false) order.noEmail = true;
   }catch(err){
     // No confirmation page (and no hand-off to Stripe) without the server's word that the order exists.
     // The cart is left intact for a retry, which resends the same order id (orderIdForAttempt_), so trying
@@ -5141,14 +5142,10 @@ function updateProductPrice(productId){
   if(!priceEl || !activeCatalog) return;
   const product = activeCatalog.products.find(p => p.id === productId);
   if(!product) return;
-  const base = !productIsSized_(product)
-    ? product.flatPrice
-    : (sizeEl ? priceFor(product, sizeEl.value) : null);
-  if(base == null) return;
   const personalized = persEl && persEl.checked;
   const persFee = (personalized && product.personalizationPrice != null) ? product.personalizationPrice : 0;
   const customFee = plainCustomOn_(product) ? customDesignAddOnCents_(product) / 100 : 0;
-  priceEl.textContent = "$" + (base + persFee + customFee).toFixed(2);
+  priceEl.textContent = plainPriceLabel_(product, sizeEl ? sizeEl.value : "", persFee + customFee);
 
   // Update the stock badge for the newly selected size.
   const stockWrap = document.getElementById("stock-" + productId);
@@ -5220,7 +5217,7 @@ function confirmationPaymentBase_(order){
   if(m === "Pay later") return "Your order is in. No payment was taken. Arrange payment directly with the shop.";
   if(["Venmo","Zelle","Check"].includes(m) && typeof currentOrg !== "undefined" && currentOrg?.enabledPayments?.includes("Pay later"))
     return "Your order is in. Use the details below to pay. The shop verifies payments manually. If you already paid, please don’t pay again.";
-  if(m === "Venmo" || m === "Zelle" || m === "Check") return "Your order is in. Please pay using the details below — we'll email you once your payment is received.";
+  if(m === "Venmo" || m === "Zelle" || m === "Check") return "Your order is in. Please pay using the details below.";
   if(m === NET30_METHOD_){
     if (typeof currentOrg !== "undefined" && currentOrg?.hybridWeb)
       return "Your order is in and unpaid. The shop will review your Net 30 request and contact you about billing." +
@@ -5287,8 +5284,7 @@ function showConfirmation(orgId, order){
       ${(order.giftCardUse || []).filter(u => u.refused).map(u => `<p class="gift-refused" role="status">Gift card ••${escapeHtml(u.last4)} couldn't be used${u.reason ? ": " + escapeHtml(u.reason) : ""}. The rest of your order is paid the usual way.</p>`).join("")}
       ${order.cardStartFailed && unpaidCardNotice ? unpaidCardBannerHtml_() : ""}
       ${paymentHtml}
-      ${order.noEmail ? `<p style="font-size:13px;">Keep your order number for any question about this order.</p>`
-        : `<p style="font-size:13px;">We'll email a copy to ${escapeHtml(order.contact)} — keep your order number ${escapeHtml(order.orderId)} in case it doesn't arrive.</p>`}
+      <p style="font-size:13px;">Keep your order number ${escapeHtml(order.orderId)}. Need a receipt? ${orderContactHtml_()}</p>
       <br>
       <button class="confirmation-back" data-action="go-org" data-org="${orgId}" style="background:none; border:none; margin-top:12px;">&larr; Back to ${escapeHtml(org.name)}</button>
     </div>

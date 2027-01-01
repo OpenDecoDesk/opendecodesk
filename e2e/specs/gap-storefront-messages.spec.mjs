@@ -76,16 +76,13 @@ test("with no email set up, the confirmation tells the customer to keep the orde
   const order = await placeOrder(page, shop, { payment: "Check", customer: uniq("Casey Keepnumber"), email: "keepnumber@example.test" });
   const conf = page.locator(".confirmation");
   await expect(conf.locator(".order-number")).toContainText(order.orderId);
-  await expect(conf).toContainText("Keep your order number for any question about this order.");
+  await expect(conf).toContainText(`Keep your order number ${order.orderId}. Need a receipt?`);
   await expect(conf).not.toContainText("emailed to");
   await expect(conf).not.toContainText("email a copy");
 });
 
-// Review #109: the copy is emailed after the server has answered, and that send can fail, so with email set up the
-// confirmation says a copy WILL be emailed and points to the order number in case it doesn't arrive — never that it
-// already was. This install has no email provider, so the order's answer is made to say emailOn: true, as an
-// install with one would.
-test("with email set up, the confirmation says a copy will be emailed and to keep the order number", async ({ as, api }) => {
+// The provider can be configured even when the receipt is rate limited or delivery fails.
+test("with email set up, the confirmation still works without a receipt", async ({ as, api }) => {
   const shop = await makeShop(api, { prefix: "willemail", products: PRODUCTS });
   const page = await as(null);
   await page.route("**/api/orders", async (route) => {
@@ -96,7 +93,7 @@ test("with email set up, the confirmation says a copy will be emailed and to kee
   });
   const order = await placeOrder(page, shop, { payment: "Check", customer: uniq("Casey Willemail"), email: "willemail@example.test" });
   const conf = page.locator(".confirmation");
-  await expect(conf).toContainText(`We'll email a copy to willemail@example.test — keep your order number ${order.orderId} in case it doesn't arrive.`);
-  await expect(conf).not.toContainText("was emailed");
-  await expect(conf).not.toContainText("Keep your order number for any question about this order.");
+  await expect(conf).toContainText(`Keep your order number ${order.orderId}. Need a receipt?`);
+  await expect(conf).toContainText("give your order number");
+  await expect(conf).not.toContainText(/was emailed|email a copy|email you|rate limit/i);
 });

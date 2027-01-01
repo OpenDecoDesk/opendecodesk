@@ -54,6 +54,25 @@ const {makeAuth}=require("./testlib/auth-harness");
   assert.equal(app.querySelectorAll("option").length,2);
   assert.equal(app.querySelectorAll("input:checked").length,1);
   w.close();
+  // Apply the remaining-quantity filter before the 100-line page limit.
+  A.d1._raw.exec(`UPDATE order_items SET manufacturedQty=qty WHERE orderId='A';
+    INSERT INTO order_items(orderId,orgId,productId,name,type,qty,manufacturedQty,unitPriceCents,lineTotalCents)
+    VALUES('A','north','PART','Tee','shirt',2,1,100,200);
+    WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
+    INSERT INTO order_items(orderId,orgId,productId,name,type,qty,unitPriceCents,lineTotalCents)
+    SELECT 'A','north','OPEN'||i,'Tee','shirt',1,100,100 FROM n`);
+  const first=(await call(north)).body;
+  assert.equal(first.more,true);
+  assert.equal(first.jobs.length,100);
+  assert.equal(first.jobs[0].productId,"PART");
+  assert.ok(first.jobs.every(j=>j.orderId==="A" && j.manufacturedQty<j.qty));
+  const after=first.jobs.at(-1).id;
+  const last=(await call(north,{after})).body;
+  assert.deepEqual(last.jobs.map(j=>j.productId),["OPEN100"]);
+  assert.equal(last.more,false);
+  assert.equal((await call(south,{orgId:"north",after})).status,403);
+  A.d1._raw.exec("UPDATE order_items SET manufacturedQty=qty WHERE orderId='A'");
+  assert.deepEqual((await call(north)).body.jobs,[]);
   const ver=(await call(owner)).body.branches.find(b=>b.orgId==="north").version;
   assert.equal((await call(owner,save("north",null,ver))).status,200);
   assert.equal((await call(north,{orgId:"north"})).status,403);

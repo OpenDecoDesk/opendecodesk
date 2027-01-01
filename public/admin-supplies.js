@@ -181,7 +181,7 @@
         receive: `<label class="cust-field"><span>Quantity received (${unit})</span><input id="supMQty" inputmode="decimal"></label>
           ${costs ? `<label class="cust-field cap-mt"><span>Total cost ($)</span><input id="supMCost" inputmode="decimal" placeholder="e.g. 42.50"></label>
           <div class="cust-note">The average cost per ${unit} becomes (what is in stock × its average + this cost) ÷ the new quantity. Left blank, it comes in at the current average.</div>` : `<div class="cust-note">Its cost is added by someone who sees costs.</div>`}`,
-        count: `<div class="cust-note">In stock now: <strong>${escapeHtml(qty(s.quantity))} ${unit}</strong>. Type what you counted; the difference is recorded.</div>
+        count: `<div class="cust-note">In stock now: <strong><span id="supMNow">${escapeHtml(qty(s.quantity))}</span> ${unit}</strong>. Type what you counted; the difference is recorded.</div>
           <label class="cust-field"><span>Counted (${unit})</span><input id="supMQty" inputmode="decimal"></label>`,
         adjust: `<div class="cust-note">In stock now: <strong>${escapeHtml(qty(s.quantity))} ${unit}</strong>. Add with a plain number, take away with a minus (−3).</div>
           <label class="cust-field"><span>Change (${unit})</span><input id="supMQty" inputmode="decimal" placeholder="e.g. -3"></label>`,
@@ -191,9 +191,14 @@
         <label class="cust-field cap-mt"><span>Note${kind === "adjust" ? " (why)" : " (optional)"}</span><input id="supMNote" maxlength="300" placeholder="${kind === "adjust" ? "e.g. Damaged roll" : ""}"></label>
         <div class="cust-err" id="supMErr" role="alert"></div>
         <div class="admin-actions"><button type="button" class="admin-btn" id="supMSave">${{ receive: "Receive", count: "Save count", adjust: "Adjust" }[kind]}</button>
-          <button type="button" class="admin-btn admin-btn-secondary" id="supMCancel">Cancel</button></div>`, 460, { guard: true });
+          <button type="button" class="admin-btn admin-btn-secondary" id="supMCancel">Cancel</button></div>`, 460, { guard: true, canClose: () => !busy() });
       const q = (x) => ov.querySelector(x);
-      q("#supMCancel").addEventListener("click", close);
+      // The stock changed after a count was typed: it has to be typed again (the same number too) before it is saved.
+      let again = false;
+      q("#supMQty").addEventListener("input", () => { again = false; });
+      let saving = false;   // it doesn't close on a save: whether it worked is said here
+      const busy = () => { if (saving) q("#supMErr").textContent = "Still saving. Try again when it is done."; return saving; };
+      q("#supMCancel").addEventListener("click", () => { if (!busy()) close(); });
       q("#supMSave").addEventListener("click", async () => {
         const err = q("#supMErr"); err.textContent = "";
         const n = toQty(q("#supMQty").value), note = q("#supMNote").value.trim();
@@ -205,20 +210,35 @@
           if (costs) { const c = q("#supMCost").value.trim(); if (c !== "") { const cents = toCents(c); if (!(cents >= 0)) { err.textContent = "The total cost is dollars and cents, like 42.50."; return; } ask.totalCostCents = cents; } }
         } else if (kind === "count") {
           if (!(n >= 0)) { err.textContent = "What you counted is 0 or more."; return; }
+          if (again) { err.textContent = `The stock changed after you typed ${qty(n)}: there are ${qty(s.quantity)} now. Count again and type the number, then choose Save count.`; q("#supMQty").focus(); return; }
           ask.action = "countSupply"; ask.counted = n; ask.onHand = s.quantity;
         } else {
           if (!Number.isFinite(n) || !n) { err.textContent = "Type the change, like 5 or -3."; return; }
           if (!note) { err.textContent = "Say why in the note."; return; }
           ask.action = "adjustSupply"; ask.qty = n;
         }
-        const btn = q("#supMSave"); btn.disabled = true;
+        const btn = q("#supMSave"), typed = q("#supMQty").value; btn.disabled = true;
+        // While it is saved: a count can be typed again (the newest one stays, below); what adds to the stock can't.
+        const lock = [q("#supMNote"), q("#supMCost"), kind === "count" ? null : q("#supMQty")].filter(Boolean);
+        lock.forEach(x => { x.readOnly = true; }); saving = true;
         // The answer's stock goes on the row at once: a second count, before the list is back, is typed against it.
-        try { const d = await adminApi_(ask); if (d && d.supply) Object.assign(s, d.supply); close(); showToast({ receive: "Received.", count: "Count saved.", adjust: "Adjusted." }[kind]); if (stillOn(root)) load(); }
+        try {
+          const d = await adminApi_(ask); if (d && d.supply) Object.assign(s, d.supply);
+          const v = q("#supMQty").value;
+          if (kind === "count" && v !== typed && toQty(v) !== n) {
+            q("#supMNow").textContent = qty(s.quantity);
+            again = Number(s.quantity) !== n && v.trim() !== "";
+            err.textContent = `${qty(n)} was saved.${Number(s.quantity) !== n ? ` The stock changed again since: there are ${qty(s.quantity)} now.` : ""}${again ? ` Count again: the ${v.trim()} typed before that can't be saved.` : v.trim() ? ` The ${v.trim()} typed after that isn't saved yet: choose Save count to save it.` : ""}`;
+            btn.disabled = false; if (stillOn(root)) load();
+            return;
+          }
+          close(); showToast({ receive: "Received.", count: "Count saved.", adjust: "Adjusted." }[kind]); if (stillOn(root)) load(); }
         catch (e) {
           err.textContent = e.message || "Couldn't save."; btn.disabled = false;
           // Counted against a number that isn't the stock any more: the list behind takes the new one.
           if (kind === "count" && /changed while you were counting/.test(err.textContent)) { err.textContent += " Close this window and choose Count once more."; if (stillOn(root)) load(); }
         }
+        finally { saving = false; lock.forEach(x => { x.readOnly = false; }); }
       });
       q("#supMQty").focus();
     }

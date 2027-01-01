@@ -511,6 +511,17 @@ window itself don't do that. Finished stock and supplies refuse an out-of-date c
 Corrections are audited as "Blank / Transfer stock count corrected". Writing off and correcting need
 full access to Blanks or Transfers, like a plain write-off.
 
+**Typing while a count is saved.** You can go on counting while a correction or a write-off is being saved. If you
+change a number whose own row is being saved, the first number is recorded, and the row says which one was saved and
+that the newer one isn't yet: choose **Correct count** again. One save runs at a time, and the window stays open until
+it's answered. If a save fails, or its answer never arrives, the list is read again, so you see what was really
+recorded. In **Correct all remaining differences**, a row you change before it's sent is left out, and the window says
+how many. Finished stock and a supply's **Count** keep a newer number the same way.
+
+If the stock changes for another reason after you type a number, the row asks you to count again, and the button does
+nothing until you type it, even if it's the same number. This includes pieces you make for stock after typing a count in
+Finished stock, and a number typed during a save whose answer never arrived.
+
 **Counting only what's in stock.** **In stock only** in the count window hides the rows with 0 in the system. It
 changes what is listed and nothing else: a hidden row is never counted or changed, and **Correct all remaining
 differences** says how many are hidden. What you typed stays when you turn it on or off, and a row you typed in, or

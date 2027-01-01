@@ -37,7 +37,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
 
   const act = async (b) => S.admin({ org: "club", ...b }, { warm: true });
 
-  const { w, d, wait, sent } = await require("./testlib/stock-page")(S);
+  const { w, d, wait, settled, sent } = await require("./testlib/stock-page")(S);
   const $ = (id) => d.getElementById(id);
   const fire = (el, type) => el.dispatchEvent(new w.Event(type, { bubbles: true }));
   const tick = (id, on) => { $(id).checked = on; fire($(id), "change"); };
@@ -102,9 +102,9 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   const type = (k, v) => { box(...k).value = String(v); fire(box(...k), "input"); };
   const rows = () => d.querySelectorAll("#scTable tr[data-sc]").length, hid = () => $("scHidden").textContent, sum = () => $("scSum").textContent;
   const loads = () => sent.filter(x => x.action === "getBlanks" || x.action === "listTransfers").length;
-  const reload = async (f) => { const n = loads(); await f(); await wait(() => loads() > n); await new Promise(r => setTimeout(r, 60)); };
+  const reload = async (f) => { const n = loads(); await f(); await wait(() => loads() > n); await settled(); };
   const counts = () => sent.filter(x => x.action === "countBlankStock").flatMap(x => x.rows);
-  const open = async () => { w.showStockCount_("blanks", () => {}); await wait(rows); };
+  const open = async () => { w.showStockCount_("blanks", () => {}); await wait(rows); await settled(); };
   tick("blankInStock", true);
   await open();
   ok("it is off when the window opens, whatever Blanks has: all 12 sizes, archived blanks' too", !$("scInStock").checked && rows() === 12 && hid() === "" && /^12 sizes · 0 differ/.test(sum()));

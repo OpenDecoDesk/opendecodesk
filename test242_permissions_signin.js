@@ -156,7 +156,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     (await call({ action: "setReadyToShipQty", org: "acme", productId: "tee", size: "", quantity: 6 }, full)).status === 200 && d1.q("SELECT quantity FROM ready_to_ship WHERE productId='tee'")[0].quantity === 6);
   ok("the permission list says so", api.ACTION_PERM.mergeBlanks[0].join() === "inventory.blanks,full" && api.ACTION_PERM.deleteBlankLink[0].join() === "inventory.blanks,full" &&
     api.ACTION_PERM.setReadyToShipQty[0].join() === "inventory.blanks,full" && api.ACTION_PERM.saveBlankLinks[0].join() === "inventory.blanks,edit");
-  const stock = adminJs.slice(adminJs.indexOf("async function showStockModal"), adminJs.indexOf("async function showStockModal") + 9000);
+  const stock = adminJs.slice(adminJs.indexOf("async function showStockModal"), adminJs.indexOf("\nfunction renderCreateProductForm"));
   ok("in the admin, the finished-stock count is read-only without Full: its box and button need Full", /class="fsCount"[^>]*data-need-form="inventory\.blanks:full"/.test(stock) &&
     /class="[^"]*\bfsCorrect\b[^"]*" data-need="inventory\.blanks:full"/.test(stock) && /id="fsNewCount"[^>]*data-need-form="inventory\.blanks:full"/.test(adminJs) && /id="fsNewCorrect"[^>]*data-need="inventory\.blanks:full"/.test(adminJs));
   ok("…the Merge menu item needs Full", /data-need="inventory\.blanks:full" data-admin-action="blankMerge"/.test(adminJs));

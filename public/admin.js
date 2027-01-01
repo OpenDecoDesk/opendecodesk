@@ -731,7 +731,7 @@ async function adminApiOnce_(body){
       if(attempt === 0){ if(!_adminLoginInFlight) showToast(SESSION_ENDED_, true); continue; }
       throw new Error(SESSION_ENDED_);
     }
-    if(!r.ok || d.status === "error") throw Object.assign(new Error((d && d.message) || "Request failed"), { code: (d && d.code) || "", data: d, status: r.status });
+    if(!r.ok || d.status === "error") throw Object.assign(new Error((d && d.message) || "Request failed"), { code: (d && d.code) || "", data: d, status: notJson && r.ok ? 0 : r.status });   // 0: done, but its answer was cut off
     // Only some blanks came back and the copy here couldn't take them: the whole list, read again.
     if(d.listRefetch_ === "blanks"){
       delete d.listRefetch_;
@@ -22669,8 +22669,8 @@ const wholeNumber_ = (v) => /^\s*\d+\s*$/.test(String(v)) ? Number(v) : NaN;
 const inStock_ = (onHand) => (Number(onHand) || 0) !== 0;
 const countOf_ = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
 const STILL_SAVING_ = "Still saving. Try again when it is done.";
-// After a save that failed: whether it may have been recorded all the same, with only the answer lost (no answer, or the
-// server's own error). A refusal, and a sign-in that wasn't given, recorded nothing.
+// After a save that failed: whether it may have been recorded all the same, with only the answer lost (no answer, one cut
+// off halfway, or the server's own error). A refusal, and a sign-in that wasn't given, recorded nothing.
 const noSignIn_ = (e) => e.message === SESSION_ENDED_ || e.message === "Sign-in required";
 const maybeSaved_ = (e) => !(e.status && e.status < 500) && !noSignIn_(e);
 // Draws html in root but leaves the element `at` where it is, the very same one, with the keyboard, the caret and half a

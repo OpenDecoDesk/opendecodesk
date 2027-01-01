@@ -30,7 +30,8 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   let asked = ""; answer((t) => { asked = t; return true; });
 
   // The next request for `action` is held. how: "late" (recorded at once, the answer held), "slow" (the request itself held),
-  // "lost" (recorded, then no answer), "down" (never gets there). go() lets it finish.
+  // "lost" (recorded, then no answer), "cut" (recorded, and the answer breaks off halfway), "down" (never gets there). go()
+  // lets it finish.
   const real = w.fetch;
   const offline = () => { throw new TypeError("Failed to fetch"); };
   const hold = (action, how) => {
@@ -39,9 +40,10 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     w.fetch = async (url, init) => {
       if (!init || JSON.parse(init.body).action !== action) return real(url, init);
       w.fetch = real;
-      const early = how === "late" || how === "lost" ? await real(url, init) : null;
+      const early = how === "late" || how === "lost" || how === "cut" ? await real(url, init) : null;
       h.there = true;
       await gate;
+      if (how === "cut") return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected end of JSON input"); } };
       return how === "lost" || how === "down" ? offline() : early || real(url, init);
     };
     return h;
@@ -97,6 +99,10 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   type("S", 2);
   await save("S", "lost", async () => {});
   ok("the same with nothing typed since: it isn't asked for again", qty("S") === 2 && diff("S") === "0" && !/count this one again/.test(text("S")) && /the system now has the number you counted/.test($("scErr").textContent));
+  type("S", 1);
+  await save("S", "cut", async () => { type("S", 2); });
+  ok("an answer cut off halfway is a lost one too: 1 is on record, and 2 is a difference of +1 from it", qty("S") === 1 && box("S").value === "2" && /\+1/.test(diff("S")) && /the system now has the number you counted/.test($("scErr").textContent));
+  await correct("S");
   // Offline: the list can't be read again either.
   type("S", 5);
   const h1 = hold("countBlankStock", "down"); press("S"); await wait(() => h1.there);

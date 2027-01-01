@@ -29,8 +29,7 @@ const check=(ok,message)=>{if(!ok) throw Object.assign(new Error(message),{excha
 const taskKind="customerFollowUp";
 export function addFollowUps(add,links) {
   if(!links?.length) return;
-  // The index within the ordered signed manifest distinguishes multiple
-  // pending proofs for one order. The receipt and all tasks commit together.
+  // Keep manifest positions stable. The receipt and all tasks commit together.
   add(`INSERT INTO exchange_links(kind,remote,local,revision)
     SELECT 'customerFollowUp',CAST(j.key AS TEXT),json_object('id',j.key,'kind',json_extract(j.value,'$.kind'),
       'ref',json_extract(j.value,'$.id'),'customer',json_extract(j.value,'$.customer'),
@@ -87,9 +86,14 @@ export async function reviewPeriod(db,pair,body,actor) {
     .bind(JSON.stringify(next),pair.cursor,hold.id).first(),"Refresh the blocked transfer.");
   return {};
 }
+// Match the Orders page. A replacement supersedes an earlier proof even
+// when the earlier link still has pending status.
+export const pendingProofs = `FROM design_verifications v JOIN orders o ON o.orderId=v.orderId
+      WHERE v.status='pending' AND o.isTest=0 AND v.rowid=(
+        SELECT newer.rowid FROM design_verifications newer WHERE newer.orderId=v.orderId
+        ORDER BY newer.sentAt DESC,newer.rowid DESC LIMIT 1)`;
 export const affectedLinks = `SELECT 'quote' kind, e.number id, COALESCE(NULLIF(c.name,''),NULLIF(c.company,''),NULLIF(e.sentTo,''),c.email) customer
       FROM estimates e JOIN customers c ON c.id=e.customerId
       WHERE e.status IN ('draft','sent','changes','accepted') AND COALESCE(e.token,'')<>''
       UNION ALL SELECT 'proof', v.orderId, COALESCE(NULLIF(v.customerName,''),NULLIF(o.customerName,''),v.customerEmail)
-      FROM design_verifications v JOIN orders o ON o.orderId=v.orderId
-      WHERE v.status='pending' AND o.isTest=0 ORDER BY 1,2,3`;
+      ${pendingProofs} ORDER BY 1,2,3`;

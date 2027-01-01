@@ -47,6 +47,40 @@ async function archive(){
   await assert.rejects(d.call("updateFollowUp",update),/changed/);
   assert.equal((await d.call("status")).pendingContacts,1);
 }
+async function replacements(){
+  const w=await site("web"),d=await site("desktop");
+  w.run(shop+sale("A","2026-03-01")+sale("B","2026-03-01")+`
+    INSERT INTO design_verifications(token,orgId,orderId,customerEmail,sentAt,status) VALUES
+    ('1','shop','A','old@example.org','2026-03-02','pending'),
+    ('2','shop','A','new@example.org','2026-03-02','approved'),
+    ('3','shop','B','old@example.org','2026-03-02','pending'),
+    ('4','shop','B','current@example.org','2026-03-02','pending'),
+    ('5','shop','B','early@example.org','2026-03-01','approved')`);
+  w.run("UPDATE design_verifications SET customerName='Current' WHERE token='4'");
+  const review=await webReadiness({DB:w.DB});
+  assert.equal(review.counts.pendingProofs,1);
+  assert.deepEqual(review.links,[{kind:"proof",id:"B",customer:"Current"}]);
+  assert.equal(review.totals.proofs,5);
+  const {request,code}=await d.call("pair",{confirm:true});
+  const online=await w.call("stage",{request,code,confirm:true,followUp:true});
+  const {file,summary}=await w.call("export",{after:0});
+  const input={file,code:online.code,confirm:summary.packageId};
+  let {cursor}=await d.call("import",input);
+  const warnings=[];
+  for(let page=0;page<10;page++) {
+    const next=await w.call("export",{after:cursor,size:1});
+    const params={file:next.file,confirm:next.summary.packageId};
+    const result=await d.call("import",params);
+    warnings.push(...result.summary.warnings);
+    assert.ok((await d.call("import",params)).duplicate);
+    cursor=result.cursor;
+    if(!next.summary.more) break;
+  }
+  assert.equal(warnings.filter(w=>w.includes("pending proof")).length,1);
+  assert.equal(d.one("SELECT COUNT(*) n FROM design_verifications").n,5);
+  assert.deepEqual((await d.call("followUps")).tasks.map(t=>t.ref),["B"]);
+  assert.deepEqual(d.DB.q("SELECT orderId FROM exchange_requests WHERE message LIKE '%pending proof%'"),[{orderId:"B"}]);
+}
 async function closed(){
   const w=await site("web"),d=await site("desktop");
   w.run(shop+sale("A","2026-02-01")+`INSERT INTO order_payments(orderId,method,amountCents,receivedAt,externalRef)
@@ -80,5 +114,5 @@ async function closed(){
   assert.deepEqual(d.one("SELECT feeCents,receivedAt FROM order_payments"),{feeCents:50,receivedAt:"2026-02-02"});
   assert.ok(!(await d.call("status")).health.hold);
 }
-(async()=>{await archive();await closed();console.log("Archive inventory, contact tasks and closed-period retry passed");})()
+(async()=>{await archive();await replacements();await closed();console.log("Archive inventory, contact tasks and closed-period retry passed");})()
   .catch(e=>{console.error(e);process.exitCode=1;});

@@ -4,7 +4,7 @@ import {checkCapacity,capacityGuard} from "./hybridCapacity.js";
 import { stageReadinessGuard } from "./hybridReadiness.js";
 import { comparisonPage,comparePage,practiceSource } from "./hybridCompare.js";
 import { hybridHealth, clearRestoreReview } from "./hybridHealth.js";
-import {periodHold,notePeriod,reviewPeriod,followUps} from "./hybridReview.js";
+import {periodHold,notePeriod,reviewPeriod,followUps,pendingProofs} from "./hybridReview.js";
 import { WEB_VERSION } from "./version.js";
 import { requireHistory, outgoingHistory, verifyHistory, recordHistory } from "./exchangeHistory.js";
 import { isDesktopEdition } from "./hostConfig.js";
@@ -88,7 +88,7 @@ export async function setupPair(db, desktop, body, guided=null, env=null) {
       // Show one example per blocker across all shops. Never expose a gift card
       // code, payment reference, customer details or a list of every order.
       const blocked = await db.prepare(`SELECT
-        (SELECT orderId FROM design_verifications WHERE status='pending' LIMIT 1) AS proof,
+        (SELECT v.orderId ${pendingProofs} LIMIT 1) AS proof,
         (SELECT number FROM estimates WHERE status IN ('draft','sent','changes','accepted') LIMIT 1) AS quote,
         (SELECT id FROM gift_cards LIMIT 1) AS gift,
         (SELECT orgId || ' / ' || productId FROM ready_to_ship WHERE quantity>0 LIMIT 1) AS stock,

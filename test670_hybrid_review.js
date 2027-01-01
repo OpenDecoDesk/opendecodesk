@@ -30,7 +30,7 @@ async function site(EDITION) {
     INSERT INTO order_items(orderId,orgId,name,type,qty,unitPriceCents,lineTotalCents) VALUES('A','club','Tee','shirt',1,500,500);
     INSERT INTO design_verifications(token,orderId,orgId,customerEmail,sentAt) VALUES('proof','A','club','a@example.org','t');`);
   await assert.rejects(pair(),/pending design approvals including order A/);
-  web.sql(`UPDATE design_verifications SET status='approved';
+  web.sql(`INSERT INTO design_verifications(token,orderId,orgId,customerEmail,sentAt,status) VALUES('replacement','A','club','a@example.org','t','approved');
     INSERT INTO customers(createdAt,updatedAt) VALUES('t','t');
     INSERT INTO estimates(number,orgId,customerId,status,createdAt,updatedAt) VALUES('Q','club',1,'sent','t','t');`);
   await assert.rejects(pair(),/open quotes including Q/);

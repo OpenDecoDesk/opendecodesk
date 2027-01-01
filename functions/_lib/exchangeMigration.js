@@ -1,7 +1,7 @@
 // Version 4 cutover. Only allow-listed fields travel. Never import credentials,
 // customer-facing proof / quote tokens, or SQL supplied by the other installation.
 import {balanceReceivedSql_,monthOf,getTerms, termsZone_, getMoneyDefaults} from "./db.js";
-import {archiveInventory,affectedLinks,addFollowUps} from "./hybridReview.js";
+import {archiveInventory,affectedLinks,addFollowUps,pendingProofs} from "./hybridReview.js";
 const check=(ok,message)=>{ if(!ok) throw Object.assign(new Error(message),{exchange:true}); };
 const rows=async(db,q,...args)=>(await db.prepare(q).bind(...args).all()).results;
 const list="SELECT value FROM json_each(?)";
@@ -100,7 +100,7 @@ export async function assessment(db) {
     (SELECT COUNT(*) FROM orders WHERE isTest=0 AND payOnDelivery=1) deliveryOrders,
     (SELECT COUNT(*) FROM orders WHERE isTest=0 AND (net30=1 OR net30HeldAt IS NOT NULL)) termsOrders,
     (SELECT COUNT(*) FROM estimates WHERE status IN ('draft','sent','changes','accepted')) openQuotes,
-    (SELECT COUNT(*) FROM design_verifications WHERE status='pending') pendingProofs,
+    (SELECT COUNT(*) ${pendingProofs}) pendingProofs,
     (SELECT COUNT(*) FROM gift_cards) giftCards,
     (SELECT COUNT(*) FROM gift_cards WHERE status='active' AND balanceCents>0) outstandingCards,
     (SELECT COUNT(*) FROM order_payments p JOIN orders o USING(orderId) WHERE o.isTest=0 AND p.giftCardId IS NOT NULL) giftPayments,
@@ -351,9 +351,16 @@ export async function importMigration(ctx) {
   }
 }
 export function importProofs({m,shops,insert,warnings}) {
+  // All proofs for an order travel together in source rowid order. Keep the
+  // entire history and use the last row on a sentAt tie, as on the website.
+  const latest=new Map();
+  for(const p of m.proofs) {
+    const previous=latest.get(p.orderId);
+    if(!previous || p.sentAt>=previous.sentAt) latest.set(p.orderId,p);
+  }
   for(const p of m.proofs) {
     insert("design_verifications",proof+",token",{...p,orgId:shops.get(p.orgId),token:crypto.randomUUID().replaceAll("-","")});
-    if(p.status==="pending") {
+    if(p.status==="pending" && latest.get(p.orderId)===p) {
       const message="Follow up by email on pending proof for "+p.orderId+". The old link has been disabled.";
       warnings.push(message);
       insert("exchange_requests","requestId,orderId,message,createdAt",{requestId:crypto.randomUUID(),orderId:p.orderId,message,createdAt:new Date().toISOString()});

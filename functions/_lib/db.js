@@ -9873,13 +9873,14 @@ export function landedCostLines(sizes, extraCents = 0) {
 // Returns the new purchase movements' ids (one per size received).
 export async function receiveBlanks(db, args) { return (await receiveBlanksOnce(db, args)).ids; }
 // The same, recorded once per `requestKey` (the Receive form's key for this Save and this blank — migrations/0107).
-// Each line's movement carries "<key>:<its place in the lines>", and the line — movement and stock together — is
-// written only if no movement has that key yet. So the same request again (a retry after a lost answer, or after
-// a failure part-way) writes only what is missing: `ids` still names every line's movement, and `written` is how
-// many this call wrote itself (0 = it was all on file). Without a key every line is written, as before.
+// Each line's movement carries "<key>:<its place in the lines>". The same request again (after a lost answer) writes
+// nothing: `already` says so, `ids` still names every line's movement, and `written` is how many this call wrote itself.
+// Another receive under a key that is on file writes nothing either, and is answered as `earlier` (writeReceipt_).
+// Without a key every line is written, as before.
 export async function receiveBlanksOnce(db, { blankId, lines, note, requestKey = null, ...rest }) {
-  const { groups: [g], written, refused } = await receiveBlankOrderOnce(db, { ...rest, groups: [{ blankId, lines, note, requestKey }] });
-  return { ids: g.ids, written, refused };
+  if (requestKey && !rest.receiptGroup) rest.receiptGroup = await receiptGroupForKey(requestKey);
+  const { groups: [g], written, refused, already, earlier } = await receiveBlankOrderOnce(db, { ...rest, groups: [{ blankId, lines, note, requestKey }] });
+  return { ids: g.ids, written, refused, already, earlier };
 }
 // A whole receive — several blanks, and the R&D expense and personal draw bought with them — in one batch (one
 // transaction): all of it is saved or none of it, in the same few queries however many blanks and sizes.
@@ -9893,7 +9894,7 @@ export async function receiveBlankOrderOnce(db, { groups, vendor, vendorRef, rec
     if (qty <= 0) return;
     const color = (l.color == null ? (b && b.color) || "" : String(l.color)).slice(0, 80), size = String(l.size || "").slice(0, 20), costCents = Math.max(0, toCents(l.unitCost));
     const key = g.requestKey ? `${g.requestKey}:${n}` : null;
-    stock.push({ group: i, key,
+    stock.push({ group: i, key, is: [Number(g.blankId), color, size, qty, costCents],
       row: (guard) => movementStmt_(db, { blankId: g.blankId, blankName: blankLabel_(b), color, size, qtyDelta: qty, unitCostCents: costCents, kind: "purchase",
         vendor, vendorRef, note: g.note || "Received", occurredAt: receivedAt, vendorChargedTax: !!vendorChargedTax,
         accountId: paidPersonally ? null : (accountId || null), paidPersonally: !!paidPersonally, receiptKey, receiptName, receiptGroup, requestKey: key }, guard),
@@ -9907,7 +9908,9 @@ export async function receiveBlankOrderOnce(db, { groups, vendor, vendorRef, rec
            quantity = blank_sizes.quantity + ?`
       ).bind(Number(g.blankId), color, size, costCents, qty, qty, costCents, qty, qty) });
   }));
-  const r = await writeReceipt_(db, "inventory_movements", stock, { vendor, vendorRef, receiptGroup, ...rest });
+  const r = await writeReceipt_(db, "inventory_movements", stock, { vendor, vendorRef, receiptGroup, keyed: !!receiptGroup && groups.some(g => g.requestKey), ...rest,   // (an order without blanks says so itself)
+   
+    says: { vendor, vendorRef, receivedAt, vendorChargedTax: !!vendorChargedTax, accountId, paidPersonally, receiptName } });
   return { ...r, groups: groups.map((g, i) => { const mine = r.rows.filter(x => x.group === i); return { ids: mine.map(x => x.id), written: mine.filter(x => x.isNew).length }; }) };
 }
 
@@ -9957,11 +9960,29 @@ const receiptInBooksSql_ = (table) => `(EXISTS (SELECT 1 FROM ${table} WHERE rec
 // One receive's records in ONE batch: its stock rows with what each does to the stock (stock: [{ key, row(guard), stock }] — the
 // second statement runs on changes() of the first), then its R&D / written-off expense and its personal-use draw (as saveExpense
 // and saveMoneyEntry take them), and the statement line it was made from matched to all of it (`lineId`, the paying account's).
-// A stock row with a key, and an expense or a draw of this receipt group, that is already on file is not written again.
+// `keyed`: the receipt group is the page's key for this receive (receiptGroupForKey), and it is recorded once under it. When
+// anything of the group is on file nothing is written: the same receive is answered as `already` ({ voided, edited, at }),
+// another one (a number changed after a lost answer) as `earlier` ({ differs, voided, at, pieces }), never a mix of the two.
+// The first statement checks it inside the transaction, so that holds for two requests at the same moment too. `says`: the
+// rest of what was entered, to compare. `inDoubt` ([{ id, group }]): other keys of the page whose answers it never got; what is
+// on file under those is answered the same way, as `earlier` with that key's id, before anything is written. With `onlyLook` nothing is written, only looked up (its month is closed).
 // With `onlyFirst` nothing is written when the same invoice or supplier order (`poNumber`) was received before, and with
 // `lineId` when that line is matched already; both are checked by the first statement, inside the transaction, so of two
 // requests at the same moment one is refused. Answers { rows: [{ ...stock row, id, isNew }], written, expenseId, drawId, refused }.
-async function writeReceipt_(db, table, stock, { vendor, vendorRef, poNumber, receiptGroup, onlyFirst = false, lineId = null, expense = null, draw = null }) {
+async function writeReceipt_(db, table, stock, { vendor, vendorRef, poNumber, receiptGroup, keyed = false, inDoubt = [], says = null, onlyLook = false, onlyFirst = false, lineId = null, expense = null, draw = null }) {
+  const nothing = { rows: [], written: 0, expenseId: 0, drawId: 0, refused: false };
+  const onFile = async (group = receiptGroup, other = "") => {
+    const was = keyed ? await receiptOnFile_(db, table, group) : null;
+    if (!was || (other && was.voided === true)) return null;
+    const differs = receiptDiffers_(was, { stock, says, poNumber, expense, draw });
+    if (differs.length) return { ...nothing, earlier: { differs, voided: was.voided, at: was.at, pieces: was.pieces, parts: was.parts, stock: was.stock, ...(other ? { id: other } : {}) } };
+    const ids = new Map(was.rows.map(r => [r.requestKey, Number(r.id)]));
+    return { ...nothing, rows: stock.map(s => ({ ...s, isNew: false, id: ids.get(s.key) || 0 })), expenseId: was.expense ? Number(was.expense.id) : 0, drawId: was.draw ? Number(was.draw.id) : 0,
+      already: { voided: was.voided, edited: !!was.edited, at: was.at, pieces: was.pieces, parts: was.parts, stock: was.stock, ...(other ? { id: other } : {}) } };
+  };
+  let first_ = await onFile();
+  for (const o of keyed ? inDoubt : []) if (!first_) first_ = await onFile(o.group, o.id);
+  if (first_ || onlyLook) return first_ || nothing;
   const own = String(receiptGroup || ""), same = onlyFirst ? sameReceiptSql_(table, { vendor, vendorRef, poNumber, receiptGroup }) : null;
   const guarded = !!own && !!(same || lineId || expense || draw), wrote = { sql: receiptWroteSql_(table), binds: [own, own, own] };
   const free = [...(same ? [`NOT EXISTS (${same.sql})`] : []), ...(lineId ? ["NOT EXISTS (SELECT 1 FROM statement_matches WHERE lineId = ?)"] : [])];
@@ -9978,19 +9999,68 @@ async function writeReceipt_(db, table, stock, { vendor, vendorRef, poNumber, re
   if (lineId) for (const [src, t, live] of [["blanks", table, "kind = 'purchase' AND voidedAt IS NULL"], ["expense", "expenses", "deletedAt IS NULL"], ["owner", "owner_transactions", "deletedAt IS NULL"]])
     stmts.push(db.prepare(`INSERT OR IGNORE INTO statement_matches (lineId, src, srcId, matchedAt, auto) SELECT ?1, '${src}', id, ?2, 0 FROM ${t} WHERE receiptGroup = ?3 AND ${live}
         AND NOT EXISTS (SELECT 1 FROM statement_matches WHERE lineId = ?1 AND matchedAt <> ?2)`).bind(Number(lineId), now, own));
-  if (!stmts.length) return { rows: [], written: 0, expenseId: 0, drawId: 0, refused: false };
-  const res = await db.batch(stmts);
+  if (!stmts.length) return nothing;
+  let res;
+  // 'x' before an id is no JSON, so a row of this group makes the first statement fail, and with it the whole batch.
+  try { res = await db.batch(keyed ? [db.prepare(`SELECT json_extract('x' || id, '$') FROM (SELECT id FROM ${table} WHERE receiptGroup = ? UNION ALL SELECT id FROM expenses WHERE receiptGroup = ? UNION ALL SELECT id FROM owner_transactions WHERE receiptGroup = ?)`).bind(own, own, own), ...stmts] : stmts); }
+  catch (e) { const was = await onFile(); if (was) return was; throw e; }   // another request with this key was first
+  if (keyed) res = res.slice(1);
   const rows = stock.map((s, i) => { const isNew = tookRow_(res[i * 2]); return { ...s, isNew, id: isNew ? Number(res[i * 2].meta.last_row_id) || 0 : 0 }; });
   const written = rows.filter(r => r.isNew).length, at = stock.length * 2;
   const newExpense = !!expense && !!(res[at].results || []).length, newDraw = !!draw && tookRow_(res[at + (expense ? 1 : 0)]);
-  if (guarded && !written && !newExpense && !newDraw && !(await db.prepare(`SELECT 1 AS x WHERE ${wrote.sql}`).bind(...wrote.binds).first())) return { rows: [], written: 0, expenseId: 0, drawId: 0, refused: true };
-  if (written < rows.length) {   // the ones a first try under the same key wrote
-    const ids = new Map((await db.prepare(`SELECT id, requestKey FROM ${table} WHERE requestKey IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(rows.filter(r => !r.isNew).map(r => r.key))).all()).results.map(r => [r.requestKey, Number(r.id)]));
-    // Neither written nor found: refused for some other reason, which must not pass for "already recorded".
-    for (const r of rows) if (!r.isNew && !(r.id = ids.get(r.key) || 0)) throw new Error("That stock couldn't be recorded — reload the page and try again.");
-  }
+  if (guarded && !written && !newExpense && !newDraw && !(await db.prepare(`SELECT 1 AS x WHERE ${wrote.sql}`).bind(...wrote.binds).first())) return { ...nothing, refused: true };
+  if (written < rows.length) throw new Error("That stock couldn't be recorded — reload the page and try again.");   // must not pass for recorded
   return { rows, written: written + (newExpense ? 1 : 0) + (newDraw ? 1 : 0), refused: false,
     expenseId: newExpense ? Number(res[at].results[0].id) : expense ? await receiptEntryId(db, "expenses", own) : 0, drawId: draw ? await receiptEntryId(db, "owner_transactions", own) : 0 };
+}
+// What a keyed receive has on file under its receipt group, or null. rows: as they were first recorded (they carry the key);
+// edited: a sheet's rows, expense and draw as they are now, if it was edited since (its new rows carry no key). voided: true
+// when none of it counts any more, "part" when some was voided or deleted (not by an edit). pieces: how many are in the books
+// now. parts: what voiding the stock leaves on file, "expense" and "draw". stock: whether it had any stock.
+async function receiptOnFile_(db, table, group) {
+  const [stock, expenses, draws] = (await db.batch([db.prepare(`SELECT * FROM ${table} WHERE receiptGroup = ? AND kind = 'purchase' ORDER BY id`).bind(String(group)),
+    ...["expenses", "owner_transactions"].map(t => db.prepare(`SELECT * FROM ${t} WHERE receiptGroup = ? ORDER BY id`).bind(String(group)))])).map(r => r.results || []);
+  const gone = (r) => !!(r.voidedAt || r.deletedAt), live = (list) => list.filter(r => !gone(r)), all = [...stock, ...expenses, ...draws];
+  if (!all.length) return null;
+  const again = stock.some(r => !r.requestKey), head = live(stock)[0] || stock[0], left = [live(expenses)[0] || null, live(draws)[0] || null];
+  const lost = again ? stock.filter(r => gone(r) && r.voidReason !== "Sheet edited") : all.filter(gone);
+  return { rows: stock.filter(r => r.requestKey), edited: again ? { rows: live(stock), expense: left[0], draw: left[1] } : null, expense: expenses[0] || null, draw: draws[0] || null,
+    stock: stock.length > 0, pieces: live(stock).reduce((a, r) => a + Number(r.qtyDelta), 0), parts: [...(left[0] ? ["expense"] : []), ...(left[1] ? ["draw"] : [])],
+    voided: all.every(gone) ? true : lost.length ? "part" : false, at: head ? head.occurredAt : expenses[0] ? expenses[0].expenseDate : draws[0].txDate };
+}
+// What a receive (writeReceipt_'s own arguments) says otherwise than the one on file, in the words of its form; [] when it is
+// the same one. The order of the rows doesn't matter, and a receipt is compared by its file's name: pressing again uploads it
+// again. An edited sheet is the same one when it is what was first recorded (of its parts nothing is known any more) or what it is now.
+function receiptDiffers_(was, x) {
+  const first = receiptUnlike_(was, x, !was.edited), now = first.length && was.edited && was.edited.rows.length ? receiptUnlike_(was.edited, x, true) : first;
+  return now;
+}
+function receiptUnlike_(was, { stock, says, poNumber, expense, draw }, parts) {
+  const text = (v) => String(v ?? "").slice(0, 100).replace(/\s+/g, " ").trim().toLowerCase(), out = [], row = was.rows[0];
+  const list = (rows, n) => JSON.stringify(rows.map(r => JSON.stringify(r.slice(0, n).map(v => typeof v === "string" ? v : Number(v) || 0))).sort());
+  const old = was.rows.map(r => [r.blankId ?? r.transferId, String(r.color || ""), String(r.size || ""), r.qtyDelta, r.unitCostCents, ...(r.pctOfSheet === undefined ? [] : [r.pctOfSheet])]), now = stock.map(s => s.is);
+  const is = (name, a, b) => { if (a !== b && !out.includes(name)) out.push(name); };
+  const count = (rows) => { const m = {}; for (const r of rows) { const k = JSON.stringify([Number(r[0]), r[1], r[2]]); m[k] = (m[k] || 0) + Number(r[3]); } return list(Object.entries(m), 2); };
+  is("pieces", count(old), count(now));
+  if (!out.length) is("cost", list(old, 6), list(now, 6));
+  const paid = (x) => x.paidPersonally ? "personal" : Number(x.accountId) || 0, mine = says || {};
+  if (row) {
+    is("vendor", text(row.vendor), text(mine.vendor)); is("invoice number", text(row.vendorRef), text(mine.vendorRef));
+    if (mine.receivedAt) is("date", String(row.occurredAt), String(mine.receivedAt));
+    is("paid from", paid(row), paid(mine));
+    if (mine.vendorChargedTax !== undefined) is("sales tax", !!row.vendorChargedTax, mine.vendorChargedTax);
+    is("supplier order", text(poOfReceiptNote(row.note)), text(poNumber)); is("receipt", text(row.receiptName), text(mine.receiptName));
+  }
+  if (!parts) return out;
+  const part = (name, a, b, amount, words, day) => {
+    if (!a || !b) return is(name, !!a, !!b);
+    is(name, Number(a.amountCents), toCents(amount)); is(name, Number(a.categoryId) || 0, Number(b.categoryId) || 0);
+    if (!row) { is("date", String(a[day]), String(b.date)); is("paid from", paid(a), paid(b)); if (b.receiptName !== undefined) is("receipt", text(a.receiptName), text(b.receiptName)); }
+    if (!out.length) is(name, String(a[words] || "").trim(), String(b[words] || "").trim());   // it names the vendor and the invoice too
+  };
+  part(was.rows.some(r => r.transferId) ? "written-off part" : "R&D / testing part", was.expense, expense, expense && expense.amount, "description", "expenseDate");
+  part("personal part", was.draw, draw, draw && draw.amount, "note", "txDate");
+  return out;
 }
 // Whether a receipt group (bound three times) ever wrote anything, voided or deleted since or not: a retry of that receive.
 const receiptWroteSql_ = (table) => `(EXISTS (SELECT 1 FROM ${table} WHERE receiptGroup = ?) OR EXISTS (SELECT 1 FROM expenses WHERE receiptGroup = ?) OR EXISTS (SELECT 1 FROM owner_transactions WHERE receiptGroup = ?))`;
@@ -11771,11 +11841,12 @@ export async function receiveTransferSheet(db, args) { return (await receiveTran
 // with its stock, only if none has that key yet. `written` = how many this call wrote itself.
 export async function receiveTransferSheetOnce(db, { rows, totalCents, vendor, vendorRef, receivedAt, accountId, paidPersonally, note, receiptKey, receiptName, receiptGroup, writeoffPct = 0, personalPct = 0, requestKey = null, ...rest }) {
   const specs = transferSheetMovementSpecs(rows, totalCents, writeoffPct, personalPct), now = new Date().toISOString();
+  if (requestKey && !receiptGroup) receiptGroup = await receiptGroupForKey(requestKey);
   const { results } = await db.prepare("SELECT id, name FROM transfers WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(specs.map(p => p.transferId))).all();
   const names = new Map(results.map(t => [Number(t.id), t.name || ""]));
   const r = await writeReceipt_(db, "transfer_movements", specs.map((p, n) => {
     const key = requestKey ? `${requestKey}:${n}` : null;
-    return { key,
+    return { key, is: [p.transferId, "", "", p.qty, p.unit, p.pct],
       row: (guard) => transferMovementStmt_(db, { transferId: p.transferId, transferName: names.get(p.transferId) || "", qtyDelta: p.qty, unitCostCents: p.unit, kind: "purchase",
         vendor, vendorRef, note: note || "Received", pctOfSheet: p.pct, occurredAt: receivedAt,
         accountId: paidPersonally ? null : (accountId || null), paidPersonally: !!paidPersonally, receiptKey, receiptName, receiptGroup, requestKey: key }, guard),
@@ -11784,8 +11855,8 @@ export async function receiveTransferSheetOnce(db, { rows, totalCents, vendor, v
            purchasePriceCents = CAST(ROUND((MAX(quantity, 0) * purchasePriceCents + ? * ?) * 1.0 / (MAX(quantity, 0) + ?)) AS INTEGER),
            quantity = quantity + ?, updatedAt = ? WHERE id = ? AND changes() > 0`
       ).bind(p.unit, p.qty, p.qty, p.qty, now, p.transferId) };
-  }), { vendor, vendorRef, receiptGroup, ...rest });
-  return { ids: r.rows.map(x => x.id), written: r.written, expenseId: r.expenseId, drawId: r.drawId, refused: r.refused };
+  }), { vendor, vendorRef, receiptGroup, keyed: !!requestKey, ...rest, says: { vendor, vendorRef, receivedAt, accountId, paidPersonally, receiptName } });
+  return { ids: r.rows.map(x => x.id), written: r.written, expenseId: r.expenseId, drawId: r.drawId, refused: r.refused, already: r.already, earlier: r.earlier };
 }
 
 // The purchase movements one sheet writes, as [{transferId, row, qty, unit, pct}]: each row's $ (its % of the

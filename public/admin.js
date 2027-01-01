@@ -23645,15 +23645,19 @@ function pdfLinePlace_(blank, color, size){
 // one receive per key, can tell: the same again is answered with `already`; something else is refused (earlierReceive) and the
 // person says whether it is another delivery, which then gets a key of its own. When several are in doubt the others' keys go
 // along (otherRequestIds), and each that turns out to be on file is asked about. What was entered when an answer was lost stays
-// with its key until it is known, so entering that again is always the same receive, whatever was received in between.
+// with its key until it is known, so entering that again is always the same receive, whatever was received in between. The same
+// pieces with something else changed or left out (the receipt, a cost) go under that key too, once: the server tells, or asks.
 // Reloading the page forgets all this. button: the one to press again, for an answer that never came.
-const _receiveKeys = [];   // { kind, id, known: the person was told what is on file under it, filed: what, when an answer said so, lost: what was entered when its answer was lost }
+const _receiveKeys = [];   // { kind, id, known: the person was told what is on file under it, filed: what, when an answer said so, lost: what was entered when its answer was lost → its pieces }
 async function receiveKeyed_(button, body){
-  const kind = body.action, { receiptKey, ...says } = body, what = JSON.stringify(says);   // the receipt is uploaded anew at each press
-  const fresh = () => { const k = { kind, id: newRequestId_(), known: false, filed: "", lost: new Set() }; _receiveKeys.push(k); return k; };
+  const kind = body.action, { receiptKey, orderTotal, ...says } = body, what = JSON.stringify(says);   // the receipt is uploaded anew at each press; the total is only a check
+  const count = (body.rows || (body.groups || []).flatMap(g => g.lines.map(l => ({ ...l, blankId: g.blankId })))).map(r => [r.transferId || r.blankId, r.color || "", r.size || "", r.count || r.qty].join("|")).sort();
+  const pieces = JSON.stringify(count.length ? count : [body.rdAmount || 0, body.personalAmount || 0]);
+  const fresh = () => { const k = { kind, id: newRequestId_(), known: false, filed: "", lost: new Map() }; _receiveKeys.push(k); return k; };
   const tidy = (k) => { const i = _receiveKeys.indexOf(k); if (i >= 0 && k.known && !k.lost.size) _receiveKeys.splice(i, 1); };
   const inDoubt = () => _receiveKeys.filter(x => x.kind === kind && !x.known), open = () => inDoubt().at(-1) || fresh();
-  let k = _receiveKeys.find(x => x.kind === kind && x.lost.has(what)) || open();
+  const mine = _receiveKeys.filter(x => x.kind === kind);
+  let k = mine.find(x => x.lost.has(what)) || mine.find(x => [...x.lost.values()].includes(pieces)) || open();
   const send = async (b) => {
     const at = k, others = inDoubt().filter(x => x !== at).map(x => x.id);
     try {
@@ -23664,26 +23668,26 @@ async function receiveKeyed_(button, body){
     } catch (e) {
       if (e.code === "earlierReceive") {
         const was = e.data && e.data.earlierId ? _receiveKeys.find(x => x.id === e.data.earlierId) || {} : at;   // the one on file
-        if (was === at) at.lost.delete(what);
         if (!(e.data && e.data.voided)) {
           const again = await confirmModal_({ title: "Already received", text: e.message + " Receive this as well only if it is another delivery: it is added to what is on file.", confirmLabel: "It's another delivery", cancelLabel: "Don't record it", danger: true });
           if (!again.ok) throw e;
         }
         was.known = true;
-        if (was === at) { tidy(at); k = open(); }
+        if (was.lost) for (const [x, n] of was.lost) if (n === pieces) was.lost.set(x, "");   // told of these pieces: from now on only the very same is taken for it
+        if (was === at) { at.lost.delete(what); tidy(at); k = open(); }
         return send(b);
       }
       if (!maybeSaved_(e)) throw e;
       if (at.filed === what) return { already: {} };   // pressed twice, from two windows: the other press's answer came
       if (at.filed) throw e;                           // the key is on file with something else, so this isn't
-      at.lost.add(what); at.known = false;   // in doubt again, even if another press was told meanwhile
+      at.lost.set(what, pieces); at.known = false;   // in doubt again, even if another press was told meanwhile
       if (!_receiveKeys.includes(at)) _receiveKeys.push(at);
       e.message = `The answer didn't come back${e.message ? ` (${e.message})` : ""}, so this may be recorded already. To make sure, choose ${button} again with the same numbers, without reloading the page: it won't be recorded twice.`;
       throw e;
     }
   };
   const d = await receiveOnce_(body, send), a = d.already;
-  if (a) d.said = RECORDED_ALREADY_ + (a.voided === true ? " It has been voided since." : a.voided ? " Part of it has been voided since." : a.edited ? " It has been edited since." : "") + " If this is another delivery, enter it again.";
+  if (a) d.said = RECORDED_ALREADY_ + (a.left ? " " + a.left : a.voided === true ? " It has been voided since." : a.voided ? " Part of it has been voided since." : a.edited ? " It has been edited since." : "") + (a.left ? "" : " If this is another delivery, enter it again.");
   return d;
 }
 // Sends a receive (or an undone void). When the server says that invoice or supplier order is in the books already, asks

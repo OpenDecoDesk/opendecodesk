@@ -2058,15 +2058,17 @@ async function handleOrdersPost_(context, listBefore = null) {
   const earlierReceive_ = async (e, sheet = false) => {
     const day = new Date(businessDayOf_(e.at, await bizZone_()) + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
     const not = `What you entered isn't the same as what is on file (${e.differs.join(", ")}), so nothing was recorded this time.`;
-    // Voiding stock in History leaves these: received again on top of them, they would count twice.
-    const parts = e.parts.map(x => x === "draw" ? "owner draw (Accounts & money)" : "expense (Expenses)").join(" and "), many = e.parts.length > 1;
-    const bare = e.voided === "part" && !e.pieces && parts;
+    const parts = receiptParts_(e), left = receiptLeft_(e);
     return jsonResponse({ status: "error", code: "earlierReceive", voided: e.voided === true, ...(e.id ? { earlierId: e.id } : {}), message: e.voided === true
       ? `An earlier press was recorded and has been voided since. ${not} To record it, close this window and open it again.`
-      : bare ? `An earlier press was recorded, dated ${day}. Its stock has been voided since, but its ${parts} ${many ? "are" : "is"} still on file. Delete ${many ? "them" : "it"} before you receive this again, or ${many ? "they count" : "it counts"} twice. ${not}`
-      : `An earlier press was recorded${e.pieces ? `: ${e.pieces} piece${e.pieces === 1 ? "" : "s"}` : ""}, dated ${day}.${e.voided ? " Part of it has been voided since." : ""} ${not} To correct what is on file, ${sheet ? "edit that sheet in History"
-        : e.pieces ? `void it in History${parts ? `, delete its ${parts},` : ""} and receive it again` : `delete its ${parts} and receive it again`}.` }, 409);
+      : left ? `An earlier press was recorded, dated ${day}. ${left} ${not}`
+      : `An earlier press was recorded${e.pieces ? `: ${e.pieces} piece${e.pieces === 1 ? "" : "s"}` : ""}, dated ${day}.${e.voided ? ` Part of it has been ${e.stock ? "voided" : "deleted"} since.` : ""} ${not} To correct what is on file, ${sheet ? "that sheet has to be edited in History"
+        : e.pieces ? `it has to be voided in History${parts ? `, its ${parts} deleted,` : ""} and received again` : `its ${parts} has to be deleted and the order received again`}.` }, 409);
   };
+  // Voiding stock in History leaves the expense and the draw it was received with: on top of them, the same again would count twice.
+  const receiptParts_ = (e) => e.parts.map(x => x === "draw" ? "owner draw (Accounts & money)" : "expense (Expenses)").join(" and ");
+  const receiptLeft_ = (e) => !e.stock || e.pieces || !e.parts.length ? "" : `Its stock has been voided since, but its ${receiptParts_(e)} ${e.parts.length > 1 ? "are" : "is"} still on file. Delete ${e.parts.length > 1 ? "them" : "it"} before this is received again, or ${e.parts.length > 1 ? "they count" : "it counts"} twice.`;
+  const alreadyOn_ = (a) => a ? { already: { voided: a.voided, edited: a.edited, at: a.at, ...(a.id ? { id: a.id } : {}), ...(receiptLeft_(a) && a.voided === "part" ? { left: receiptLeft_(a) } : {}) } } : {};
   // The answer to a receive of an invoice or supplier order that is in the books already, naming the first one. The page asks
   // whether it is another delivery and sends the same request with receiveAgain. `restoring`: the same for undoing a void.
   const alreadyReceived_ = async (table, x, restoring = false) => {
@@ -10267,7 +10269,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         ...(body.paidPersonally ? { notRecorded: true } : drawId ? { ownerEntryId: drawId } : {}) } : null;
       if (wrote) audit({ orgId: null, orderId: null, action: "transfer.received", detail: { rows, total: Number(body.total) || 0, vendorRef: body.vendorRef || "",
         ...(woRecorded ? { writeoff: woRecorded } : {}), ...(peRecorded ? { personal: peRecorded } : {}) } });
-      return jsonResponse({ status: "ok", ...(already ? { already } : {}), ids, writeoff: woRecorded, personal: peRecorded, transfers: await listTransfers(env.DB, body.org || null) });
+      return jsonResponse({ status: "ok", ...alreadyOn_(already), ids, writeoff: woRecorded, personal: peRecorded, transfers: await listTransfers(env.DB, body.org || null) });
     }
     // One received sheet, read back as the Receive form's fields (Accounts & money → Edit sheet…, Transfers → History).
     if (body.action === "getTransferSheet") {
@@ -11285,7 +11287,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (wrote) audit({ orgId: null, orderId: null, action: "inventory.order_received", detail: { date, accountId, paidPersonally, keys, parts, total: plan.totalCents / 100 } });
       // The received blanks' average cost moved: products using them that are now below a pricing target.
       const belowTarget = await belowForBlanks_(plan.groups.map(g => g.blankId));
-      return withList_({ status: "ok", ...(already ? { already } : {}), parts, total: plan.totalCents / 100, belowTarget }, "blanks", "blanks", blankCostsFor_);
+      return withList_({ status: "ok", ...alreadyOn_(already), parts, total: plan.totalCents / 100, belowTarget }, "blanks", "blanks", blankCostsFor_);
     }
     if (body.action === "receiveBlanks") {
       const requestKey = requestKeyOf(body, "receiveBlanks"), locked = await periodGuard(body);
@@ -11323,7 +11325,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (locked && !already) return locked;
       if (refused) return alreadyReceived_("inventory_movements", { vendor, vendorRef, receiptGroup });
       if (written) audit({ orgId: null, orderId: null, action: "inventory.received", detail: { blankId, lines, extraCost, vendor, vendorRef, receivedAt: receivedAt || null, vendorChargedTax } });
-      return withList_({ status: "ok", ...(already ? { already } : {}) }, "blanks", "blanks", blankCostsFor_);
+      return withList_({ status: "ok", ...alreadyOn_(already) }, "blanks", "blanks", blankCostsFor_);
     }
     if (body.action === "writeOffBlanks") {
       const blankId = Number(body.blankId), qty = Number(body.qty), size = String(body.size || "");

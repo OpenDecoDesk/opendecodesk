@@ -9975,10 +9975,10 @@ async function writeReceipt_(db, table, stock, { vendor, vendorRef, poNumber, re
     const was = keyed ? await receiptOnFile_(db, table, group) : null;
     if (!was || (other && was.voided === true)) return null;
     const differs = receiptDiffers_(was, { stock, says, poNumber, expense, draw });
-    if (differs.length) return { ...nothing, earlier: { differs, voided: was.voided, at: was.at, pieces: was.pieces, parts: was.parts, ...(other ? { id: other } : {}) } };
+    if (differs.length) return { ...nothing, earlier: { differs, voided: was.voided, at: was.at, pieces: was.pieces, parts: was.parts, stock: was.stock, ...(other ? { id: other } : {}) } };
     const ids = new Map(was.rows.map(r => [r.requestKey, Number(r.id)]));
     return { ...nothing, rows: stock.map(s => ({ ...s, isNew: false, id: ids.get(s.key) || 0 })), expenseId: was.expense ? Number(was.expense.id) : 0, drawId: was.draw ? Number(was.draw.id) : 0,
-      already: { voided: was.voided, edited: !!was.edited, at: was.at, ...(other ? { id: other } : {}) } };
+      already: { voided: was.voided, edited: !!was.edited, at: was.at, pieces: was.pieces, parts: was.parts, stock: was.stock, ...(other ? { id: other } : {}) } };
   };
   let first_ = await onFile();
   for (const o of keyed ? inDoubt : []) if (!first_) first_ = await onFile(o.group, o.id);
@@ -10016,7 +10016,7 @@ async function writeReceipt_(db, table, stock, { vendor, vendorRef, poNumber, re
 // What a keyed receive has on file under its receipt group, or null. rows: as they were first recorded (they carry the key);
 // edited: a sheet's rows, expense and draw as they are now, if it was edited since (its new rows carry no key). voided: true
 // when none of it counts any more, "part" when some was voided or deleted (not by an edit). pieces: how many are in the books
-// now. parts: what voiding the stock leaves on file, "expense" and "draw".
+// now. parts: what voiding the stock leaves on file, "expense" and "draw". stock: whether it had any stock.
 async function receiptOnFile_(db, table, group) {
   const [stock, expenses, draws] = (await db.batch([db.prepare(`SELECT * FROM ${table} WHERE receiptGroup = ? AND kind = 'purchase' ORDER BY id`).bind(String(group)),
     ...["expenses", "owner_transactions"].map(t => db.prepare(`SELECT * FROM ${t} WHERE receiptGroup = ? ORDER BY id`).bind(String(group)))])).map(r => r.results || []);
@@ -10025,7 +10025,7 @@ async function receiptOnFile_(db, table, group) {
   const again = stock.some(r => !r.requestKey), head = live(stock)[0] || stock[0], left = [live(expenses)[0] || null, live(draws)[0] || null];
   const lost = again ? stock.filter(r => gone(r) && r.voidReason !== "Sheet edited") : all.filter(gone);
   return { rows: stock.filter(r => r.requestKey), edited: again ? { rows: live(stock), expense: left[0], draw: left[1] } : null, expense: expenses[0] || null, draw: draws[0] || null,
-    pieces: live(stock).reduce((a, r) => a + Number(r.qtyDelta), 0), parts: [...(left[0] ? ["expense"] : []), ...(left[1] ? ["draw"] : [])],
+    stock: stock.length > 0, pieces: live(stock).reduce((a, r) => a + Number(r.qtyDelta), 0), parts: [...(left[0] ? ["expense"] : []), ...(left[1] ? ["draw"] : [])],
     voided: all.every(gone) ? true : lost.length ? "part" : false, at: head ? head.occurredAt : expenses[0] ? expenses[0].expenseDate : draws[0].txDate };
 }
 // What a receive (writeReceipt_'s own arguments) says otherwise than the one on file, in the words of its form; [] when it is

@@ -87,7 +87,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     const k = "receive-key-rd", b = (x) => ({ ...order({ groups: [], extraCost: 0, personalAmount: 0, rdAmount: x }), requestId: k }), e = n("expenses"), a = await act(b(20)), c = await act(b(20)), f = await act(b(30)), g = await act({ ...order(), requestId: k });
     return a.status === 200 && !!c.body.already && f.status === 409 && /R&D/.test(f.body.message) && g.status === 409 && n("expenses") === e + 1; })());
   ok("…and with the receipt added, which an order with no blanks keeps on the expense", await (async () => {
-    const r = await act({ ...order({ groups: [], extraCost: 0, personalAmount: 0, rdAmount: 20, receiptKey: `receipts/2026/${"c".repeat(32)}.pdf`, receiptName: "invoice.pdf" }), requestId: "receive-key-rd" }); return r.status === 409 && /\(receipt\)/.test(r.body.message) && /delete its expense \(Expenses\) and receive it again/.test(r.body.message); })());
+    const r = await act({ ...order({ groups: [], extraCost: 0, personalAmount: 0, rdAmount: 20, receiptKey: `receipts/2026/${"c".repeat(32)}.pdf`, receiptName: "invoice.pdf" }), requestId: "receive-key-rd" }); return r.status === 409 && /\(receipt\)/.test(r.body.message) && /its expense \(Expenses\) has to be deleted and the order received again/.test(r.body.message); })());
   ok("without a key (a script) each is recorded, as before", await (async () => { const q = sheets(); await act(sheet()); await act(sheet()); return sheets() === q.split(",").map((v, i) => Number(v) + [20, 14][i]).join(); })());
 
   console.log("\n=== Voided, edited, or its month closed in between ===");
@@ -108,8 +108,13 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     await act({ ...order(), requestId: "receive-key-left" }); const said = (await act({ ...order({ groups: groups(12) }), requestId: "receive-key-left" })).body.message;
     await voidAll("inventory_movements", "voidInventoryMovement", "receive-key-left");
     const left = await act({ ...order({ groups: groups(12) }), requestId: "receive-key-left" }), grp = one("SELECT receiptGroup g FROM inventory_movements WHERE requestKey LIKE '%receive-key-left%' LIMIT 1").g;
-    ok("an order's expense and draw: the refusal says to delete them too", /void it in History, delete its expense \(Expenses\) and owner draw \(Accounts & money\), and receive it again/.test(said));
+    ok("an order's expense and draw: the refusal says to delete them too", /it has to be voided in History, its expense \(Expenses\) and owner draw \(Accounts & money\) deleted, and received again/.test(said));
     ok("…and once the blanks are voided, that they are still on file and would count twice", left.status === 409 && left.body.voided === false && /Its stock has been voided since, but its expense \(Expenses\) and owner draw \(Accounts & money\) are still on file/.test(left.body.message) && /they count twice/.test(left.body.message));
+    const leftToo = await act({ ...order(), requestId: "receive-key-left" });
+    ok("…also when the same order is pressed again", leftToo.status === 200 && /^Its stock has been voided since, but its expense \(Expenses\) and owner draw/.test(leftToo.body.already.left));
+    { const k = "receive-key-nostock", b = (x) => ({ ...order({ groups: [], extraCost: 0, rdAmount: x }), requestId: k }); await act(b(20));
+      await act({ action: "deleteExpense", expenseId: one("SELECT MAX(id) id FROM expenses").id }); const r = await act(b(30));
+      ok("an order without stock: nothing is said of stock", r.status === 409 && /Part of it has been deleted since/.test(r.body.message) && /its owner draw \(Accounts & money\) has to be deleted/.test(r.body.message) && !/stock|voided/i.test(r.body.message)); }
     await act({ action: "deleteExpense", expenseId: one("SELECT id FROM expenses WHERE receiptGroup = ?", grp).id }); await act({ action: "deleteMoneyEntry", kind: "owner", id: one("SELECT id FROM owner_transactions WHERE receiptGroup = ?", grp).id });
     ok("…with those deleted it is voided, and can be received anew", (await act({ ...order({ groups: groups(12) }), requestId: "receive-key-left" })).body.voided === true);
     const p = await act({ ...sheet(), requestId: "receive-key-parts" }), pe = await act({ ...sheet({ personal: { pct: 8, description: "Two gifts" } }), action: "editTransferSheet", movementId: p.body.ids[0] }), b4 = books(), pr = await act({ ...sheet(), requestId: "receive-key-parts" });
@@ -200,7 +205,13 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     // What was entered when its answer was lost is the same receive, whatever was received in between.
     await u.open(); at = u.stock(); yes = true; await press(10, "lost"); await shutAll(); await u.open(); await press(5); await shutAll(); await u.open(); await press(10);
     ok("10 lost, 5 received as another delivery, and 10 again to make sure: 15", u.stock() === at + 15 && !asked.length && told.some(t => ALREADY.test(t)));
-    await shutAll(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); at = u.stock() - 10; await press(7, "lost", 1); await shutAll(); await u.open(); await press(10);
+    // …also when something beside the pieces is left out this time: the order total (only a check), or the cost is another one.
+    anew(); await shutAll(); await u.open(); at = u.stock(); if ($("roTotal")) put($("roTotal"), "41"); await press(10, "lost"); await shutAll(); await u.open(); if ($("roTotal")) put($("roTotal"), ""); await press(5); await shutAll(); await u.open(); await press(10);
+    ok("…the order total left out the second time: still the same", u.stock() === at + 15 && !asked.length && told.some(t => ALREADY.test(t)));
+    anew(); await shutAll(); await u.open(); at = u.stock(); await press(10, "lost"); await shutAll(); await u.open(); await press(5); await shutAll(); await u.open(); u.ref("X-" + name.length); yes = false; await press(10);
+    const first = asked.slice(); await press(10); const second = asked.slice(); yes = true; await shutAll(); await u.open(); await press(10);
+    ok("…an invoice number given the second time: asked, as often as it is pressed, and without it it is the same", u.stock() === at + 15 && first.length === 1 && second.length === 1 && !asked.length && told.some(t => ALREADY.test(t)));
+    await shutAll(); anew(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); at = u.stock() - 10; await press(7, "lost", 1); await shutAll(); await u.open(); await press(10);
     ok("…two in doubt: the first again is the first", u.stock() === at + 17 && told.some(t => ALREADY.test(t)));
     await shutAll(); await u.open(); await press(7); ok("…and the second the second", u.stock() === at + 17 && told.some(t => ALREADY.test(t)) && !asked.length);
     await shutAll(); await u.open(); await press(7); ok("…after which each is another delivery", u.stock() === at + 24 && !asked.length && shut());
@@ -232,8 +243,8 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   }
   { // Found under another key than the one sent: that one is settled, and the one sent stays in doubt.
     anew(); const b = sheet({ total: 77 }); await act({ ...b, requestId: "receive-key-page-1" }); w.__b = JSON.stringify(b);
-    w.eval('for (const [id, lost] of [["receive-key-page-1", []], ["receive-key-page-2", ["something else"]]]) _receiveKeys.push({ kind: "receiveTransferSheet", id, known: false, filed: "", lost: new Set(lost) });');
-    const q = sheets(), r = await w.eval('receiveKeyed_("Receive", JSON.parse(window.__b))'), left = w.eval('JSON.stringify(_receiveKeys.map(k => [k.id, k.known, [...k.lost]]))');
+    w.eval('for (const [id, lost] of [["receive-key-page-1", []], ["receive-key-page-2", ["something else"]]]) _receiveKeys.push({ kind: "receiveTransferSheet", id, known: false, filed: "", lost: new Map(lost.map(x => [x, x])) });');
+    const q = sheets(), r = await w.eval('receiveKeyed_("Receive", JSON.parse(window.__b))'), left = w.eval('JSON.stringify(_receiveKeys.map(k => [k.id, k.known, [...k.lost.keys()]]))');
     ok("found under another key in doubt: that key is done with, the other stays", !!r.already && sheets() === q && left === '[["receive-key-page-2",false,["something else"]]]');
     anew();
   }

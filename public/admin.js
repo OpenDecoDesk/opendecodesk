@@ -23640,36 +23640,44 @@ function pdfLinePlace_(blank, color, size){
 // extraCost, receivedAt, receiptFile } — pre-fills the form below from a parsed PDF;
 // the admin still sees and can edit every field before Save writes anything.
 // A received blank order or transfer sheet, sent with a key so that it is recorded once however often its button is pressed
-// after an answer was lost (migrations/0107). The key is the page's, not the window's: until an answer says what is on file,
-// the next receive of that kind carries the same one, also from a window opened anew. So the server, which records one receive
-// per key, can tell: the same again is answered with `already`; something else is refused (earlierReceive) and the person
-// says whether it is another delivery, which then gets a key of its own. Reloading the page forgets the key.
-// button: the one to press again, for an answer that never came.
-const _receiveKeys = new Map();
+// after an answer was lost (migrations/0107). The key is the page's, not the window's: until an answer says what is on file
+// under it, the next receive of that kind carries the same one, also from a window opened anew. So the server, which records
+// one receive per key, can tell: the same again is answered with `already`; something else is refused (earlierReceive) and the
+// person says whether it is another delivery, which then gets a key of its own. When several are in doubt the others' keys go
+// along (otherRequestIds), and each that turns out to be on file is asked about. What was entered when an answer was lost stays
+// with its key until it is known, so entering that again is always the same receive, whatever was received in between.
+// Reloading the page forgets all this. button: the one to press again, for an answer that never came.
+const _receiveKeys = [];   // { kind, id, known: the person was told what is on file under it, filed: what, when an answer said so, lost: what was entered when its answer was lost }
 async function receiveKeyed_(button, body){
   const kind = body.action, { receiptKey, ...says } = body, what = JSON.stringify(says);   // the receipt is uploaded anew at each press
-  let k = _receiveKeys.get(kind);
-  if (!k) _receiveKeys.set(kind, k = { id: newRequestId_(), filed: "" });
+  const fresh = () => { const k = { kind, id: newRequestId_(), known: false, filed: "", lost: new Set() }; _receiveKeys.push(k); return k; };
+  const tidy = (k) => { const i = _receiveKeys.indexOf(k); if (i >= 0 && k.known && !k.lost.size) _receiveKeys.splice(i, 1); };
+  const inDoubt = () => _receiveKeys.filter(x => x.kind === kind && !x.known), open = () => inDoubt().at(-1) || fresh();
+  let k = _receiveKeys.find(x => x.kind === kind && x.lost.has(what)) || open();
   const send = async (b) => {
+    const at = k, others = inDoubt().filter(x => x !== at).map(x => x.id);
     try {
-      const d = await adminApi_({ ...b, requestId: k.id });
-      k.filed = what;
-      if (_receiveKeys.get(kind) === k) _receiveKeys.delete(kind);
+      const d = await adminApi_({ ...b, requestId: at.id, ...(others.length ? { otherRequestIds: others } : {}) });
+      const on = d.already && d.already.id ? _receiveKeys.find(x => x.id === d.already.id) : at;   // the key it is on file under
+      if (on) { on.known = true; on.filed = what; on.lost.clear(); tidy(on); }
       return d;
     } catch (e) {
       if (e.code === "earlierReceive") {
+        const was = e.data && e.data.earlierId ? _receiveKeys.find(x => x.id === e.data.earlierId) || {} : at;   // the one on file
+        if (was === at) at.lost.delete(what);
         if (!(e.data && e.data.voided)) {
           const again = await confirmModal_({ title: "Already received", text: e.message + " Receive this as well only if it is another delivery: it is added to what is on file.", confirmLabel: "It's another delivery", cancelLabel: "Don't record it", danger: true });
           if (!again.ok) throw e;
         }
-        const was = k;
-        k = { id: newRequestId_(), filed: "" };
-        if (!_receiveKeys.has(kind) || _receiveKeys.get(kind) === was) _receiveKeys.set(kind, k);
+        was.known = true;
+        if (was === at) { tidy(at); k = open(); }
         return send(b);
       }
       if (!maybeSaved_(e)) throw e;
-      if (k.filed === what) return { already: {} };   // pressed twice, from two windows: the other press's answer came
-      if (k.filed) throw e;                           // the key is on file with something else, so this isn't
+      if (at.filed === what) return { already: {} };   // pressed twice, from two windows: the other press's answer came
+      if (at.filed) throw e;                           // the key is on file with something else, so this isn't
+      at.lost.add(what); at.known = false;   // in doubt again, even if another press was told meanwhile
+      if (!_receiveKeys.includes(at)) _receiveKeys.push(at);
       e.message = `The answer didn't come back${e.message ? ` (${e.message})` : ""}, so this may be recorded already. To make sure, choose ${button} again with the same numbers, without reloading the page: it won't be recorded twice.`;
       throw e;
     }

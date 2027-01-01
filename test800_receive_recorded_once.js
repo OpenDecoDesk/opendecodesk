@@ -65,7 +65,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     const now = books();
     for (const [word, list] of Object.entries(changes)) for (const x of list) {
       const r = await act({ ...body(x), requestId });
-      ok(`…another ${word} (${JSON.stringify(x).slice(0, 60)}): refused, naming it, and nothing is written`, r.status === 409 && r.body.code === "earlierReceive" && r.body.voided === false && new RegExp(`isn't the same \\(([^)]*, )?${word.replace(/[/&]/g, "\\$&")}[,)]`).test(r.body.message) && books() === now);
+      ok(`…another ${word} (${JSON.stringify(x).slice(0, 60)}): refused, naming it, and nothing is written`, r.status === 409 && r.body.code === "earlierReceive" && r.body.voided === false && new RegExp(`isn't the same as what is on file \\(([^)]*, )?${word.replace(/[/&]/g, "\\$&")}[,)]`).test(r.body.message) && books() === now);
       if (r.status !== 409) console.error(r.status, JSON.stringify(r.body).slice(0, 300));
     }
     ok("…the refusal says what is on file", /An earlier press was recorded: \d+ pieces, dated Nov 2, 2026\./.test((await act({ ...body(Object.values(changes)[0][0]), requestId })).body.message));
@@ -77,12 +77,17 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     const diff = (a, b) => a.split(",").map((v, i) => b.split(",")[i] - v).join();
     ok("…as that one on its own", pair.status === 200 && diff(b4, after) === diff(after, name === "A transfer sheet" ? sheets() : blanks()));
   }
+  ok("another key of the page in doubt: the same content is found under it, and something else is refused, naming it", await (async () => {
+    const was = "receive-key-doubt-1", a = await act({ ...sheet(), requestId: was }), b = books(), x = { requestId: "receive-key-doubt-2", otherRequestIds: ["receive-key-doubt-0", was, "bad", 7] }, c = await act({ ...sheet(), ...x }), f = await act({ ...sheet({ total: 120 }), ...x });
+    return a.status === 200 && c.status === 200 && c.body.already.id === was && f.status === 409 && f.body.code === "earlierReceive" && f.body.earlierId === was && books() === b; })());
   ok("rows in another order are the same receive", await (async () => {
     const k = "receive-key-order", a = await act({ ...sheet({ total: 100, writeoff: undefined, personal: undefined, rows: rows([crest, 10, 50], [sleeve, 10, 50]) }), requestId: k }), b = await act({ ...sheet({ total: 100, writeoff: undefined, personal: undefined, rows: rows([sleeve, 10, 50], [crest, 10, 50]) }), requestId: k });
     return a.status === 200 && b.status === 200 && !!b.body.already; })());
   ok("an order that is all R&D: recorded once, and another amount is refused", await (async () => {
     const k = "receive-key-rd", b = (x) => ({ ...order({ groups: [], extraCost: 0, personalAmount: 0, rdAmount: x }), requestId: k }), e = n("expenses"), a = await act(b(20)), c = await act(b(20)), f = await act(b(30)), g = await act({ ...order(), requestId: k });
     return a.status === 200 && !!c.body.already && f.status === 409 && /R&D/.test(f.body.message) && g.status === 409 && n("expenses") === e + 1; })());
+  ok("…and with the receipt added, which an order with no blanks keeps on the expense", await (async () => {
+    const r = await act({ ...order({ groups: [], extraCost: 0, personalAmount: 0, rdAmount: 20, receiptKey: `receipts/2026/${"c".repeat(32)}.pdf`, receiptName: "invoice.pdf" }), requestId: "receive-key-rd" }); return r.status === 409 && /\(receipt\)/.test(r.body.message) && /delete its expense \(Expenses\) and receive it again/.test(r.body.message); })());
   ok("without a key (a script) each is recorded, as before", await (async () => { const q = sheets(); await act(sheet()); await act(sheet()); return sheets() === q.split(",").map((v, i) => Number(v) + [20, 14][i]).join(); })());
 
   console.log("\n=== Voided, edited, or its month closed in between ===");
@@ -95,6 +100,18 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     ok("…and another one is refused as voided, so the page may record it with a new key", other.status === 409 && other.body.code === "earlierReceive" && other.body.voided === true && books() === b);
     const e = await act({ ...plain(), requestId: "receive-key-edit" }), ed = await act({ ...plain({ rows: rows([crest, 12, 50], [sleeve, 7, 50]) }), action: "editTransferSheet", movementId: e.body.ids[0] }), b2 = books(), re = await act({ ...plain(), requestId: "receive-key-edit" });
     ok("a sheet edited since: pressing again leaves the edit as it is, and says so", ed.status === 200 && re.status === 200 && re.body.already.edited === true && re.body.already.voided === false && books() === b2);
+    const as = await act({ ...plain({ rows: rows([crest, 12, 50], [sleeve, 7, 50]) }), requestId: "receive-key-edit" }), third = await act({ ...plain({ rows: rows([crest, 13, 50], [sleeve, 7, 50]) }), requestId: "receive-key-edit" });
+    ok("…what it was edited to is the same sheet as well, and a third number isn't", as.status === 200 && as.body.already.edited === true && third.status === 409 && /19 pieces/.test(third.body.message) && books() === b2);
+    const g = await act({ ...sheet(), requestId: "receive-key-less" }), ge = await act({ ...sheet({ writeoff: undefined, personal: undefined, rows: rows([crest, 10, 60], [sleeve, 7, 40]) }), action: "editTransferSheet", movementId: g.body.ids[0] }), gs = await act({ ...sheet(), requestId: "receive-key-less" });
+    ok("…an edit that takes its parts away is an edit, not a void", ge.status === 200 && gs.status === 200 && gs.body.already.edited === true && gs.body.already.voided === false);
+    // Voiding the blanks in History leaves the order's expense and draw.
+    await act({ ...order(), requestId: "receive-key-left" }); const said = (await act({ ...order({ groups: groups(12) }), requestId: "receive-key-left" })).body.message;
+    await voidAll("inventory_movements", "voidInventoryMovement", "receive-key-left");
+    const left = await act({ ...order({ groups: groups(12) }), requestId: "receive-key-left" }), grp = one("SELECT receiptGroup g FROM inventory_movements WHERE requestKey LIKE '%receive-key-left%' LIMIT 1").g;
+    ok("an order's expense and draw: the refusal says to delete them too", /void it in History, delete its expense \(Expenses\) and owner draw \(Accounts & money\), and receive it again/.test(said));
+    ok("…and once the blanks are voided, that they are still on file and would count twice", left.status === 409 && left.body.voided === false && /Its stock has been voided since, but its expense \(Expenses\) and owner draw \(Accounts & money\) are still on file/.test(left.body.message) && /they count twice/.test(left.body.message));
+    await act({ action: "deleteExpense", expenseId: one("SELECT id FROM expenses WHERE receiptGroup = ?", grp).id }); await act({ action: "deleteMoneyEntry", kind: "owner", id: one("SELECT id FROM owner_transactions WHERE receiptGroup = ?", grp).id });
+    ok("…with those deleted it is voided, and can be received anew", (await act({ ...order({ groups: groups(12) }), requestId: "receive-key-left" })).body.voided === true);
     const p = await act({ ...sheet(), requestId: "receive-key-parts" }), pe = await act({ ...sheet({ personal: { pct: 8, description: "Two gifts" } }), action: "editTransferSheet", movementId: p.body.ids[0] }), b4 = books(), pr = await act({ ...sheet(), requestId: "receive-key-parts" });
     ok("…also when a part of it that isn't stock was edited", pe.status === 200 && pr.status === 200 && pr.body.already.edited === true && books() === b4);
     for (const [name, [body, changes]] of Object.entries(kinds)) await act({ ...body({ receivedAt: "2026-10-05" }), requestId: "receive-key-shut-" + name.length });
@@ -124,6 +141,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     if (how !== "down") { const r = await real(url, init); if (how === "cut") return { ok: true, status: 200, json: async () => { throw new SyntaxError("cut off"); } }; await r.json(); }
     throw new TypeError("Failed to fetch");
   };
+  const anew = () => w.eval("_receiveKeys.length = 0");   // as a page just loaded: what one story left in doubt isn't part of the next
   const shutAll = async () => { d.querySelectorAll(".admin-modal").forEach(x => x.remove()); await settled(); };
   const list = [{ id: crest, name: "Crest" }, { id: sleeve, name: "Sleeve" }];
   const ui = {
@@ -146,31 +164,31 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     await shutAll(); await u.open(); await press(10);
     ok("…the same once more is another delivery", u.stock() === at + 20 && shut() && !told.some(t => ALREADY.test(t)) && !asked.length);
 
-    at = u.stock(); await shutAll(); await u.open(); await press(10, "lost"); yes = false; await press(12);
-    ok("10 changed to 12 after a lost answer: it asks, and No records nothing", u.stock() === at + 10 && asked.length === 1 && /An earlier press was recorded: 10 pieces/.test(asked[0]) && /isn't the same \(pieces/.test(u.err()) && !shut());
+    anew(); at = u.stock(); await shutAll(); await u.open(); await press(10, "lost"); yes = false; await press(12);
+    ok("10 changed to 12 after a lost answer: it asks, and No records nothing", u.stock() === at + 10 && asked.length === 1 && /An earlier press was recorded: 10 pieces/.test(asked[0]) && /isn't the same as what is on file \(pieces/.test(u.err()) && !shut());
     await press(12); ok("…asked again the next time", u.stock() === at + 10 && asked.length === 1);
     yes = true; await press(12); ok("…and another delivery is recorded when they say it is one, whole", u.stock() === at + 22 && shut() && asked.length === 1);
     await shutAll(); await u.open(); await press(12); ok("…after which the next one is nothing special", u.stock() === at + 34 && !asked.length && shut());
 
-    at = u.stock(); await shutAll(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); await press(10);
+    anew(); at = u.stock(); await shutAll(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); await press(10);
     ok("no invoice number, the window closed and opened again after a lost answer: still once", u.stock() === at + 10 && shut() && told.some(t => ALREADY.test(t)));
-    at = u.stock(); await shutAll(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); yes = true; await press(5, "lost", 1);
+    anew(); at = u.stock(); await shutAll(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); yes = true; await press(5, "lost", 1);
     ok("another delivery in the new window, its answer lost too", u.stock() === at + 15 && asked.length === 1 && MAYBE.test(u.err()));
     await press(5); ok("…pressed again: once", u.stock() === at + 15 && shut() && told.some(t => ALREADY.test(t)) && !asked.length);
 
-    at = u.stock(); await shutAll(); await u.open(); await press(10, "down"); await press(12);
+    anew(); at = u.stock(); await shutAll(); await u.open(); await press(10, "down"); await press(12);
     ok("the first press never got there: the changed number is simply recorded", u.stock() === at + 12 && shut() && !asked.length && !told.some(t => ALREADY.test(t)));
-    at = u.stock(); await shutAll(); await u.open(); await press(10, "late"); await press(12); await (await late()).json(); await settled();
+    anew(); at = u.stock(); await shutAll(); await u.open(); await press(10, "late"); await press(12); await (await late()).json(); await settled();
     ok("the first press gets there after the second: only the second is recorded", u.stock() === at + 12);
-    at = u.stock(); await shutAll(); await u.open(); u.count(10); plan = [u.action, "held", 0]; u.save(); await settled(1);
+    anew(); at = u.stock(); await shutAll(); await u.open(); u.count(10); plan = [u.action, "held", 0]; u.save(); await settled(1);
     d.querySelectorAll(".admin-modal").forEach(x => x.remove()); await u.open(1); u.count(10); told.length = 0; u.save(); await settled(1);
     ok("two windows, the first still waiting: the second finds it recorded", u.stock() === at + 10 && shut() && told.some(t => ALREADY.test(t)));
     told.length = 0; held(); await settled(); ok("…and the first, its answer lost, is told the same", told.some(t => ALREADY.test(t)) && !told.some(t => MAYBE.test(t)));
     await u.open(); await press(10); ok("…and the next is another delivery", u.stock() === at + 20 && !told.some(t => ALREADY.test(t)));
-    at = u.stock(); await shutAll(); await u.open(); await press(10, "cut"); await press(10);
+    anew(); at = u.stock(); await shutAll(); await u.open(); await press(10, "cut"); await press(10);
     ok("an answer that breaks off is as good as lost", u.stock() === at + 10 && shut() && told.some(t => ALREADY.test(t)));
 
-    at = u.stock(); await shutAll(); await u.open(); u.ref("INV-" + name.length); await press(10, "lost"); await press(10);
+    anew(); at = u.stock(); await shutAll(); await u.open(); u.ref("INV-" + name.length); await press(10, "lost"); await press(10);
     ok("with an invoice number: no question about it, just already recorded", u.stock() === at + 10 && shut() && !asked.length);
     await shutAll(); await u.open(); u.ref("INV-" + name.length); yes = false; await press(10);
     ok("…and the same invoice another time is still asked about", u.stock() === at + 10 && asked.length === 1 && /was already received/.test(asked[0]) && !shut());
@@ -178,6 +196,27 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     await press(10); ok("…pressed again: once", u.stock() === at + 20 && shut() && !asked.length);
     await u.open(); u.count(10); await press(3, "lost"); await press(4, "lost"); ok("the refusal's answer lost: still only the first is on file", u.stock() === at + 23 && MAYBE.test(u.err())); yes = false; await press(4); ok("…and it asks", asked.length === 1 && u.stock() === at + 23); yes = true; await press(3); ok("…and the first number again is the first receive", !asked.length && u.stock() === at + 23 && told.some(t => ALREADY.test(t)));
     await shutAll();
+
+    // What was entered when its answer was lost is the same receive, whatever was received in between.
+    await u.open(); at = u.stock(); yes = true; await press(10, "lost"); await shutAll(); await u.open(); await press(5); await shutAll(); await u.open(); await press(10);
+    ok("10 lost, 5 received as another delivery, and 10 again to make sure: 15", u.stock() === at + 15 && !asked.length && told.some(t => ALREADY.test(t)));
+    await shutAll(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); at = u.stock() - 10; await press(7, "lost", 1); await shutAll(); await u.open(); await press(10);
+    ok("…two in doubt: the first again is the first", u.stock() === at + 17 && told.some(t => ALREADY.test(t)));
+    await shutAll(); await u.open(); await press(7); ok("…and the second the second", u.stock() === at + 17 && told.some(t => ALREADY.test(t)) && !asked.length);
+    await shutAll(); await u.open(); await press(7); ok("…after which each is another delivery", u.stock() === at + 24 && !asked.length && shut());
+    await shutAll();
+
+    // Two in doubt and a changed number: it is asked about both, not only the newer one.
+    anew(); at = u.stock(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); u.count(5); plan = [u.action, "held", 1]; u.save(); await settled(1);
+    d.querySelectorAll(".admin-modal").forEach(x => x.remove()); await u.open(1); u.count(10); plan = [u.action, "lost", 0]; u.save(); await settled(1);
+    asked.length = 0; u.count(12); yes = true; answer((t) => { asked.push(t); return /: 5 pieces/.test(t); }); u.save(); await settled(1);
+    ok("two in doubt, and the first changed: asked about each, and nothing more is recorded on No", asked.length === 2 && /: 5 pieces/.test(asked[0]) && /: 10 pieces/.test(asked[1]) && u.stock() === at + 15 && !shut());
+    held(); await settled(); answer((t) => { asked.push(t); return yes; }); await shutAll(); anew();
+    // …also when the newer one never got there: there is nothing on file under its key, and the older one is asked about all the same.
+    at = u.stock(); await u.open(); await press(10, "lost"); await shutAll(); await u.open(); await press(5, "down", 1); await shutAll(); await u.open(); await press(10, "lost"); yes = false; await press(12);
+    ok("…and about the older one when the newer never got there", asked.length === 1 && /: 10 pieces/.test(asked[0]) && u.stock() === at + 10 && !shut());
+    await shutAll(); await u.open(); yes = true; await press(5); ok("…the newer one is then recorded, once", u.stock() === at + 15 && asked.length === 1 && shut());
+    await shutAll(); anew();
 
     // Voided in History between the two presses: there is nothing left to ask about.
     await u.open(); at = u.stock(); await press(10, "lost");

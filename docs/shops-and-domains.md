@@ -530,8 +530,9 @@ on file for and whether anything you entered this time wasn't saved. Another num
 
 Receiving a blank order or a transfer sheet works the same way, also from a window you closed and opened again. If you
 change something after a lost answer and the first press had worked, nothing is recorded: the page tells you what is on
-file and asks whether this is another delivery. To correct what is on file instead, choose **Don't record it**, then edit
-or void the sheet in History, or void the blanks there and receive them again.
+file and asks whether this is another delivery. To correct what is on file instead, choose **Don't record it**. Then edit
+the sheet in History; for a blank order, void the blanks in their History, delete its R&D expense and owner draw if it had
+them (voiding blanks leaves those), and receive it again.
 
 **Counting only what's in stock.** **In stock only** in the count window hides the rows with 0 in the system. It
 changes what is listed and nothing else: a hidden row is never counted or changed, and **Correct all remaining

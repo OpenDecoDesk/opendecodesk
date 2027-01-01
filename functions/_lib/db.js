@@ -9964,22 +9964,24 @@ const receiptInBooksSql_ = (table) => `(EXISTS (SELECT 1 FROM ${table} WHERE rec
 // anything of the group is on file nothing is written: the same receive is answered as `already` ({ voided, edited, at }),
 // another one (a number changed after a lost answer) as `earlier` ({ differs, voided, at, pieces }), never a mix of the two.
 // The first statement checks it inside the transaction, so that holds for two requests at the same moment too. `says`: the
-// rest of what was entered, to compare. With `onlyLook` nothing is written, only looked up (its month is closed).
+// rest of what was entered, to compare. `inDoubt` ([{ id, group }]): other keys of the page whose answers it never got; what is
+// on file under those is answered the same way, as `earlier` with that key's id, before anything is written. With `onlyLook` nothing is written, only looked up (its month is closed).
 // With `onlyFirst` nothing is written when the same invoice or supplier order (`poNumber`) was received before, and with
 // `lineId` when that line is matched already; both are checked by the first statement, inside the transaction, so of two
 // requests at the same moment one is refused. Answers { rows: [{ ...stock row, id, isNew }], written, expenseId, drawId, refused }.
-async function writeReceipt_(db, table, stock, { vendor, vendorRef, poNumber, receiptGroup, keyed = false, says = null, onlyLook = false, onlyFirst = false, lineId = null, expense = null, draw = null }) {
+async function writeReceipt_(db, table, stock, { vendor, vendorRef, poNumber, receiptGroup, keyed = false, inDoubt = [], says = null, onlyLook = false, onlyFirst = false, lineId = null, expense = null, draw = null }) {
   const nothing = { rows: [], written: 0, expenseId: 0, drawId: 0, refused: false };
-  const onFile = async () => {
-    const was = keyed ? await receiptOnFile_(db, table, receiptGroup) : null;
-    if (!was) return null;
+  const onFile = async (group = receiptGroup, other = "") => {
+    const was = keyed ? await receiptOnFile_(db, table, group) : null;
+    if (!was || (other && was.voided === true)) return null;
     const differs = receiptDiffers_(was, { stock, says, poNumber, expense, draw });
-    if (differs.length) return { ...nothing, earlier: { differs, voided: was.voided, at: was.at, pieces: was.pieces } };
+    if (differs.length) return { ...nothing, earlier: { differs, voided: was.voided, at: was.at, pieces: was.pieces, parts: was.parts, ...(other ? { id: other } : {}) } };
     const ids = new Map(was.rows.map(r => [r.requestKey, Number(r.id)]));
     return { ...nothing, rows: stock.map(s => ({ ...s, isNew: false, id: ids.get(s.key) || 0 })), expenseId: was.expense ? Number(was.expense.id) : 0, drawId: was.draw ? Number(was.draw.id) : 0,
-      already: { voided: was.voided, edited: was.edited, at: was.at } };
+      already: { voided: was.voided, edited: !!was.edited, at: was.at, ...(other ? { id: other } : {}) } };
   };
-  const first_ = await onFile();
+  let first_ = await onFile();
+  for (const o of keyed ? inDoubt : []) if (!first_) first_ = await onFile(o.group, o.id);
   if (first_ || onlyLook) return first_ || nothing;
   const own = String(receiptGroup || ""), same = onlyFirst ? sameReceiptSql_(table, { vendor, vendorRef, poNumber, receiptGroup }) : null;
   const guarded = !!own && !!(same || lineId || expense || draw), wrote = { sql: receiptWroteSql_(table), binds: [own, own, own] };
@@ -10011,23 +10013,30 @@ async function writeReceipt_(db, table, stock, { vendor, vendorRef, poNumber, re
   return { rows, written: written + (newExpense ? 1 : 0) + (newDraw ? 1 : 0), refused: false,
     expenseId: newExpense ? Number(res[at].results[0].id) : expense ? await receiptEntryId(db, "expenses", own) : 0, drawId: draw ? await receiptEntryId(db, "owner_transactions", own) : 0 };
 }
-// What a keyed receive has on file under its receipt group, or null. rows: as they were first recorded (they carry the key;
-// an edited sheet's new ones don't, and the old ones are voided: `edited`). voided: true when none of it counts any more,
-// "part" when some doesn't. pieces: how many are in the books now.
+// What a keyed receive has on file under its receipt group, or null. rows: as they were first recorded (they carry the key);
+// edited: a sheet's rows, expense and draw as they are now, if it was edited since (its new rows carry no key). voided: true
+// when none of it counts any more, "part" when some was voided or deleted (not by an edit). pieces: how many are in the books
+// now. parts: what voiding the stock leaves on file, "expense" and "draw".
 async function receiptOnFile_(db, table, group) {
   const [stock, expenses, draws] = (await db.batch([db.prepare(`SELECT * FROM ${table} WHERE receiptGroup = ? AND kind = 'purchase' ORDER BY id`).bind(String(group)),
     ...["expenses", "owner_transactions"].map(t => db.prepare(`SELECT * FROM ${t} WHERE receiptGroup = ? ORDER BY id`).bind(String(group)))])).map(r => r.results || []);
-  const gone = (r) => !!(r.voidedAt || r.deletedAt), all = [...stock, ...expenses, ...draws];
+  const gone = (r) => !!(r.voidedAt || r.deletedAt), live = (list) => list.filter(r => !gone(r)), all = [...stock, ...expenses, ...draws];
   if (!all.length) return null;
-  const rows = stock.filter(r => r.requestKey), edited = stock.some(r => !r.requestKey), now = edited ? [...stock.filter(r => !r.requestKey), ...expenses, ...draws] : all, head = stock.find(r => !gone(r)) || stock[0];
-  return { rows, edited, expense: expenses[0] || null, draw: draws[0] || null, pieces: stock.filter(r => !gone(r)).reduce((a, r) => a + Number(r.qtyDelta), 0),
-    voided: all.every(gone) ? true : now.some(gone) ? "part" : false, at: head ? head.occurredAt : expenses[0] ? expenses[0].expenseDate : draws[0].txDate };
+  const again = stock.some(r => !r.requestKey), head = live(stock)[0] || stock[0], left = [live(expenses)[0] || null, live(draws)[0] || null];
+  const lost = again ? stock.filter(r => gone(r) && r.voidReason !== "Sheet edited") : all.filter(gone);
+  return { rows: stock.filter(r => r.requestKey), edited: again ? { rows: live(stock), expense: left[0], draw: left[1] } : null, expense: expenses[0] || null, draw: draws[0] || null,
+    pieces: live(stock).reduce((a, r) => a + Number(r.qtyDelta), 0), parts: [...(left[0] ? ["expense"] : []), ...(left[1] ? ["draw"] : [])],
+    voided: all.every(gone) ? true : lost.length ? "part" : false, at: head ? head.occurredAt : expenses[0] ? expenses[0].expenseDate : draws[0].txDate };
 }
 // What a receive (writeReceipt_'s own arguments) says otherwise than the one on file, in the words of its form; [] when it is
 // the same one. The order of the rows doesn't matter, and a receipt is compared by its file's name: pressing again uploads it
-// again. The parts of an edited sheet were changed with it, so they aren't compared.
-function receiptDiffers_(was, { stock, says, poNumber, expense, draw }) {
-  const text = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 100).trim().toLowerCase(), out = [], row = was.rows[0];
+// again. An edited sheet is the same one when it is what was first recorded (of its parts nothing is known any more) or what it is now.
+function receiptDiffers_(was, x) {
+  const first = receiptUnlike_(was, x, !was.edited), now = first.length && was.edited && was.edited.rows.length ? receiptUnlike_(was.edited, x, true) : first;
+  return now;
+}
+function receiptUnlike_(was, { stock, says, poNumber, expense, draw }, parts) {
+  const text = (v) => String(v ?? "").slice(0, 100).replace(/\s+/g, " ").trim().toLowerCase(), out = [], row = was.rows[0];
   const list = (rows, n) => JSON.stringify(rows.map(r => JSON.stringify(r.slice(0, n).map(v => typeof v === "string" ? v : Number(v) || 0))).sort());
   const old = was.rows.map(r => [r.blankId ?? r.transferId, String(r.color || ""), String(r.size || ""), r.qtyDelta, r.unitCostCents, ...(r.pctOfSheet === undefined ? [] : [r.pctOfSheet])]), now = stock.map(s => s.is);
   const is = (name, a, b) => { if (a !== b && !out.includes(name)) out.push(name); };
@@ -10042,11 +10051,11 @@ function receiptDiffers_(was, { stock, says, poNumber, expense, draw }) {
     if (mine.vendorChargedTax !== undefined) is("sales tax", !!row.vendorChargedTax, mine.vendorChargedTax);
     is("supplier order", text(poOfReceiptNote(row.note)), text(poNumber)); is("receipt", text(row.receiptName), text(mine.receiptName));
   }
-  if (was.edited) return out;
+  if (!parts) return out;
   const part = (name, a, b, amount, words, day) => {
     if (!a || !b) return is(name, !!a, !!b);
     is(name, Number(a.amountCents), toCents(amount)); is(name, Number(a.categoryId) || 0, Number(b.categoryId) || 0);
-    if (!row) { is("date", String(a[day]), String(b.date)); is("paid from", paid(a), paid(b)); }
+    if (!row) { is("date", String(a[day]), String(b.date)); is("paid from", paid(a), paid(b)); if (b.receiptName !== undefined) is("receipt", text(a.receiptName), text(b.receiptName)); }
     if (!out.length) is(name, String(a[words] || "").trim(), String(b[words] || "").trim());   // it names the vendor and the invoice too
   };
   part(was.rows.some(r => r.transferId) ? "written-off part" : "R&D / testing part", was.expense, expense, expense && expense.amount, "description", "expenseDate");

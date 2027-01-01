@@ -2025,13 +2025,13 @@ async function handleOrdersPost_(context, listBefore = null) {
   // order is saved or none of it. `wrote` says whether this call recorded anything itself.
   // An invoice, or a supplier order (`poNumber`), received before is refused (`refused`: the answer) until the person
   // says it is another delivery (`again`). `lineId`: the statement line it is made from, matched to it in the same batch.
-  const commitBlankOrder_ = async (plan, { date, accountId, paidPersonally, fallbackName, source, requestKey = null, poNumber = "", again = false, lineId = null, locked = null }) => {
+  const commitBlankOrder_ = async (plan, { date, accountId, paidPersonally, fallbackName, source, requestKey = null, poNumber = "", again = false, lineId = null, locked = null, inDoubt = [] }) => {
     const { vendor, vendorRef } = plan, cat = plan.rdCat;
     const what = (vendor || String(fallbackName || "Blank order")).slice(0, 200) + (vendorRef ? ` #${vendorRef}` : "");
     const keys = [], parts = {};
     const receiptGroup = await receiptGroupFor_(requestKey), draws = !!plan.personalTotal && !paidPersonally;
     const r = await receiveBlankOrderOnce(env.DB, { vendor, vendorRef, receivedAt: dayStamp_(date), vendorChargedTax: plan.vendorChargedTax,
-      accountId: paidPersonally ? null : accountId, paidPersonally, receiptKey: plan.receiptKey, receiptName: plan.receiptName, receiptGroup, keyed: !!requestKey, poNumber, onlyFirst: !again || plan.hasPickupFee, lineId, onlyLook: !!locked,
+      accountId: paidPersonally ? null : accountId, paidPersonally, receiptKey: plan.receiptKey, receiptName: plan.receiptName, receiptGroup, keyed: !!requestKey, inDoubt, poNumber, onlyFirst: !again || plan.hasPickupFee, lineId, onlyLook: !!locked,
       groups: plan.groups.map((g, n) => ({ blankId: g.blankId, lines: g.lines, requestKey: requestKey ? `${requestKey}:${n}` : null,
         note: (g.ship ? `Received (landed cost incl. $${(g.ship / 100).toFixed(2)} shipping & other costs)` : "Received") + receiptPoNote(poNumber) })),
       expense: plan.rdTotal ? { date, description: `R&D / testing — ${what}`, categoryId: cat.id, amount: plan.rdTotal / 100, vendor,
@@ -2057,10 +2057,15 @@ async function handleOrdersPost_(context, listBefore = null) {
   // another delivery with a new key (admin.js receiveKeyed_); so it does when the first one was voided.
   const earlierReceive_ = async (e, sheet = false) => {
     const day = new Date(businessDayOf_(e.at, await bizZone_()) + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-    const not = `What you entered now isn't the same (${e.differs.join(", ")}), so nothing was recorded this time.`;
-    return jsonResponse({ status: "error", code: "earlierReceive", voided: e.voided === true, message: e.voided === true
+    const not = `What you entered isn't the same as what is on file (${e.differs.join(", ")}), so nothing was recorded this time.`;
+    // Voiding stock in History leaves these: received again on top of them, they would count twice.
+    const parts = e.parts.map(x => x === "draw" ? "owner draw (Accounts & money)" : "expense (Expenses)").join(" and "), many = e.parts.length > 1;
+    const bare = e.voided === "part" && !e.pieces && parts;
+    return jsonResponse({ status: "error", code: "earlierReceive", voided: e.voided === true, ...(e.id ? { earlierId: e.id } : {}), message: e.voided === true
       ? `An earlier press was recorded and has been voided since. ${not} To record it, close this window and open it again.`
-      : `An earlier press was recorded: ${e.pieces ? `${e.pieces} piece${e.pieces === 1 ? "" : "s"}, ` : ""}dated ${day}.${e.voided ? " Part of it has been voided since." : ""} ${not} To correct what is on file, ${sheet ? "edit or void that sheet in History" : "void it in History and receive it again"}.` }, 409);
+      : bare ? `An earlier press was recorded, dated ${day}. Its stock has been voided since, but its ${parts} ${many ? "are" : "is"} still on file. Delete ${many ? "them" : "it"} before you receive this again, or ${many ? "they count" : "it counts"} twice. ${not}`
+      : `An earlier press was recorded${e.pieces ? `: ${e.pieces} piece${e.pieces === 1 ? "" : "s"}` : ""}, dated ${day}.${e.voided ? " Part of it has been voided since." : ""} ${not} To correct what is on file, ${sheet ? "edit that sheet in History"
+        : e.pieces ? `void it in History${parts ? `, delete its ${parts},` : ""} and receive it again` : `delete its ${parts} and receive it again`}.` }, 409);
   };
   // The answer to a receive of an invoice or supplier order that is in the books already, naming the first one. The page asks
   // whether it is another delivery and sends the same request with receiveAgain. `restoring`: the same for undoing a void.
@@ -2078,6 +2083,9 @@ async function handleOrdersPost_(context, listBefore = null) {
   const newReceiptGroup_ = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join("");
   // …and for a receive that came with its form's key (migrations/0107) the id is worked out from the key, so a
   // retry of the same Save lands in the group its first try used (db.js receiptGroupForKey).
+  // The page's other keys for a receive whose answers it never got (`b.otherRequestIds`), each with its receipt group.
+  const receiptsInDoubt_ = (b, kind) => Promise.all((Array.isArray(b.otherRequestIds) ? b.otherRequestIds : []).slice(-10).map(id => [id, requestKeyOf({ requestId: id }, kind)])
+    .filter(([id, key]) => key && id !== b.requestId).map(async ([id, key]) => ({ id: String(id), group: await receiptGroupForKey(key) })));
   const receiptGroupFor_ = async (requestKey) => requestKey ? receiptGroupForKey(requestKey) : newReceiptGroup_();
   const auditStrict = async (args) => {
     try { await insertAuditLog(env.DB, auditEntry(args)); return null; }
@@ -10241,7 +10249,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       const receiptGroup = await receiptGroupFor_(requestKey);
       const sheet = transferSheetLabel(body.vendor, body.vendorRef);
       const accountId = body.paidPersonally ? null : Number(body.accountId);
-      const { ids, written, expenseId, drawId, refused, already, earlier } = await receiveTransferSheetOnce(env.DB, { rows, totalCents, writeoffPct: woPct, personalPct: pePct, receiptGroup, requestKey,
+      const { ids, written, expenseId, drawId, refused, already, earlier } = await receiveTransferSheetOnce(env.DB, { rows, totalCents, writeoffPct: woPct, personalPct: pePct, receiptGroup, requestKey, inDoubt: await receiptsInDoubt_(body, "transferSheet"),
         vendor: body.vendor, vendorRef: body.vendorRef, receivedAt: date, onlyFirst: body.receiveAgain !== true, onlyLook: !!locked,
         accountId: body.accountId, paidPersonally: !!body.paidPersonally, note: body.note, receiptKey: body.receiptKey, receiptName: body.receiptName,
         expense: writeoffCents > 0 ? { date, description: `Transfer sheet written off — ${woWhat} (${sheet})`, categoryId: woCat.id, amount: writeoffCents / 100,
@@ -11272,7 +11280,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       // Recorded once per Save of the form (requestKeyOf): the same request again — a retry after a dropped answer —
       // writes nothing more, and is answered like the first.
       const { keys, parts, wrote, refused, already } = await commitBlankOrder_(plan, { date, accountId, paidPersonally, fallbackName: "Blank order", source: { blankOrder: true },
-        requestKey, locked, poNumber: po ? po.poNumber : "", again: body.receiveAgain === true });
+        requestKey, locked, inDoubt: await receiptsInDoubt_(body, "blankOrder"), poNumber: po ? po.poNumber : "", again: body.receiveAgain === true });
       if (refused) return refused;
       if (wrote) audit({ orgId: null, orderId: null, action: "inventory.order_received", detail: { date, accountId, paidPersonally, keys, parts, total: plan.totalCents / 100 } });
       // The received blanks' average cost moved: products using them that are now below a pricing target.

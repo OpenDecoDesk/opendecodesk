@@ -22486,11 +22486,11 @@ async function showBlankCatchUp_(onDone, filter){
     if (!await askConfirm_(`Take blanks out of stock for ${ids.length} order line${ids.length === 1 ? "" : "s"}? This changes past cost of goods sold. It is recorded in the audit log.`)) return;
     const btn = body.querySelector("#cuApply"); btn.disabled = true;
     try {
-      const mark = stockCountAsks_, r = await call({ action: "applyBlankCatchUp", itemIds: ids });
+      const mark = stockCountSteps_, r = await call({ action: "applyBlankCatchUp", itemIds: ids });
       if (filter) stockCountMoved_("blanks", [filter.blankId, filter.color || "", filter.size || ""].join("|"), -r.totalUnits, mark);
       showToast(`Done: ${r.applied} line${r.applied === 1 ? "" : "s"}, ${r.totalUnits} blanks, ${fmt(r.total)} cost of goods sold.${r.shortMessage ? " " + r.shortMessage : ""}`, !!r.shortMessage);
       close(); if (typeof onDone === "function") onDone();
-    } catch (e) { body.querySelector("#cuErr").textContent = e.message; btn.disabled = false; }
+    } catch (e) { stockCountAgain_(); body.querySelector("#cuErr").textContent = e.message; btn.disabled = false; }
   };
   refresh();
 }
@@ -22587,12 +22587,12 @@ async function showTransferCatchUp_(onDone, filter){
     if (!await askConfirm_(`Take transfers out of stock for ${n} order line${n === 1 ? "" : "s"}? This changes past cost of goods sold. It is recorded in the audit log.`)) return;
     const btn = body.querySelector("#tcuApply"); btn.disabled = true;
     try {
-      const mark = stockCountAsks_, r = await hoopApi_({ action: "applyTransferCatchUp", uses });
+      const mark = stockCountSteps_, r = await hoopApi_({ action: "applyTransferCatchUp", uses });
       for (const [tid, n] of Object.entries(r.unitsBy || {})) stockCountMoved_("transfers", tid, -n, mark);
       showToast(`Done: ${r.applied} line${r.applied === 1 ? "" : "s"}, ${r.totalUnits} transfers, ${fmt(r.total)} cost of goods sold` +
         (r.recostLines ? `; ${r.recostLines} later line${r.recostLines === 1 ? "" : "s"} re-costed (${r.recostTotal >= 0 ? "+" : "−"}${fmt(Math.abs(r.recostTotal))}).` : "."));
       close(); if (typeof onDone === "function") onDone();
-    } catch (e) { body.querySelector("#tcuErr").textContent = e.message; btn.disabled = false; }
+    } catch (e) { stockCountAgain_(); body.querySelector("#tcuErr").textContent = e.message; btn.disabled = false; }
   };
   refresh();
 }
@@ -22663,9 +22663,13 @@ function showWriteOffModal_(blank, onDone){
 // (setBlankCounts, setTransferCounts), so one that arrives late or twice changes nothing.
 // Tells an open Count stock window about stock changed from one of the windows it opens (Past orders, History), so a count
 // typed there still stands. key: "<blankId>|<color>|<size>", or a transfer's id.
-// mark: what stockCountAsks_ was just before the change was sent.
-function stockCountMoved_(kind, key, delta, mark){ if (typeof window._stockCountMoved === "function") window._stockCountMoved(kind, String(key), delta, mark); }
+// mark: what stockCountSteps_ was just before the change was sent. A list already on its way may be from before the change, so
+// nobody shares it any more.
+function stockCountMoved_(kind, key, delta, mark){ _listInFlight.clear(); if (typeof window._stockCountMoved === "function") window._stockCountMoved(kind, String(key), delta, mark); }
+// Such a change that failed: it may have been recorded all the same, so the window reads its list again.
+function stockCountAgain_(){ _listInFlight.clear(); if (typeof window._stockCountAgain === "function") window._stockCountAgain(); }
 let stockCountAsks_ = 0;   // goes up each time Count stock asks for its list, or starts a save
+let stockCountSteps_ = 0;  // and this one each time its list comes in, too
 // What a box for pieces says: a whole number of 0 or more, or NaN. 2.5 is a slip to be asked about, never 2.
 // A stock history answers with the newest 500 entries (db.js get…Movements): said under the list once it is that long.
 const HISTORY_MAX_ = 500;
@@ -22736,21 +22740,24 @@ function showStockCount_(kind, onDone){
   let saving = null, writing = false, progress = "";
   const busy = () => { if (saving) err.textContent = STILL_SAVING_; return !!saving; };
   let closed = false, loaded = false;
-  // The row and a count typed against it move together. mark: stockCountAsks_ when the change was sent. A list asked for since
-  // may have it already, or not, so then nothing is moved and the list is read again: a count typed against a list with the
-  // change in it stands, and one typed before asks to be counted again.
+  // The row and a count typed against it move together. mark: stockCountSteps_ when the change was sent. A list asked for or come
+  // in since may have it already, or not, so then nothing is moved and the list is read again: a count typed against a list with
+  // the change in it stands, and one typed before asks to be counted again.
   const moved = (key, delta, mark) => {
-    const r = rows.find(x => x.key === key), c = counts.get(key), same = mark === stockCountAsks_;
+    const r = rows.find(x => x.key === key), c = counts.get(key), same = mark === stockCountSteps_;
     if (same && r && Number(delta)) {
       const was = r.onHand;
       since.delete(key); r.onHand += Number(delta);
       if (c && !c.gone && c.base === was) c.base = r.onHand;
       showRow(r); summary();
     }
-    if (!same || reading) load();
+    if (!same || reading) reload();
   };
+  let later = false;   // asked for during a save: once it is done
+  const reload = () => { if (saving) later = true; else load(); };
+  window._stockCountAgain = reload;
   window._stockCountMoved = (k, key, delta, mark) => { if (k === kind) moved(key, delta, mark); };
-  function finish(){ if (closed) return; closed = true; window._stockCountMoved = null; watch.disconnect(); if (typeof onDone === "function") onDone(); }
+  function finish(){ if (closed) return; closed = true; window._stockCountMoved = window._stockCountAgain = null; watch.disconnect(); if (typeof onDone === "function") onDone(); }
   ov.querySelector("#scClose").onclick = dismiss;   // asks first when a count hasn't been recorded, as ✕ does
   const err = ov.querySelector("#scErr");
   const when = () => whenFrom_(ov, "scWhen");
@@ -22772,11 +22779,13 @@ function showStockCount_(kind, onDone){
   // be read again stays on the page with everything typed in it.
   async function read(settle){ reading++; try { return await readList(settle); } finally { reading--; } }
   async function readList(settle){
+    stockCountSteps_++;
     const ask = ++stockCountAsks_, was = rows;   // a slower answer to an earlier one is dropped
     try {
       if (isB) {
         const d = await hoopApi_({ action: "getBlanks" });
         if (ask !== stockCountAsks_) return "";
+        stockCountSteps_++;
         blanks = d.blanks || [];
         const held = d.reserved || {};
         rows = [];
@@ -22794,6 +22803,7 @@ function showStockCount_(kind, onDone){
       } else {
         const d = await hoopApi_({ action: "listTransfers" });
         if (ask !== stockCountAsks_) return "";
+        stockCountSteps_++;
         rows = (d.transfers || []).map(t => ({ key: String(t.id), transferId: t.id, group: "", label: t.name || "Transfer " + t.id, sub: t.description || "",
           onHand: Number(t.quantity) || 0, held: 0, find: [t.name, t.description].join(" ").toLowerCase() }));
       }
@@ -22910,10 +22920,12 @@ function showStockCount_(kind, onDone){
     showRow(r);
     summary();
   });
-  // One row as it is now, all but its box. Also when a save has changed its stock, before the list is read again: what is
+  // One row as it is now, but for a number typed in its box. Also when a save has changed its stock, before the list is read again: what is
   // typed next is against the number the row shows.
   function showRow(r){
     const tr = ov.querySelector(`#scTable tr[data-sc="${attrSel_(r.key)}"]`); if (!tr) return;
+    const i = tr.querySelector(".sc-count"), c = counts.get(r.key);
+    if (i.value !== "" && !slips.has(r.key) && !(c && Number(i.value) === c.n)) i.value = r.onHand;
     tr.querySelector(".sc-sys").textContent = r.onHand;
     tr.querySelector(".sc-diff").innerHTML = diffHtml(r);
     tr.querySelector(".sc-act").innerHTML = actHtml(r);
@@ -22927,7 +22939,7 @@ function showStockCount_(kind, onDone){
 
   // A save begins: the buttons wait (typing doesn't), the rows in it say so, and a list asked for before it is not used.
   function begin(list, text){
-    saving = new Map(list.map(a => [a.key, a])); writing = true; progress = text; stockCountAsks_++;
+    saving = new Map(list.map(a => [a.key, a])); writing = true; progress = text; stockCountAsks_++; stockCountSteps_++;
     err.textContent = "";
     for (const a of list) { failedMsg.delete(a.key); since.delete(a.key); }
     ov.querySelectorAll("#scTable [data-sc-act]").forEach(b => b.setAttribute("aria-disabled", "true"));
@@ -22963,6 +22975,7 @@ function showStockCount_(kind, onDone){
     const text = [...says(), trouble].filter(Boolean).join("\n");
     if (!counts.size && !slips.size) markClean();
     if (ov.isConnected) err.textContent = text; else if (text) showToast(text, true);
+    if (later && !closed) { later = false; await load(); }
   }
   const shift = (key, delta) => { const r = rows.find(x => x.key === key); if (r) r.onHand += delta; };
   const countAs = (r) => ({ key: r.key, r, count: true, n: counted(r), base: r.onHand, says: `Saving ${counted(r)}` });
@@ -23675,30 +23688,30 @@ async function showBlankHistoryModal(blank, onDone){
     if (!ans.ok) return;
     const reason = ans.reason;
     try {
-      const mark = stockCountAsks_, r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
+      const mark = stockCountSteps_, r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({ action: "voidInventoryMovement", key: adminKey, movementId: Number(idStr), reason }) });
       const d = await r.json();
       if (d.code === "alreadyUsed") { voidRefusedNotice_(d.message); return; }
-      if (!r.ok || d.status === "error") { showToast("Couldn't void it: " + ((d && d.message) || "Unknown"), true); return; }
+      if (!r.ok || d.status === "error") { stockCountAgain_(); showToast("Couldn't void it: " + ((d && d.message) || "Unknown"), true); return; }
       window._blanksCache = d.blanks || window._blanksCache;
       stockCountMoved_("blanks", [blank.id, d.color || "", d.size || ""].join("|"), d.stockDelta, mark);
       showToast("Entry voided." + (d.shortMessage ? " " + d.shortMessage : ""), !!d.shortMessage);
       await load();
       if (onDone) onDone();
-    } catch (e) { showToast("Network error.", true); }
+    } catch (e) { stockCountAgain_(); showToast("Network error.", true); }
   };
   // Undo a void: the entry counts toward stock, average cost and the reports again. The server refuses
   // when the month is closed, or when restoring a write-off would take stock below zero.
   window.restoreBlankMovement_ = async (idStr) => {
     if (!await askConfirm_("Undo this void?\n\nThe entry will count toward stock and cost again, exactly as if it had never been voided.")) return;
     try {
-      const mark = stockCountAsks_, d = await receiveOnce_({ action: "restoreInventoryMovement", movementId: Number(idStr) });
+      const mark = stockCountSteps_, d = await receiveOnce_({ action: "restoreInventoryMovement", movementId: Number(idStr) });
       window._blanksCache = d.blanks || window._blanksCache;
       stockCountMoved_("blanks", [blank.id, d.color || "", d.size || ""].join("|"), d.stockDelta, mark);
       showToast("Entry restored." + (d.shortMessage ? " " + d.shortMessage : ""), !!d.shortMessage);
       await load();
       if (onDone) onDone();
-    } catch (e) { showToast("Couldn't undo the void: " + e.message, true); }
+    } catch (e) { stockCountAgain_(); showToast("Couldn't undo the void: " + e.message, true); }
   };
   await load();
 }
@@ -32408,20 +32421,20 @@ async function renderTransfers(app){
       if (!ans.ok) return;
       const reason = ans.reason;
       try {
-        let r; const mark = stockCountAsks_;
+        let r; const mark = stockCountSteps_;
         try { r = await hoopApi_({ action: "voidTransferMovement", movementId: Number(mid), reason }); }
         catch (e) {
           if (e.code !== "alreadyUsed") throw e;
           voidRefusedNotice_(e.message); return;
         }
         stockCountMoved_("transfers", t.id, r.stockDelta, mark);
-        showToast(r.recosted ? `Voided — ${r.recosted} later use${r.recosted === 1 ? "" : "s"} re-costed.` : "Voided."); close(); await load(); } catch (e) { showToast("Couldn't void it: " + e.message, true); } };
+        showToast(r.recosted ? `Voided — ${r.recosted} later use${r.recosted === 1 ? "" : "s"} re-costed.` : "Voided."); close(); await load(); } catch (e) { stockCountAgain_(); showToast("Couldn't void it: " + e.message, true); } };
     // Undo a void: the entry counts toward stock and cost again. The server refuses in a closed month, or
     // when restoring a write-off would take stock below zero.
     window.transferRestore_ = async (mid) => {
       if (!await askConfirm_("Undo this void?\n\nThe entry will count toward stock and cost again, exactly as if it had never been voided.")) return;
-      try { const mark = stockCountAsks_, r = await receiveOnce_({ action: "restoreTransferMovement", movementId: Number(mid) }); stockCountMoved_("transfers", t.id, r.stockDelta, mark); showToast("Entry restored."); close(); await load(); }
-      catch (e) { showToast("Couldn't undo the void: " + e.message, true); } };
+      try { const mark = stockCountSteps_, r = await receiveOnce_({ action: "restoreTransferMovement", movementId: Number(mid) }); stockCountMoved_("transfers", t.id, r.stockDelta, mark); showToast("Entry restored."); close(); await load(); }
+      catch (e) { stockCountAgain_(); showToast("Couldn't undo the void: " + e.message, true); } };
   };
   await load();
 }

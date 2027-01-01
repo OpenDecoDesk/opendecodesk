@@ -30,8 +30,8 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   let asked = ""; answer((t) => { asked = t; return true; });
 
   // The next request for `action` is held. how: "late" (recorded at once, the answer held), "slow" (the request itself held),
-  // "lost" (recorded, then no answer), "cut" (recorded, and the answer breaks off halfway), "down" (never gets there). go()
-  // lets it finish.
+  // "lost" (recorded, then no answer), "lost-late" (the request itself held, then no answer), "cut" (recorded, and the answer
+  // breaks off halfway), "down" (never gets there). go() lets it finish.
   const real = w.fetch;
   const offline = () => { throw new TypeError("Failed to fetch"); };
   const hold = (action, how) => {
@@ -44,7 +44,8 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
       h.there = true;
       await gate;
       if (how === "cut") return { ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected end of JSON input"); } };
-      return how === "lost" || how === "down" ? offline() : early || real(url, init);
+      if (how === "lost-late") await real(url, init);
+      return how !== "late" && how !== "slow" ? offline() : early || real(url, init);
     };
     return h;
   };
@@ -328,6 +329,36 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   await correct(crest);
   ok("…saved once each", tq() === 8 && d1.q("SELECT qtyDelta q FROM transfer_movements WHERE kind = 'adjust' AND transferId = ? ORDER BY id", Number(crest)).map(r => r.q).join() === "-6,5,-1");
   await shut();
+  // The number shown, a box nobody typed in and the stock there is, whatever comes in first: the void's answer or a list.
+  const voided = async (how, meanwhile) => {
+    const id = await plus2(), was = qty("S", hat) - 2;
+    await open(); await history(id);
+    const h = hold("voidInventoryMovement", how);
+    d.querySelector(`[data-mid="${id}"]`).click(); await wait(() => h.there); await settled(1);
+    await meanwhile(h); await settled();
+    while (d.querySelectorAll(".admin-modal").length > 1) await away();
+    const right = qty("S", hat) === was && hr().children[1].textContent === String(was) && hb().value === String(was) && hr().querySelector(".sc-diff").textContent === "0";
+    await shut();
+    return right;
+  };
+  const shutHistory = async () => { top().querySelector("[data-modal-close]").click(); await settled(1); };
+  let seen = "";
+  ok("a void moves the box nobody typed in with its row, before the list is read again", await voided("late", async (h) => {
+    w.fetch = async (url, init) => init && /"getBlanks"/.test(init.body) ? offline() : real(url, init);
+    h.go(); await settled(); seen = [hr().children[1].textContent, hb().value].join();
+    w.fetch = real;
+  }) && seen === `${qty("S", hat)},${qty("S", hat)}`);
+  ok("History closed before the void is even recorded: its answer makes the window read the list again", await voided("slow", async (h) => { await shutHistory(); h.go(); }));
+  ok("…also when the answer is lost", await voided("lost-late", async (h) => { await shutHistory(); h.go(); }));
+  // The void is recorded while the list after another row's save is on its way, read from before it.
+  ok("a void answered while another row is saved: the list is read again once that is done", await voided("slow", async (h) => {
+    await shutHistory();
+    type("S", qty("S") + 1);
+    const before = await (await real("/api/orders", { method: "POST", body: JSON.stringify({ action: "getBlanks", key: "x" }) })).json();
+    let there = false, go2; const gate = new Promise(r => go2 = r);
+    w.fetch = async (url, init) => { if (!init || JSON.parse(init.body).action !== "getBlanks") return real(url, init); w.fetch = real; there = true; await gate; return { ok: true, status: 200, json: async () => before }; };
+    press("S"); await wait(() => there); h.go(); await settled(1); go2();
+  }));
   // Every change the window leads to, from its own button: the count typed before it stands, against the new number.
   const own = async (name, kind, get, now, run) => {
     const before = now();

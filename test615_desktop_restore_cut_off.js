@@ -72,6 +72,8 @@ const why = async (f) => { try { await f(); return ""; } catch (e) { return e.me
 
     console.log("\n=== A new recovery key ===");
     a = computer("ours"); const old = a.backup("old"); asked.length = 0; server.noteRecoveryKeyShown(a.dir, crypt);
+    const portable = path.join(tmp, "usb", "before-rotation");
+    await server.copyState(a.dir, portable, { ...crypt, portable: true });
     const keyWindow = (list) => { answers = list; return build(["showRecoveryKey"], { ...d, dataDir: a.dir, crypt: () => crypt, changeRecoveryKey: server.changeRecoveryKey, noteRecoveryKeyShown: server.noteRecoveryKeyShown, recoveryPage: R.recoveryPage, clipboard: {}, app: {}, path, fs, renderPdf: null, printPage: null }).showRecoveryKey(); };
     await keyWindow([4, 1, 3]);
     ok("New key…, then Cancel: the same key", a.now().RECOVERY_KEY === a.secrets.RECOVERY_KEY && asked.length === 3);
@@ -81,6 +83,13 @@ const why = async (f) => { try { await f(); return ""; } catch (e) { return e.me
     const later = a.backup("later");
     ok("backups from then on open with the new one only; the older one with the old one; neither needs one here", !!server.openWithKey(later, next).secrets && !server.openWithKey(later, a.secrets.RECOVERY_KEY).secrets && !!server.openWithKey(old, a.secrets.RECOVERY_KEY).secrets &&
       server.recoveryNeeded(a.dir, old, crypt) === "same" && server.recoveryNeeded(a.dir, later, crypt) === "same");
+    asked.length = 0;
+    from = portable;
+    await build(["whileStopped", "restore"], { ...d, dataDir: a.dir,
+      askRecoveryKey: async () => server.openWithKey(from, a.secrets.RECOVERY_KEY) }).restore();
+    ok("restoring a pre-rotation portable copy keeps the new key without displaying it",
+      /still use your current recovery key/.test(asked[0].detail) && !asked[0].detail.includes(R.showKey(next)) &&
+      a.now().RECOVERY_KEY === next && server.recoveryKey(a.dir, crypt).shown && errors.length === 1);
     ok("secrets that can't be read: no new key", /couldn't read/.test(await why(() => server.changeRecoveryKey(path.join(tmp, "none"), crypt))));
   }
 

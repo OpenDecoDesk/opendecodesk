@@ -39,6 +39,29 @@ async function test() {
   const original=settings();
   await assert.rejects(selectVault(root,storage,async()=>"not-the-saved-passphrase"),/did not open/);
   assert.deepEqual(settings(),original);
+  // Keep the outer JSON readable. Damage only the saved salt of either or both copies.
+  const damage = i => {
+    const config=JSON.parse(original[i]);
+    const [prefix,data]=config.secretsProtected.split(":");
+    const bytes=Buffer.from(data,"base64");
+    bytes[0] ^= 1;
+    config.secretsProtected=prefix+":"+bytes.toString("base64");
+    fs.writeFileSync(path.join(root,i?"desktop-copy.json":"desktop.json"),JSON.stringify(config));
+  };
+  damage(1);
+  assert.equal(savedSmtpPassword(root,await selectVault(root,storage,pass)),"account-password");
+  damage(0);
+  const damaged=settings();
+  await assert.rejects(selectVault(root,storage,pass),/did not open/);
+  assert.deepEqual(settings(),damaged);
+  fs.writeFileSync(path.join(root,"desktop-copy.json"),original[1]);
+  const fallback=await selectVault(root,storage,pass);
+  assert.equal(savedSmtpPassword(root,fallback),"account-password");
+  await start(fallback);
+  const repaired=await selectVault(root,storage,pass);
+  for (const s of settings()) {
+    assert.equal(JSON.parse(repaired.unprotect(JSON.parse(s).secretsProtected)).SMTP_PASSWORD,"account-password");
+  }
   available=true; basic=true;
   assert((await selectVault(root,storage,pass)).noAutoSignIn);
   basic=false;

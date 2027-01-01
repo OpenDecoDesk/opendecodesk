@@ -378,7 +378,10 @@ letters and digits, the same for every backup until the program gets another key
 - On the other computer, choose **File → Restore a backup…**. It asks for the key, and you then sign in
   with your usual password. Vendor logins come back too. The Shippo key, the mailbox and No login
   required don't: set them again in Global settings.
-- The key you typed is that program's recovery key from then on. Keep the previous key for earlier encrypted backups. The restore window shows it so you can write it down.
+- If you changed your recovery key, use the old key to open an older encrypted backup.
+  New backups still use the latest key saved here for that data. If this computer has never
+  saved a key for that data, it uses the key you entered. Keep each key for its own backups.
+  Check **File → Recovery key…** after restoring to see which key protects new backups.
 - **New key…**, in the same window as the key, makes another one, for when somebody has the key who
   shouldn't. Backups made from then on need the new key. The ones already made keep the old one, so
   whoever has that key and one of those backups can still open it.

@@ -1237,13 +1237,26 @@ function openWithKey(from, typed) {
   const secrets = open(sealedIn(from) || {}, key);
   return secrets ? { key, secrets } : { message: "That key doesn't open this backup. Use the key of the program that made it." };
 }
-// The restored database's passwords work with these secrets from now on, and their key goes on being the recovery key.
+// Match the authenticated secrets, never just the backup header. The key used to open an
+// older copy can have been retired since it was made, even for a remembered installation.
+function knownRecovery_(secrets, theirs) {
+  if (!theirs) return null;
+  const mark = secretsMark(theirs);
+  return [secrets, ...earlierSets_(secrets)].find(s => s?.RECOVERY_KEY && secretsMark(s) === mark);
+}
+// The restored database's passwords work with these secrets. Only take the supplied key for a new set.
 // The ones there were are kept (EARLIER_SECRETS), so everything backed up under them still opens here, and what was here
 // before (`aside`) is sealed with its own key. The mailbox, the Shippo key and the rest of desktop.json stay as they
 // are. Only while stopped.
 function adoptSecrets(dataDir, { key, secrets: theirs, shown = true }, aside, { protect, unprotect } = {}) {
   const { cfg, secrets } = loadConfig(dataDir, { unprotect }), next = { ...cfg };
   if (aside && secrets) sealInto(aside, secrets);
+  const known = knownRecovery_(secrets, theirs);
+  if (known && known === secrets) return;
+  if (known) {
+    key = known.RECOVERY_KEY;
+    shown = !!known.shown;
+  }
   if (shown) next.recoveryKeyShown = keyMark(key); else delete next.recoveryKeyShown;
   saveConfig(dataDir, next, { ...(secrets || {}), ...theirs, RECOVERY_KEY: key, EARLIER_SECRETS: withThisSet_(cfg, secrets).filter((s) => secretsMark(s) !== secretsMark(theirs)) }, { protect });
 }
@@ -1255,10 +1268,17 @@ function changeRecoveryKey(dataDir, { protect, unprotect } = {}) {
   saveConfig(dataDir, rest, { ...secrets, RECOVERY_KEY: newRecoveryKey() }, { protect });
 }
 // This program's recovery key, to show: { key, shown } — shown: whether it has been before. Null before the first start.
-function recoveryKey(dataDir, { unprotect } = {}) {
+// When previewing a restore, tell the confirmation dialog which key will be used.
+function recoveryKey(dataDir, { unprotect } = {}, restoring) {
   const { cfg, secrets } = loadConfig(dataDir, { unprotect });
   const key = secrets && secrets.RECOVERY_KEY;
-  return key ? { key, shown: cfg.recoveryKeyShown === keyMark(key) } : null;
+  if (!key) return null;
+  const result = { key, shown: cfg.recoveryKeyShown === keyMark(key) };
+  if (restoring) {
+    const known = knownRecovery_(secrets, restoring);
+    result.restore = known === secrets ? "current" : known ? "remembered" : "new";
+  }
+  return result;
 }
 function noteRecoveryKeyShown(dataDir, { protect, unprotect } = {}) {
   const { cfg, secrets } = loadConfig(dataDir, { unprotect });

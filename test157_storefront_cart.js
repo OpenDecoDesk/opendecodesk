@@ -11,7 +11,7 @@ const catalog = { status: "ok", orgId: "o1", catalog: { name: "Acme", eyebrow: "
   enabledPayments: ["Card", "Check"], salesTaxRate: 0,
   graphics: [{ id: 1, name: "Logo", kind: "embroidery", imageUrl: "", thumbUrl: "", addOnCents: 0, inkColors: ["Gold", "White"], allowedLocations: [], allowedGarmentColors: [] }],
   products: [
-    { id: "tee", type: "shirt", name: "Tee", sub: "", images: [], features: [], sizePricing: { M: 20, XL: 22 }, personalizationPrice: 3 },
+    { id: "tee", type: "shirt", name: "Tee", sub: "", images: [], features: [], sizePricing: { M: 20, XL: 22 }, personalizationPrice: 3, customDesign: {price: 2.5} },
     { id: "cap", type: "cap", name: "Cap", sub: "", images: [], features: [], flatPrice: 16, personalizationPrice: null },
     { id: "polo", type: "shirt", name: "Polo", sub: "", images: [], features: [], configurable: true, garmentColors: ["Navy", "Red"], sizePricing: { M: 30 }, personalizationPrice: null,
       locations: [{ key: "front", label: "Front", locationId: 1, graphicIds: [1] }] }
@@ -27,7 +27,7 @@ async function shop(url, seed){
         const body = opts && opts.body ? JSON.parse(opts.body) : null;
         calls.push({ url: String(u), body });
         const ans = String(u).startsWith("/api/catalog") ? catalog
-          : String(u).startsWith("/api/orders") ? { status: "ok", checkoutToken: "tok-" + body.orderId }
+          : String(u).startsWith("/api/orders") ? { status: "ok", emailOn: true, checkoutToken: "tok-" + body.orderId }
           : String(u).startsWith("/api/checkout") ? { url: "https://checkout.stripe.test/s" } : {};
         return { ok: true, status: 200, json: async () => ans, text: async () => JSON.stringify(ans) };
       };
@@ -47,9 +47,22 @@ const tick = () => new Promise(r => setTimeout(r, 30));
   const teeCard = d.getElementById("price-tee").closest(".product");
   ok("sizes priced differently show 'from' the lowest", d.getElementById("price-tee").textContent === "from $20.00");
   const ev = (el, t) => el.dispatchEvent(new w.Event(t, { bubbles: true }));
+  const teePrice = () => d.getElementById("price-tee").textContent;
+  d.getElementById("pers-tee").click();
+  ok("personalization before size raises the starting price", teePrice() === "from $23.00");
+  d.getElementById("cdon-tee").click();
+  ok("design and personalization fees combine while choosing size", teePrice() === "from $25.50");
+  d.getElementById("pers-tee").click();
+  ok("removing personalization leaves only the design fee", teePrice() === "from $22.50");
+  d.getElementById("cdon-tee").click();
+  ok("removing all extras restores the original minimum", teePrice() === "from $20.00");
+  ok("equal size prices have no range label", w.plainPriceLabel_({sizePricing:{M:12,L:12}}, "", 3) === "$15.00");
   w.addToCart("tee");
   ok("multiple sizes require a choice", !d.getElementById("size-tee").value && !w.eval("cart").length);
+  d.getElementById("pers-tee").click();
   d.getElementById("size-tee").value = "XL"; ev(d.getElementById("size-tee"), "change");
+  ok("the selected size includes the fee exactly once", teePrice() === "$25.00");
+  d.getElementById("pers-tee").click();
   ok("…and the exact price once a size is picked", d.getElementById("price-tee").textContent === "$22.00");
   for (const value of ["0", "-3", "1.5", ""]) {
     d.getElementById("qty-tee").value = value;
@@ -71,6 +84,7 @@ const tick = () => new Promise(r => setTimeout(r, 30));
   console.log("\n=== Adding, the count and the phone cart bar ===");
   ok("the cart bar is hidden while the cart is empty", d.getElementById("cartBar").hidden);
   d.getElementById("pers-tee").checked = true; ev(d.getElementById("pers-tee"), "change");
+  ok("personalization after choosing a size also updates the price", teePrice() === "$25.00");
   d.querySelector('[data-action="add"][data-pid="tee"]').click();
   ok("an empty personalization name is refused next to the product, not in a pop-up",
     /name/i.test(d.getElementById("cmsg-tee").textContent) && !d.getElementById("cmsg-tee").hidden && !(w._alerts || []).length && w.eval("cart").length === 0);
@@ -109,9 +123,9 @@ const tick = () => new Promise(r => setTimeout(r, 30));
   d.getElementById("placeOrderBtn").click(); await new Promise(r => setTimeout(r, 80));
   const conf = d.querySelector(".confirmation");
   ok("the confirmation lists the items, the delivery and the total", !!conf && /Cap/.test(conf.querySelector(".conf-items").textContent) && /Local pickup[\s\S]*Free/.test(conf.textContent) && /Total[\s\S]*\$16\.00/.test(conf.textContent));
-  ok("…tells a check payer what happens next, and where a copy will be emailed (not that it already was: #109)",
-    /Please pay using the details below/.test(conf.textContent) && /We'll email a copy to pat@example\.com — keep your order number \S+ in case it doesn't arrive\./.test(conf.textContent) &&
-    !/was emailed/.test(conf.textContent) && !/Payment is handled separately/.test(conf.textContent));
+  ok("check payers can request a receipt without a delivery promise",
+    /Please pay using the details below/.test(conf.textContent) && /Keep your order number \S+\. Need a receipt\? Contact the shop/.test(conf.textContent) &&
+    !/email|Payment is handled separately/i.test(conf.textContent));
   ok("…and the saved cart is emptied", JSON.parse(w.sessionStorage.getItem("cart:o1")).length === 0);
 
   console.log("\n=== Paying by card: Cancel on Stripe, then Pay by card ===");

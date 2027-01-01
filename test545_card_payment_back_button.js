@@ -54,6 +54,7 @@ async function buyCap(p) {
   console.log("=== Back loads the shop again ===");
   let p = await shop({ seed: { "pendingCard:o1": pend } });
   ok("the notice names the order and offers to pay it", !!p.bar() && p.bar().textContent.includes("O1-AAA") && /Pay \$16\.00 by card/.test(p.bar().textContent) && p.bar().getAttribute("role") === "alert");
+  ok("retry instructions work without a receipt even with email enabled", !/order email/.test(p.bar().textContent) && /give this order number/.test(p.bar().textContent));
   const asked = p.calls.find(c => c.body && c.body.checkOnly).body;
   ok("…after asking the server about that order with its own proof", asked.orderId === "O1-AAA" && asked.checkoutToken === "tok-1" && asked.orgId === "o1");
   p.d.querySelector('[data-action="dismiss-unpaid"]').click();
@@ -134,7 +135,7 @@ async function buyCap(p) {
   const success = (seed, extra) => shop({ url: "https://maple.example.com/?stripe=success&orderId=O1-AAA&org=o1", seed, catalog: catalogFor(extra) });
   const text = (q) => q.d.querySelector(".confirmation").textContent;
   p = await success({ "pendingCard:o1": pend, "cart:o1": [line] });
-  ok("a shop that can email says so", /we'll email you once we've confirmed/.test(text(p)) && /Reply to your order email/.test(text(p)));
+  ok("email capability does not guarantee receipt delivery", /save your order number/.test(text(p)) && /Contact the shop and give your order number/.test(text(p)) && !/email/i.test(text(p)));
   p.d.querySelector('[data-action="go-org"]').click(); await wait(30);
   ok("…the order is forgotten, and a cart started since is still there", !p.kept() && !p.bar() && p.w.eval("cart").length === 1);
   p = await success({ "pendingCard:o1": { ...pend, emailOn: false } });

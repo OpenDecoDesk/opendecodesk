@@ -82,7 +82,7 @@ const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
   ok("…and is brought into view without a moving scroll", views.length === 1 && views[0].id === h.id && views[0].behavior !== "smooth");
   ok("the heading isn't a stop when tabbing through", h.getAttribute("tabindex") === "-1");
   const org = w.eval("currentOrg");
-  ok("standalone checkout keeps the receipt message", /email you/.test(w.confirmationPaymentBase_({paymentMethod:"Zelle"})));
+  ok("standalone checkout shows instructions without promising email", /Please pay using the details below/.test(h.parentElement.textContent) && !/email you/.test(h.parentElement.textContent));
   org.enabledPayments.push("Pay later");
   for (const paymentMethod of ["Venmo","Zelle","Check"])
     ok("hybrid confirmation explains manual verification for " + paymentMethod,

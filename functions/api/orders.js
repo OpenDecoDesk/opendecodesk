@@ -127,7 +127,7 @@ import {
   voidFinishedGoodsMovement, getFinishedGoodsValuation, getFinishedGoodsValuations, WRITEOFF_REASONS,
   updateOrderPlacedAt, setOrderDueDate, setOrderDueDates,
   insertAuditLog, insertAuditLogs, getAuditLog,
-  getRevenueData, getDashboard, homeOrderStage, getAccountingSettings, setAccountingSettings, getSaleDateBasis, getOrderCostsNotYetSold, getOrderCostsNotYetSoldAt,
+  getRevenueData, getDashboard, homeOrderStage, getAccountingSettings, setAccountingSettings, TAX_METHODS, getClosedTaxYears, getTaxMethods, getSaleDateBasis, getOrderCostsNotYetSold, getOrderCostsNotYetSoldAt,
   getSalesTaxSettings, setSalesTaxSettings, setOrgTaxExemption, getSalesTaxReport,
   normalizeFundraiser_, setOrgFundraiser, getFundraisingReport, recordFundraiserPayout, listFundraiserPayouts,
   getSalesTaxRefunds, PAYMENT_METHODS, methodFromPaymentMethod, getCardPaymentsMissingFees, setPaymentFee, getSalesTaxReturn, getTaxedResalePurchases, getStripeLinkedPayments, setPaymentDate, countStripePaymentsToCheck, markStripeChecked, stripeRefsTaken,
@@ -136,7 +136,7 @@ import {
   listMoneyEntries, getMoneyEntry, saveMoneyEntry, deleteMoneyEntry, moneyEntryMonth, getMoneySummary, setPaymentAccount,
   importStatementLines, autoMatchStatement, getStatementLine, matchStatementLine, unmatchStatementLine, setStatementLineIgnored,
   getReconciliationData, setReconciled, clearReconciled, isReconciled, saveCsvMapping, previewExpenseRows, landedCostLines, spreadCents,
-  SCHEDULE_C_LINES, DEDUCTION_TYPES, DEPRECIATION_METHODS, listExpenseCategories, getExpenseCategory, findExpenseCategoryByName,
+  SCHEDULE_C_LINES, scheduleCKey, scheduleCChoices, SCHEDULE_C_LATEST_FORM, DEDUCTION_TYPES, DEPRECIATION_METHODS, listExpenseCategories, getExpenseCategory, findExpenseCategoryByName,
   saveExpenseCategory, deleteExpenseCategory, listExpenses, getExpense, saveExpense, insertExpenses, deleteExpense, expenseMonth, getExpenseSummary,
   RECURRING_FREQUENCIES, recurringDueDates, recurringIndexAfter, listRecurringExpenses, getRecurringExpense, saveRecurringExpense, stopRecurringExpense,
   deleteRecurringExpense, recordDueRecurringExpenses, getRecurringExpensesRecorded, getRecurringExpensesForDigest, getOwnerEmailSettings, setOwnerEmailSettings, ownerNoticeKey,
@@ -1026,10 +1026,12 @@ function salesTaxInput_(b, country) {
 }
 // The other states as the admin reads them: [{ state, rateBps, ratePercent }].
 const salesTaxStatesView_ = (s) => ((s && s.states) || []).map(x => ({ state: x.state, rateBps: x.rateBps, ratePercent: x.rateBps / 100 }));
-// Bookkeeping: the date a sale counts on.
-function saleDateInput_(v) {
-  const saleDate = String(v || "");
-  return saleDate === "shipped" || saleDate === "placed" ? { saleDate }
+// Bookkeeping: the date a sale counts on and, when it was sent, the tax accounting method (`taxMethodClosedYears`: for
+// the tax years with a closed month too).
+function accountingInput_(v) {
+  const saleDate = String((v && v.saleDate) || ""), taxMethod = v && v.taxMethod;
+  if (taxMethod !== undefined && !TAX_METHODS.includes(taxMethod)) return { error: "Choose the tax accounting method: Cash or Accrual." };
+  return saleDate === "shipped" || saleDate === "placed" ? { saleDate, ...(taxMethod === undefined ? {} : { taxMethod, taxMethodClosedYears: v.taxMethodClosedYears === true }) }
     : { error: "Choose when a sale counts: \"shipped\" (ships or is delivered) or \"placed\" (the order is placed)." };
 }
 // Pricing: the form's dollars and percent as cents and basis points (db.js buildPricingSettings checks the ranges).
@@ -3360,8 +3362,11 @@ async function handleOrdersPost_(context, listBefore = null) {
     const bad = (message) => jsonResponse({ status: "error", message }, 400);
     const ymd = (v) => isRealDay(String(v || ""));
     const pct = (v, lo) => Number.isInteger(Number(v)) && Number(v) >= lo && Number(v) <= 100;
-    const meta = { scheduleCLines: SCHEDULE_C_LINES, deductionTypes: DEDUCTION_TYPES, depreciationMethods: DEPRECIATION_METHODS, frequencies: RECURRING_FREQUENCIES };
     const today = await localToday(env);
+    // The lines to choose from, numbered as on this year's form (a category keeps its choice whatever the year).
+    const meta = { scheduleCLines: SCHEDULE_C_LINES,   // by key, for a page loaded before scheduleCChoices
+      scheduleCChoices: scheduleCChoices(today.slice(0, 4)), scheduleCForm: Math.min(Number(today.slice(0, 4)), SCHEDULE_C_LATEST_FORM), scheduleCLatest: SCHEDULE_C_LATEST_FORM,
+      deductionTypes: DEDUCTION_TYPES, depreciationMethods: DEPRECIATION_METHODS, frequencies: RECURRING_FREQUENCIES };
     // Recurring expenses that came due are recorded before anything is listed (the daily run does it too) — so a rule
     // due today shows up after 6 AM, and a missed daily run is made up.
     const recordDue_ = async (opts = {}) => {
@@ -3380,8 +3385,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       const name = String(c.name || "").trim().slice(0, 80);
       if (!name) return bad("Enter the category's name.");
       if (!DEDUCTION_TYPES.includes(c.deductionType)) return bad("The deduction type must be Depreciation, Deductible or None.");
-      const line = String(c.scheduleCLine || "");
-      if (line && !SCHEDULE_C_LINES[line]) return bad("Pick a Schedule C line from the list.");
+      const line = scheduleCKey(c.scheduleCLine);
+      if (c.scheduleCLine && !line) return bad("Pick a Schedule C line from the list.");
       const deductiblePct = c.deductionType === "none" ? 0 : (c.deductiblePct === undefined || c.deductiblePct === "" ? 100 : Number(c.deductiblePct));
       if (!pct(deductiblePct, 0)) return bad("The deductible % must be a whole number from 0 to 100.");
       const clash = await findExpenseCategoryByName(env.DB, name);
@@ -3779,7 +3784,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         return jsonResponse({ status:"error",message:e.message },400);
       }
       if (!body.cursor) audit({ orgId:null,orderId:null,action:"report.accountant_export",detail:{dateFrom,dateTo,dataset:body.dataset} });
-      return jsonResponse({ status:"ok", dateFrom, dateTo, ...page });
+      return jsonResponse({ status:"ok", dateFrom, dateTo, taxMethods: await getTaxMethods(env.DB, fromIso, toIso), ...page });
     }
     const data = await getAccountantExport(env.DB, fromIso, toIso);
     audit({ orgId: null, orderId: null, action: "report.accountant_export", detail: { dateFrom, dateTo } });
@@ -8843,13 +8848,14 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // ---- Bookkeeping: the date an order counts as sold, for its revenue and its cost alike ----
     if (body.action === "getAccountingSettings") {
-      return jsonResponse({ status: "ok", accounting: await getAccountingSettings(env.DB) });
+      const [accounting, closedYears] = await Promise.all([getAccountingSettings(env.DB), getClosedTaxYears(env.DB)]);
+      return jsonResponse({ status: "ok", accounting, closedYears });
     }
     if (body.action === "updateAccountingSettings") {
-      const input = saleDateInput_(body.saleDate);
+      const input = accountingInput_(body);
       if (input.error) return jsonResponse({ status: "error", message: input.error }, 400);
       const before = await getAccountingSettings(env.DB);
-      const accounting = await setAccountingSettings(env.DB, { saleDate: input.saleDate });
+      const accounting = await setAccountingSettings(env.DB, input);
       audit({ orgId: null, orderId: null, action: "settings.accounting_set", detail: { from: before, to: accounting } });
       return jsonResponse({ status: "ok", accounting });
     }
@@ -8985,7 +8991,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         if ((r = await build("salesTax", () => buildSalesTaxSettings(env.DB, input)))) return r;
       }
       if (s.accounting) {
-        const input = saleDateInput_(s.accounting.saleDate);
+        const input = accountingInput_(s.accounting);
         if (input.error) return refuse("accounting", input.error);
         before.accounting = await getAccountingSettings(env.DB);
         builds.accounting = await buildAccountingSettings(env.DB, input);

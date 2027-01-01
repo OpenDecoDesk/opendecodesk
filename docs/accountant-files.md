@@ -13,6 +13,9 @@ is corrected, restart that set and reconcile it against Monthly summary.
 Sales lines include flagged records and use placement dates. Ledger dates
 follow payment activity. Include adjustments and fees when comparing totals.
 The tax packet and full summary use the original report calculations.
+Monthly summary ends with Schedule C lines 1 and 2 by your
+[tax accounting method](tax-packet.md#cash-or-accrual), and the summary, sales,
+ledger, postage, expenses and income files name the method for each row's year.
 Use desktop for large reports when it holds the complete books.
 
 **Reports → QuickBooks export** displays a content-based export ID. Record it

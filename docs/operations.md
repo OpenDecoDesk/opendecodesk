@@ -1586,7 +1586,8 @@ Two reports under **Reports** look at the same orders in the same way:
 - **Business days.** The dates are your days, in the business time zone (Global settings → Region): "to
   Jan 31" runs to midnight at the end of Jan 31 where you are, not in UTC. Months are your months too.
 - **Gift cards are never sales.** A gift card line is left out of both: selling a card is a liability
-  (see [Gift card liability](#gift-card-liability)); the sale counts when the card pays for an order.
+  (see [Gift card liability](#gift-card-liability)); the sale counts when the card pays for an order. Only
+  the tax packet on the [cash method](tax-packet.md#cash-or-accrual) counts a card when it is sold.
 - Cancelled lines are left out.
 
 ### Sales by customer, product, shop and decoration

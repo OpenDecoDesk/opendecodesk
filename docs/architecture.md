@@ -175,7 +175,7 @@ About fifty tables (`schema.sql`). The main groups:
   piece in cents —, who it supports and whether the shop page says so). Each order line keeps what
   it raised in `order_items.fundraiserCents`. A payout to the group is an ordinary expense tied to
   the shop (`expenses.fundraiserOrgId`), in the built-in category whose `systemKey` is
-  `fundraiser_payout` (Schedule C line 27a, other expenses), as `sales_tax_paid` is the built-in
+  `fundraiser_payout` (Schedule C other expenses: line 27b from the 2025 form, 27a before), as `sales_tax_paid` is the built-in
   category for sales tax paid.
 - **Discount codes** — `discount_codes` (the code, upper-case and unique; percent in basis points or an
   amount in cents; the shop, or none for every shop; the one email it is for, or empty for anyone; its

@@ -1550,7 +1550,8 @@ CREATE TABLE IF NOT EXISTS digitizing_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_digitizing_order ON digitizing_jobs(orderId);
 
--- Business expenses + categories (migrations/0012). Seeds included.
+-- Business expenses + categories (migrations/0012). Seeds included. scheduleCLine is a key for the kind of expense, not
+-- always the line printed on the form: '27a' is other expenses, line 27b from the 2025 form (scheduleCLineFor, db.js).
 CREATE TABLE IF NOT EXISTS expense_categories (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   name          TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK (length(trim(name)) > 0),

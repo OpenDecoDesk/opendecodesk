@@ -151,6 +151,7 @@ const ADMIN_ACTIONS_ = {
   connectDomain_(){ connectDomain_(); },
   connectPickedDomain_(){ connectDomain_(document.getElementById('cfDomainPick').value); },
   regionCountryChanged_(){ regionCountryChanged_(); },
+  acctMethodChanged_(){ acctMethodNote_(); },
   taxCoverageChanged_(){
     document.getElementById("gTaxCoverageNote").textContent = this.value === "local"
       ? "Address-specific rates are unsupported. Checkout uses the same rate across each listed state. Review affected destinations before offering delivery. This check does not restrict orders."
@@ -3622,13 +3623,29 @@ function wireGlobalFeatures_(c){
 // The sections whose saved settings couldn't be read (renderGlobalSettings): their boxes hold nothing true, so they can't
 // be typed in, and Save leaves those settings alone.
 const G_UNREAD_ = { salesTax: ["Sales tax", '[id^="gTax"]'], shipFrom: ["Ship-from address", '[id^="gShip"]:not([id^="gShippo"])'], business: ["Business profile", '[id^="gBiz"]'],
-  locale: ["Region", '[id^="gLocale"]'], accounting: ["Bookkeeping", "#gSaleDate"], email: ["Customer emails", "#gEmailAttachPdf, #gEmailReadyForPickup, #gEmailShipped"] };
+  locale: ["Region", '[id^="gLocale"]'], accounting: ["Bookkeeping", "#gSaleDate, #gAcctMethod, #gAcctClosed"], email: ["Customer emails", "#gEmailAttachPdf, #gEmailReadyForPickup, #gEmailShipped"] };
 function globalSettingsUnread_(unread){
   const on = [...unread].filter(k => document.querySelector(G_UNREAD_[k][1])), panel = document.getElementById("adminPanel");
   if(!on.length || !panel) return;
   for(const k of on) document.querySelectorAll(G_UNREAD_[k][1]).forEach(e => { [e, ...e.querySelectorAll("input, select, textarea, button")].forEach(x => { if("disabled" in x) x.disabled = true; }); });
   panel.insertAdjacentHTML("afterbegin", `<div class="admin-error" id="gUnread" role="alert" style="margin-bottom:12px;">Couldn't load: ${escapeHtml(on.map(k => G_UNREAD_[k][0]).join(", "))}. What's shown there isn't what is saved. Saving this page leaves ${on.length === 1 ? "it" : "them"} as ${on.length === 1 ? "it is" : "they are"}. <button type="button" class="admin-btn admin-btn-secondary" id="gUnreadAgain">Load again</button></div>`);
   document.getElementById("gUnreadAgain").onclick = () => window._prodFormDirty ? discardGlobalSettings_() : renderGlobalSettings(document.getElementById("app"));
+}
+// Bookkeeping: the tax years that stay on the other accounting method unless the box under it is ticked — those with a
+// closed month when the method changes, and those left behind by an earlier change (db.js buildAccountingSettings).
+function acctMethodNote_(){
+  const sel = document.getElementById("gAcctMethod"), row = document.getElementById("gAcctClosedRow"), box = document.getElementById("gAcctClosed");
+  if(!sel || !row || !box) return;
+  let kept = {};
+  try{ kept = JSON.parse(sel.dataset.kept || "{}"); }catch(e){}
+  // An entry is for its year and the ones before it, as the server reads them (taxMethodFor).
+  const changed = sel.value !== sel.dataset.saved, was = (y) => { const k = Object.keys(kept).sort().find(x => x >= y); return k ? kept[k] : sel.dataset.saved; };
+  const last = [...Object.keys(kept), ...(changed ? (sel.dataset.closed || "").split(",").filter(Boolean) : [])].filter(y => was(y) !== sel.value).sort().pop() || "";
+  row.style.display = last ? "" : "none";
+  if(!last || row.dataset.years !== last + sel.value) box.checked = false;   // ticked for other years than these
+  row.dataset.years = last + sel.value;
+  const open = changed && last === localToday_().slice(0, 4);   // this year, not over: it can start with the new method by itself
+  document.getElementById("gAcctClosedText").textContent = last ? `Use ${sel.value === "cash" ? "Cash" : "Accrual"} for ${last} and earlier too. ${last} ${changed ? "has closed months" : "had closed months when the method was changed"}, so the years up to it stay on the method they had unless you tick this. Leave it unticked if you have filed a tax return for any of them.${open ? ` To start with ${last} only, reopen its closed months first (Reports → Periods & export), save the change, then close them again.` : ""}` : "";
 }
 // What would make this save invalid, checked before anything is sent: "" or the message (the fields
 // to fill in are outlined, and the first panel with one is scrolled to).
@@ -15039,10 +15056,10 @@ async function renderGlobalSettings(app){
       if(lr.ok && ld.status === "ok"){ unread.delete("locale"); locale = ld.locale || locale; effectiveTz = ld.effectiveTimeZone || "UTC"; envTz = ld.envTimeZone || ""; }
     }catch(e){}
     // Bookkeeping (Global settings → Bookkeeping): when an order counts as sold, for revenue and cost alike.
-    let accounting = { saleDate: "shipped" };
+    let accounting = { saleDate: "shipped" }, closedTaxYears = [];
     try{
       const ar = await hoopApi_({ action: "getAccountingSettings" });
-      if(ar && ar.status === "ok" && ar.accounting){ accounting = ar.accounting; unread.delete("accounting"); }
+      if(ar && ar.status === "ok" && ar.accounting){ accounting = ar.accounting; closedTaxYears = ar.closedYears || []; unread.delete("accounting"); }
     }catch(e){}
     let emailSettings = { attachPdf: true }, emailSending = null;
     try{
@@ -15307,6 +15324,18 @@ async function renderGlobalSettings(app){
           An order's revenue and the cost of its blanks and transfers always land in the same month. <strong>Ships or is delivered</strong> is the usual accounting rule: until then, blanks used on it still count as stock (pickup orders count when picked up, downloads when completed).
           <strong>Order placed</strong> is simpler, but an order made later has no cost until it's made, so a month can look better than it was. Used by Home, the Revenue report and Inventory &amp; COGS; the sales tax report always goes by the order date.
         </div>
+        <label>Tax accounting method
+          <select id="gAcctMethod" data-admin-change="acctMethodChanged_" data-saved="${escapeHtml(accounting.taxMethod || "accrual")}" data-kept="${escapeHtml(JSON.stringify(accounting.taxMethodYears || {}))}" data-closed="${escapeHtml(closedTaxYears.join(","))}" style="max-width:420px;">
+            <option value="cash" ${accounting.taxMethod === "cash" ? "selected" : ""}>Cash</option>
+            <option value="accrual" ${accounting.taxMethod === "cash" ? "" : "selected"}>Accrual</option>
+          </select>
+        </label>
+        <div class="admin-note" id="gAcctMethodHelp" style="margin:-4px 0 8px;">
+          How the tax packet counts income. <strong>Cash</strong>: when the money is received. <strong>Accrual</strong>: when the sale counts (above), paid or not. Use the method on your tax return; ask your accountant before you change it. A change is for every year, except that years up to the last one with a closed month stay as they were unless you say otherwise. Only the tax packet and the accountant's monthly summary follow it: no order, payment, expense or sales tax figure changes.
+        </div>
+        <div id="gAcctClosedRow" style="display:none;margin:0 0 14px;">
+          <div style="display:flex;gap:8px;align-items:flex-start;"><input type="checkbox" id="gAcctClosed" aria-labelledby="gAcctClosedText" style="width:auto;margin:3px 0 0;flex:none;"><label for="gAcctClosed" id="gAcctClosedText" class="admin-note" style="display:block;margin:0;text-transform:none;letter-spacing:normal;font-family:inherit;"></label></div>
+        </div>
         </div>
 
         <div id="gProductionExtra"${productionOn ? "" : ' style="display:none;"'}>
@@ -15366,6 +15395,7 @@ async function renderGlobalSettings(app){
     { const cn = document.getElementById("gUpdateCheckNow"); if (cn) cn.onclick = () => updatesCheckNow_(cn); }
     if(decoInfo) decorationSettingsWire_();
     globalSettingsUnread_(unread);
+    acctMethodNote_();
     // Unsaved changes (review #110): typing or ticking anything in the form marks the page, so leaving it (the
     // menu, a link, back, closing the tab) asks first, as the product and shop forms do. A part that saves on its
     // own (data-no-dirty: supplier connections) doesn't; buttons that act at once (Send a test email, Preview,
@@ -15675,7 +15705,9 @@ async function submitGlobalSettings(){
     }
     // A feature switched off on this form: its own section isn't sent (the server would refuse it).
     const stillOn = (k) => !featBoxes.length || want[k] !== false;
-    if($g("gSaleDate")) settings.accounting = { saleDate: $g("gSaleDate").value };
+    if($g("gSaleDate")) settings.accounting = { saleDate: $g("gSaleDate").value,
+      // Sent only when it was changed here, so a page left open can't put back a method someone has changed since.
+      ...($g("gAcctMethod") ? ($g("gAcctMethod").value !== $g("gAcctMethod").dataset.saved || $g("gAcctClosed").checked ? { taxMethod: $g("gAcctMethod").value, taxMethodClosedYears: $g("gAcctClosed").checked } : {}) : {}) };
     const gv = (id) => { const e = $g(id); return e ? e.value.trim() : ""; };
     if($g("gBizName")) settings.business = {
       name: gv("gBizName"), tagline: gv("gBizTagline"), footer: gv("gBizFooter"), supportEmail: gv("gBizSupportEmail"),
@@ -20977,7 +21009,7 @@ async function renderRevenueReport(app) {
     const LABEL = { card: "Card (Stripe)", venmo: "Venmo", zelle: "Zelle", check: "Check", cash: "Cash", other: "Other" };
     const t = d.total;
     return `
-      <div style="font-size:13px;color:#555;margin-bottom:10px;">Money received and refunded between ${escapeHtml(adminDate_(d.dateFrom))} and ${escapeHtml(adminDate_(d.dateTo))}, by the date it moved. Voided entries and test orders excluded.</div>
+      <div style="font-size:13px;color:#555;margin-bottom:10px;">Money received and refunded between ${escapeHtml(adminDate_(d.dateFrom))} and ${escapeHtml(adminDate_(d.dateTo))}, by the date it moved. Voided entries and test orders excluded. A gift card counts when it is sold, not when it is spent.</div>
       <div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;margin-bottom:16px;"><table class="stack-mobile" style="width:100%;border-collapse:collapse;font-size:14px;">
         <thead><tr><th class="admin-th admin-th-r" style="text-align:left;">Shop</th><th class="admin-th admin-th-r">Payments</th><th class="admin-th admin-th-r">Received</th><th class="admin-th admin-th-r">Refunded</th><th class="admin-th admin-th-r">Stripe fees</th><th class="admin-th admin-th-r">Net received</th></tr></thead>
         <tbody>${d.orgs.map(o => `<tr><td style="${td}text-align:left;font-weight:600;">${escapeHtml(o.name)}</td><td style="${td}">${o.payments}</td><td style="${td}">${fmt(o.received)}</td><td style="${td}">${o.refunded > 0 ? "−" + fmt(o.refunded) : "—"}</td><td style="${td}">${o.fees > 0 ? fmt(o.fees) : "—"}</td><td style="${td}font-weight:600;">${fmt(o.net)}</td></tr>`).join("")
@@ -21301,7 +21333,7 @@ const AUDIT_ACTION_LABELS = {
   "transfer.counted":            "Transfer stock count corrected",
   "transfer.movement_restored":  "Transfer entry restored (void undone)",
   "settings.sales_tax_set":   "Sales tax rate set",
-  "settings.accounting_set":  "Bookkeeping sale date set",
+  "settings.accounting_set":  "Bookkeeping settings changed",
   "org.tax_exemption_set":    "Tax exemption set",
   "org.fundraiser_set":       "Fundraiser set",
   "shop.access_code_set":     "Shop access code set",
@@ -21431,6 +21463,10 @@ function auditDetailSummary(action, detail) {
       case "blanks.imported":
       case "products.imported":   return Number(detail.created || 0) + " new, " + Number(detail.updated || 0) + " updated" + (detail.skipped ? ", " + Number(detail.skipped) + " skipped" : "") +
         (detail.linked ? " · " + Number(detail.linked) + " size links" : "");
+      case "settings.accounting_set": { const f = detail.from || {}, t = detail.to || {}, m = (x) => x === "cash" ? "Cash" : "Accrual", kept = Object.entries(t.taxMethodYears || {});
+        return escapeHtml([f.saleDate !== t.saleDate ? "A sale counts when " + (t.saleDate === "placed" ? "the order is placed" : "it ships or is delivered") : "",
+          t.taxMethod && f.taxMethod !== t.taxMethod ? "Tax accounting method: " + m(f.taxMethod) + " → " + m(t.taxMethod) : "",
+          kept.length ? kept.map(([y, x]) => y + " and earlier stay on " + m(x)).join(", ") : f.taxMethodYears && Object.keys(f.taxMethodYears).length ? "every year on " + m(t.taxMethod) : ""].filter(Boolean).join(" · ")); }
       case "expense_category.created":
       case "expense_category.deleted": return escapeHtml(detail.name || "");
       case "expense_category.updated": return escapeHtml((detail.from && detail.from.name) || "") + (detail.to && detail.from && detail.to.name !== detail.from.name ? " → " + escapeHtml(detail.to.name || "") : "");
@@ -26420,7 +26456,7 @@ async function renderExpenses(app){
   listSearchWire_(document.getElementById("expQ"), (q) => { _exp.q = q; expFilter_(); });
   try {
     const d = await expApi_({ action: "listExpenseCategories" });
-    _exp.categories = d.categories; _exp.lines = d.scheduleCLines; _exp.methods = d.depreciationMethods;
+    _exp.categories = d.categories; _exp.lines = d.scheduleCChoices || Object.entries(d.scheduleCLines || {}).map(([line, label]) => ({ key: line, line, label })); _exp.linesForm = d.scheduleCForm; _exp.methods = d.depreciationMethods;
   } catch (e) { document.getElementById("expList").textContent = e.message; return; }
   document.getElementById("expMethod").innerHTML = Object.entries(_exp.methods).map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(v)}</option>`).join("");
   try { _exp.accounts = (await loadAccounts_()).accounts; } catch (_) { _exp.accounts = []; }
@@ -26937,8 +26973,8 @@ function showExpenseImportModal_(){
 // Delete is only offered for categories no expense uses (server enforces too).
 function showExpenseCategoriesModal_(){
   const inp = "font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;box-sizing:border-box;";
-  const lineOpts = (sel) => `<option value="">—</option>` + Object.entries(_exp.lines).map(([k, v]) =>
-    `<option value="${escapeHtml(k)}"${k === sel ? " selected" : ""}>${escapeHtml(k)} · ${escapeHtml(v)}</option>`).join("");
+  const lineOpts = (sel) => `<option value="">—</option>` + _exp.lines.map(l =>
+    `<option value="${escapeHtml(l.key)}"${l.key === sel ? " selected" : ""}>${escapeHtml(l.line)} · ${escapeHtml(l.label)}</option>`).join("");
   const typeOpts = (sel) => Object.entries(EXP_TYPE_LABEL).map(([k, v]) => `<option value="${k}"${k === sel ? " selected" : ""}>${v}</option>`).join("");
   const row = (c) => `<tr data-cat-row="${c ? c.id : "new"}" style="border-top:1px solid #e5e7eb;">
       <td style="padding:5px 4px;"><input data-f="name" value="${escapeHtml(c ? c.name : "")}" placeholder="${c ? "" : "New category name"}" maxlength="80" style="${inp}width:100%;"></td>
@@ -26956,7 +26992,7 @@ function showExpenseCategoriesModal_(){
   // A row changed but not saved (or a new one typed in) asks before ✕ / Escape throw it away; each Save / Delete
   // redraws the list from the answer, which leaves nothing unsaved.
   const { ov, markClean } = inventoryModal_("Expense categories", `
-    <div style="font-size:12px;color:#555;margin-bottom:10px;"><strong>Deductible</strong>: ordinary expenses (Schedule C Part II). <strong>Depreciation</strong>: capital equipment such as machines (Form 4562). <strong>None</strong>: not deductible. Deductible % is for items only partly deductible — business meals are 50%. <strong>Use tax</strong>: goods you buy and use (equipment, supplies) — use tax is owed when the seller didn't charge sales tax. <strong>Capital</strong>: equipment and other purchases that last — Home keeps them out of operating profit. It doesn't change the tax side: a small machine deducted now under the de minimis rule is Deductible and Capital; Depreciation categories are always Capital. <strong>Shared home</strong>: a shared home cost (less than 100% business use), such as the home's electric bill when you work from home — it's left out of the Shop rate's running costs and counts only in its home office share (the business part of the home). A category can only be deleted when no expense uses it.</div>
+    <div style="font-size:12px;color:#555;margin-bottom:10px;"><strong>Deductible</strong>: ordinary expenses (Schedule C Part II). Line numbers are the ${escapeHtml(String(_exp.linesForm || ""))} form's; reports use the form of each expense's own year. <strong>Depreciation</strong>: capital equipment such as machines (Form 4562). <strong>None</strong>: not deductible. Deductible % is for items only partly deductible — business meals are 50%. <strong>Use tax</strong>: goods you buy and use (equipment, supplies) — use tax is owed when the seller didn't charge sales tax. <strong>Capital</strong>: equipment and other purchases that last — Home keeps them out of operating profit. It doesn't change the tax side: a small machine deducted now under the de minimis rule is Deductible and Capital; Depreciation categories are always Capital. <strong>Shared home</strong>: a shared home cost (less than 100% business use), such as the home's electric bill when you work from home — it's left out of the Shop rate's running costs and counts only in its home office share (the business part of the home). A category can only be deleted when no expense uses it.</div>
     <div style="overflow-x:auto;"><table class="stack-mobile" style="border-collapse:collapse;width:100%;font-size:13px;">
       <thead><tr style="text-align:left;background:#f3f4f6;"><th style="padding:5px 4px;">Name</th><th style="padding:5px 4px;">Deduction</th><th style="padding:5px 4px;">Sched. C line</th><th style="padding:5px 4px;">Ded. %</th><th style="padding:5px 4px;" title="Use tax applies when no sales tax was charged">Use tax</th><th style="padding:5px 4px;" title="Purchases that last: kept out of Home's operating profit">Capital</th><th style="padding:5px 4px;" title="Shared home cost (less than 100% business use)">Shared home</th><th style="padding:5px 4px;"># used</th><th></th></tr></thead>
       <tbody id="expCatRows">${_exp.categories.map(row).join("")}${row(null)}</tbody>
@@ -27458,7 +27494,7 @@ const TAX_PACKET_SECTIONS_ = [
 // "proposed" in the packet so the accountant can move them.
 const TAX_PACKET_PROPOSED_ = {
   cardFees: { line: "10", label: "Commissions and fees", what: "Card processing fees" },
-  postage: { line: "27a", label: "Other expenses", what: "Postage and shipping labels" },
+  postage: { what: "Postage and shipping labels" },   // its line and name come from the server (postageLines): they differ by tax year
 };
 const TAX_PACKET_KEY_ = "odd.taxPacket.sections";
 
@@ -27532,7 +27568,6 @@ function taxPacketHtml_(data, sections, opts){
     return `<table><thead><tr>${head.map((h, i) => `<th${cls(i)}>${esc(h)}</th>`).join("")}</tr></thead><tbody>${
       rows.map(r => `<tr${r.total ? ' class="tot"' : ""}>${(r.cells || r).map((c, i) => `<td${cls(i)}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   };
-  const top = (title) => `<div class="top">${esc(biz)} · Tax packet · ${esc(period)}</div><h1>${esc(title)}</h1>`;
 
   const books = data.books || {}, summary = books.summary || [];
   const exp = (data.expenses || {}).summary || { byLine: [], byCategory: [], assets: [], totals: {} };
@@ -27545,16 +27580,26 @@ function taxPacketHtml_(data, sections, opts){
   const inv = data.inventory;
   const homeOffice = taxPacketHomeOffice_(extras.homeOffice);
 
+  // ---- The accounting method (Global settings → Bookkeeping; db.js getTaxMethods) ----
+  // "" when the lists that say it didn't load: then no income figure is shown, rather than one on a method nobody chose.
+  const acct = extras.accounting || {}, method = !data.extras ? "" : acct.method === "cash" ? "cash" : "accrual";
+  const methodName = (m) => m === "cash" ? "Cash" : m ? "Accrual" : "not loaded";
+  const cashIn = extras.cash || {}, cashT = cashIn.total || {};
+  const methodWarn = acct.mixed ? `<p class="warn">This period covers tax years on different accounting methods (${esc(Object.entries(acct.years || {}).map(([y, m]) => y + ": " + methodName(m)).join(", "))}). Everything here is on the ${esc(methodName(method))} method. Print one packet for each year.</p>` : "";
+  const top = (title) => `<div class="top">${esc(biz)} · Tax packet · ${esc(period)} · ${esc(methodName(method))}${method ? " method" : ""}</div><h1>${esc(title)}</h1>`;
+
   // ---- Figures the cover repeats ----
   const deductibleAll = num(num(exp.totals.deductible) + cardFees + postage);
   // Line 1 counts each order on the same sale date as cost of goods (Global settings → Bookkeeping), from the Revenue
   // report: goods less discounts and tax, plus shipping and rush fees charged less their tax. The sales tax return's
   // own figures (by the date ordered) are the fallback for a server without that total.
   const rev = (data.revenue || {}).total || {};
-  const line1 = rev.grossReceipts != null ? num(rev.grossReceipts) : num(num(ret.total.grossSales) + num(ret.total.shipping));
+  const accrual1 = rev.grossReceipts != null ? num(rev.grossReceipts) : num(num(ret.total.grossSales) + num(ret.total.shipping));
   // Only money that is in line 1: what was refunded for a cancelled line (or a bill paid twice) was never counted there.
-  const line2 = taxTotals.returned != null ? num(taxTotals.returned) : num(num(taxTotals.refunded) - num(taxTotals.taxRefunded));
-  const refundedNotInSales = Math.max(0, num(num(taxTotals.refunded) - num(taxTotals.taxRefunded) - line2));
+  const accrual2 = taxTotals.returned != null ? num(taxTotals.returned) : num(num(taxTotals.refunded) - num(taxTotals.taxRefunded));
+  const refundedNotInSales = Math.max(0, num(num(taxTotals.refunded) - num(taxTotals.taxRefunded) - accrual2));
+  const line1 = method === "cash" ? num(cashT.receipts) : accrual1, line2 = method === "cash" ? num(cashT.returns) : accrual2;
+  const incomeLoaded = method === "cash" ? !!extras.cash : method === "accrual" && !!data.revenue;
   const saleDateWord = (data.revenue && data.revenue.saleDate) === "placed" ? "the date it was ordered" : "the date it shipped";
   const otherIncome = books.income || [];
   const incomeOn = (re) => sum(otherIncome.filter(i => re.test(String(i.type))), i => i.amount);
@@ -27578,7 +27623,7 @@ function taxPacketHtml_(data, sections, opts){
   if (on("cover")) {
     // A figure whose report didn't load is said to be missing, never shown as $0.00.
     const glance = [], lost = `<b>not loaded</b>`, has = (...keys) => keys.every(k => data[k]);
-    if (on("revenue")) glance.push([`Gross receipts (Schedule C line 1) ${proposed}`, has("revenue") ? $(line1) : lost]);
+    if (on("revenue")) glance.push([`Gross receipts (Schedule C line 1) ${proposed}`, incomeLoaded ? $(line1) : lost]);
     if (on("cogs")) glance.push(["Cost of goods sold (Schedule C line 4 / line 42)", part3 ? $(part3.l42) : lost]);
     if (on("expenses")) glance.push([`Deductible expenses, including card fees and postage ${proposed}`, has("expenses", "books") ? $(deductibleAll) : lost]);
     if (on("expenses") && exp.assets.length) glance.push(["Equipment to depreciate or expense (cost)", $(exp.totals.capital)]);
@@ -27588,15 +27633,21 @@ function taxPacketHtml_(data, sections, opts){
     out.push(`<section class="cover">
       <div class="top">Prepared ${esc(printed)}</div>
       <h1 class="big">${esc(biz)}</h1>
-      <h2>Tax packet for ${esc(period)}</h2>
-      <p>This packet was printed from the shop's own records. Figures marked ${proposed} are a suggestion for where they go on the return — please move them as you see fit.</p>
+      <h2>Tax packet for ${esc(period)}<br>Accounting method: <b>${esc(methodName(method))}</b></h2>
+      <p>This packet was printed from the shop's own records. Figures marked ${proposed} are a suggestion for where they go on the return — please move them as you see fit. It is bookkeeping, not tax advice.</p>
       ${Object.keys(data.errors || {}).length ? `<p class="warn">Some reports couldn't be loaded, so this copy is incomplete. Load the packet again before you use it.</p>` : ""}
+      ${methodWarn}${acct.changed ? `<p class="warn">The year before was on the other accounting method. Money can count twice, or not at all, where the two meet. Ask your accountant about the adjustment (§481(a)) and Form 3115.</p>` : ""}
       ${glance.length ? `<h3>At a glance</h3>${table(["", "Amount"], glance, { right: [1] })}` : ""}
       <h3>How the figures are counted</h3>
       <ul>
-        <li>Revenue and cost of goods count each order on ${saleDateWord} (an accrual view). Sales tax counts each order on the date it was ordered.</li>
-        <li>Money actually received in the period (a cash view) is shown on the Revenue page for comparison.</li>
-        <li>Test orders and voided orders are left out everywhere.</li>
+        ${method === "cash" ? `<li>Cash method: income counts on the day the money was received, and refunds on the day they were paid. That includes deposits and part payments. Unpaid orders aren't income yet.</li>
+        <li>Gift cards count as income when they are sold, not when they are spent.</li>
+        <li>Cost of goods sold stays on the inventory records: each order's stock counts on ${saleDateWord}, paid or not. What was earned (an accrual view) is on the Revenue page for comparison.</li>`
+        : `<li>Accrual method: income and cost of goods count each order on ${saleDateWord}, paid or not. Deposits aren't income until then, and gift cards count when they are spent.</li>
+        <li>Money actually received in the period (a cash view) is shown on the Revenue page for comparison.</li>`}
+        <li>Expenses, card fees, postage and stock purchases are the same on either method: each has one date in the records. The app doesn't keep the date of a bill apart from the date it was paid. ${method === "cash" ? "Check any bill dated in this period and paid after it, or the other way round." : "Check any expense of this period that was entered on the later date it was paid."}</li>
+        <li>Sales tax collected is never income. It counts each order on the date it was ordered, whichever method is used for income.</li>
+        <li>Test orders are left out everywhere${method === "cash" ? ". Voided orders are too, except that money really received for one counts as income and giving it back as a refund" : ", and so are voided orders"}.</li>
       </ul>
       <h3>Also bring to the meeting</h3>
       <ul class="check">
@@ -27618,8 +27669,10 @@ function taxPacketHtml_(data, sections, opts){
   if (on("expenses")) {
     const lines = exp.byLine.map(l => [esc(l.line), esc(l.label) + (l.line === "24b" ? " " + proposed : ""), $(l.amount), $(l.deductible)]);
     lines.push([TAX_PACKET_PROPOSED_.cardFees.line, esc(TAX_PACKET_PROPOSED_.cardFees.label + " — " + TAX_PACKET_PROPOSED_.cardFees.what) + " " + proposed, $(cardFees), $(cardFees)]);
-    if (postage) lines.push([TAX_PACKET_PROPOSED_.postage.line, esc(TAX_PACKET_PROPOSED_.postage.label + " — " + TAX_PACKET_PROPOSED_.postage.what) + " " + proposed, $(postage), $(postage)]);
+    for (const p of books.postageLines || (postage ? [{ line: "", label: "Other expenses", amount: postage }] : [])) lines.push([esc(p.line), esc(p.label + " — " + TAX_PACKET_PROPOSED_.postage.what) + " " + proposed, $(p.amount), $(p.amount)]);
     lines.push({ total: true, cells: ["", "Total", $(num(sum(exp.byLine, l => l.amount) + cardFees + postage)), $(deductibleAll)] });
+    const form = Number((data.expenses || {}).scheduleCLatest) || 0;
+    const formNote = form && Number(String(data.dateTo).slice(0, 4)) > form ? ` This version of the app knows the forms up to ${form}; check the numbers against the ${esc(String(data.dateTo).slice(0, 4))} form.` : "";
     const treat = { deductible: "Deduct", depreciation: "Depreciate", none: "Not deductible" };
     out.push(`<section>${top("1. Expenses and how they may be treated")}
       ${missing("expenses", "expense report")}${missing("books", "card fee and postage totals")}
@@ -27627,6 +27680,7 @@ function taxPacketHtml_(data, sections, opts){
       <h3>By Schedule C line</h3>
       ${table(["Line", "What it is", "Spent", "Deductible"], lines, { right: [2, 3] })}
       <p class="note">${proposed} Card processing fees come from the payment records, and postage from shipping labels bought in the app — they aren't entered as expenses. Meals are shown at 50%.</p>
+      <p class="note">Line numbers are those on each tax year's own Schedule C: other expenses are line 27a up to the 2024 form and line 27b from the 2025 form.${formNote}</p>
       <h3>By category</h3>
       ${table(["Category", "Line", "Treatment", "Count", "Spent", "Deductible"], exp.byCategory.map(c => [esc(c.category), esc(c.scheduleCLine || ""), esc(treat[c.deductionType] || c.deductionType), esc(String(c.count)), $(c.amount), $(c.deductible)]), { right: [3, 4, 5] })}
       ${num(exp.totals.nonDeductible) ? `<p class="note">Not deductible (personal, or the part above business use / the meals limit): ${$(exp.totals.nonDeductible)}.</p>` : ""}
@@ -27697,18 +27751,44 @@ function taxPacketHtml_(data, sections, opts){
     const months = (ret.months || []).map(m => [esc(mon(m.month)), esc(String(m.orders)), $(m.grossSales), $(m.shipping), $(m.taxCollected), $(refundsBy[m.month] || 0)]);
     const cash = (data.cash || {}).total || {};
     const services = incomeOn(/line 1\)/), line6 = incomeOn(/line 6\)/), interest = incomeOn(/Schedule B/);
-    out.push(`<section>${top("3. Revenue")}
-      ${missing("revenue", "revenue report")}${missing("tax", "sales figures")}${missing("books", "refund and other-income figures")}
-      <h3>Proposed Schedule C income lines</h3>
+    const otherLines = [...(services ? [["1", `Services income (entered under Accounts & money) ${proposed}`, $(services)]] : [])];
+    const interestNote = interest ? `<p class="note">Interest earned (goes on Schedule B, not Schedule C): ${$(interest)}.</p>` : "";
+    if (method === "cash") out.push(`<section>${top("3. Revenue")}${methodWarn}
+      ${missing("books", "other-income figures")}
+      <h3>Proposed Schedule C income lines (cash method)</h3>
+      ${table(["Line", "", "Amount"], [
+        ["1", `Gross receipts: money received from customers in the period, each payment on the day it was received, less the sales tax in it ${proposed}`, $(line1)],
+        ...otherLines,
+        ["2", `Returns and allowances: refunds paid in the period, less the sales tax in them ${proposed}`, $(line2)],
+        ["6", "Other business income", $(line6)],
+      ], { right: [2] })}
+      ${interestNote}
+      <h3>How line 1 was worked out</h3>
+      ${table(["", "Amount"], [["Received from customers", $(cashT.received)], ["Less: sales tax in those payments", $(-num(cashT.salesTax))],
+        ...(num(cashT.giftCardTax) ? [["Less: sales tax on orders paid with gift cards", $(-num(cashT.giftCardTax))]] : []),
+        ...(num(cashT.giftCardTaxBack) ? [["Add back: sales tax on refunds put on gift cards", $(cashT.giftCardTaxBack)]] : []),
+        { total: true, cells: ["Line 1, gross receipts", $(line1)] }], { right: [1] })}
+      <p class="note">Deposits and part payments are included when received, even if the order ships in a later period. Payments on an order that was voided later are included, and so is the money given back.</p>
+      ${num(cashT.giftCardsSold) ? `<p class="note">Gift cards sold in the period: ${$(cashT.giftCardsSold)}. The money is in line 1 now; spending the card later adds no income.</p>` : ""}
+      ${num(cashT.giftCardsGiven) ? `<p class="note">Gift cards staff issued in the period: ${$(cashT.giftCardsGiven)}. They have no payment on record, so they aren't in line 1. If any were sold for money, add that money to line 1.</p>` : ""}
+      <h3>By month (by the date the money moved)</h3>
+      ${table(["Month", "Received", "Sales tax in it", "Line 1", "Refunds paid", "Line 2"], (cashIn.months || []).map(m => [esc(mon(m.month)), $(m.received), $(num(m.salesTax) + num(m.giftCardTax) - num(m.giftCardTaxBack)), $(m.receipts), $(m.refunded), $(m.returns)]), { right: [1, 2, 3, 4, 5] })}
+      <h3>Accrual view: what was earned in the period, for comparison</h3>
+      ${data.revenue && data.tax ? table(["", "Amount"], [[`Sold in the period, before sales tax, each order counted on ${saleDateWord}`, $(accrual1)], ["Refunds of that money, less sales tax", $(accrual2)]], { right: [1] }) : missing("revenue", "revenue report") + missing("tax", "sales figures")}
+      <p class="note">The difference is mostly unpaid invoices, deposits, gift cards and timing.</p>
+    </section>`);
+    else out.push(`<section>${top("3. Revenue")}${methodWarn}
+      ${missing("extras", "accounting method")}${missing("revenue", "revenue report")}${missing("tax", "sales figures")}${missing("books", "refund and other-income figures")}
+      ${!method ? "" : `<h3>Proposed Schedule C income lines</h3>
       ${table(["Line", "", "Amount"], [
         ["1", (rev.grossReceipts != null ? `Gross receipts: goods, shipping and rush fees sold in the period, less discounts and sales tax, each order counted on ${saleDateWord} ${proposed}`
           : `Gross receipts: sales before tax ${$(ret.total.grossSales)} + shipping charged ${$(ret.total.shipping)} ${proposed}`), $(line1)],
-        ...(services ? [["1", `Services income (entered under Accounts & money) ${proposed}`, $(services)]] : []),
+        ...otherLines,
         ["2", `Returns and allowances: refunds of money counted in line 1, less the sales tax in them ${proposed}`, $(line2)],
         ["6", "Other business income", $(line6)],
       ], { right: [2] })}
-      ${refundedNotInSales ? `<p class="note">${$(refundedNotInSales)} more was refunded for cancelled items or payments made twice. Line 1 leaves that money out, so it isn't taken off again on line 2. If the item was sold in an earlier year whose return you have already filed, that return still counted it: ask your accountant how to correct it.</p>` : ""}
-      ${interest ? `<p class="note">Interest earned (goes on Schedule B, not Schedule C): ${$(interest)}.</p>` : ""}
+      ${refundedNotInSales ? `<p class="note">${$(refundedNotInSales)} more was refunded for cancelled items or payments made twice. Line 1 leaves that money out, so it isn't taken off again on line 2. If the item was sold in an earlier year whose return you have already filed, that return still counted it: ask your accountant how to correct it.</p>` : ""}`}
+      ${interestNote}
       <h3>By month (by the date ordered)</h3>
       <p class="note">This table is laid out like the sales tax return, which counts each order on the date it was ordered, so its total can differ from line 1 when orders ship in a later period.</p>
       ${table(["Month", "Orders", "Sales before tax", "Shipping charged", "Sales tax collected", "Refunds paid"], months, { right: [1, 2, 3, 4, 5] })}
@@ -27734,7 +27814,7 @@ function taxPacketHtml_(data, sections, opts){
         ["41", "Inventory at end of period", $(part3.ending)],
         { total: true, cells: ["42", "Cost of goods sold (line 40 minus line 41) — goes on line 4", $(part3.l42)] },
       ], { right: [2] })}
-      <p class="note">Inventory is valued at average cost. Line 42 includes stock written off (${$(part3.writeoffs)}); stock used for testing or shop use could instead be deducted as supplies. Thread, backing and other supplies are in Expenses, not here.</p>
+      <p class="note">${method === "cash" ? "These lines are the same on the cash method: stock counts as a cost when its order does, not when it is bought. If you treat blanks as materials and supplies, or deduct them as your books do (§471(c)), your accountant may put the cost somewhere else or in another year. " : ""}Inventory is valued at average cost. Line 42 includes stock written off (${$(part3.writeoffs)}); stock used for testing or shop use could instead be deducted as supplies. Thread, backing and other supplies are in Expenses, not here.</p>
       ${Math.max(Math.abs(part3.checkBlanks), Math.abs(part3.checkTransfers)) >= 0.05 ? `<p class="${Math.max(Math.abs(part3.checkBlanks), Math.abs(part3.checkTransfers)) > 1 ? "warn" : "note"} books-off">The inventory records don't add up by ${[part3.checkBlanks ? `${$(part3.checkBlanks)} for blanks and finished stock` : "", part3.checkTransfers ? `${$(part3.checkTransfers)} for transfer sheets` : ""].filter(Boolean).join(" and ")}. An order keeps the cost it was made with, so a receipt entered, corrected or voided after its pieces were used leaves a difference (a few cents is rounding). Line 42 above is worked out from the purchases and the inventory left, so it already includes it. The table by month and the app's own reports show what the orders were costed at.</p>` : ""}
       ${part3.estimated ? `<p class="warn">${$(part3.estimated)} of cost is an estimate (orders made before stock was tracked). It's not in the inventory figures above; the app's cost-of-goods figure including it is ${$(part3.cogs)}.</p>` : ""}` : ""}
       ${groups.length ? `<h3>Inventory by group</h3>${table(["Group", "Beginning", "End"], groups.map(g => [esc(g.group), $(g.beginning), $(g.ending)]), { right: [1, 2] })}` : ""}
@@ -27747,7 +27827,7 @@ function taxPacketHtml_(data, sections, opts){
   if (on("decisions")) {
     const items = [
       ["How the business is set up", "With no partners or corporation, it's a sole proprietorship (or single-member LLC) reported on Schedule C."],
-      ["Cash or accrual accounting", "The first return sets the method. A small business with inventory can usually use cash and treat blanks as materials and supplies (§471(c))."],
+      ["Cash or accrual accounting", (method ? `This packet uses the ${methodName(method)} method (Global settings → Bookkeeping). ` : "") + "The first return sets the method. A small business with inventory can usually use cash and treat blanks as materials and supplies (§471(c)). Changing it later generally needs the IRS's consent (Form 3115)."],
       ["Start-up costs", "Costs before the first sale: up to $5,000 deducted, the rest spread over 15 years (§195). See the start-up list in this packet."],
       ["Equipment", "Deduct it all now (Section 179 or bonus depreciation) or depreciate it over several years. Small items may use the $2,500 de minimis election (a statement attached to the return)."],
       ["Vehicle", "Standard mileage rate or actual costs. Standard mileage generally has to be chosen the first year the vehicle is used for the business."],
@@ -27782,17 +27862,18 @@ function taxPacketHtml_(data, sections, opts){
   if (on("receivables")) {
     const r = extras.receivables;
     const cardRefunds = {};
-    for (const p of (books.ledger || [])) if (!p.status && p.method === "card" && (p.kind === "refund" || p.kind === "dispute")) cardRefunds[String(p.date).slice(0, 7)] = (cardRefunds[String(p.date).slice(0, 7)] || 0) + num(p.amount);
+    for (const p of (books.ledger || [])) if (!p.status && p.method === "card" && (p.kind === "refund" || p.kind === "dispute")) { const m = adminDay_(p.date).slice(0, 7); cardRefunds[m] = (cardRefunds[m] || 0) + num(p.amount); }
+    const cardOnVoided = sum((books.ledger || []).filter(p => p.status === "order void" && p.method === "card" && p.kind === "payment"), p => p.amount);
     const cardMonths = summary.filter(m => num(m.cardReceipts) || num(m.stripeFees) || cardRefunds[m.month]).map(m => [esc(mon(m.month)), $(m.cardReceipts), $(cardRefunds[m.month] || 0), $(m.stripeFees)]);
     if (cardMonths.length) cardMonths.push({ total: true, cells: ["Total", $(sum(summary, m => m.cardReceipts)), $(Object.values(cardRefunds).reduce((a, v) => a + v, 0)), $(sum(summary, m => m.stripeFees))] });
     out.push(`<section>${top("7. Money owed at the end date; 1099-K check")}
       ${missing("extras", "unpaid orders")}${missing("books", "card payment records")}
       <h3>Unpaid orders on ${esc(day(data.dateTo))}</h3>
-      <p class="note">Orders placed by the end date that still had a balance owing then. Under accrual these are already income; under cash they count when paid.</p>
+      <p class="note">Orders placed by the end date that still had a balance owing then. ${method === "cash" ? "On the cash method the balance isn't income yet: it counts when it's paid. Money never received is not a bad debt to deduct, because it was never income." : "On the accrual method an order here is already income if its sale counted by then, paid or not."}</p>
       ${table(["Ordered", "Order", "Customer", "Total", "Paid", "Owing"], r.map(o => [esc(day(o.date)), esc(o.orderId), esc(o.customer || o.shop), $(o.total), $(o.received), $(o.balance)])
         .concat(r.length ? [{ total: true, cells: ["", "", "Total", "", "", $(sum(r, o => o.balance))] }] : []), { right: [3, 4, 5], empty: "Nothing owing." })}
       <h3>Card payments (to check against the 1099-K)</h3>
-      <p class="note">The 1099-K shows card payments before refunds and fees. Test charges aren't included here.</p>
+      <p class="note">The 1099-K shows card payments before refunds and fees. Test charges aren't included here.${cardOnVoided ? ` Neither are card payments of ${$(cardOnVoided)} on orders voided later: a 1099-K counts them${method === "cash" ? ", and so does line 1" : ""}.` : ""}</p>
       ${table(["Month", "Card payments", "Card refunds", "Processing fees"], cardMonths, { right: [1, 2, 3], empty: "No card payments in this period." })}
     </section>`);
   }
@@ -27883,6 +27964,7 @@ async function renderTaxPacket(app){
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="admin-pass-submit" id="tpPrint" style="padding:6px 16px;font-size:13px;" disabled>Print / Save as PDF</button>
         ${desktopPdf ? `<button type="button" class="admin-btn" id="tpSave" disabled>Download PDF</button>` : ""}
+        <span id="tpMethod" style="font-size:13px;color:#555;"></span>
         <span id="tpStatus" role="status" style="font-size:13px;color:#555;">Loading…</span>
       </div>
       <iframe id="tpPreview" title="Tax packet preview" sandbox="" style="width:100%;height:900px;border:1px solid #ccc;border-radius:6px;margin-top:12px;background:#fff;"></iframe>
@@ -27903,6 +27985,8 @@ async function renderTaxPacket(app){
     if (mine !== seq) return;
     data = d;
     const failed = Object.keys(d.errors);
+    const a = (d.extras || {}).accounting;
+    document.getElementById("tpMethod").textContent = a ? `Accounting method: ${a.method === "cash" ? "Cash" : "Accrual"} (Settings → Global settings → Bookkeeping).` : "";
     status.textContent = failed.length ? "Some figures couldn't be loaded — the packet says which." : "";
     btns.forEach(b => b.disabled = false);
     draw();
@@ -27952,7 +28036,7 @@ async function renderBooks(app){
       <div id="periodsList" style="margin-bottom:28px;font-size:14px;color:var(--ink-soft);">Loading…</div>
 
       <h2 class="admin-h2 admin-h-flush">Accountant export</h2>
-      <p style="font-size:13px;color:#555;margin:0 0 10px;">CSV files for your accountant. Sales are by the date the order was placed; payments, refunds, fees and postage by the date the money moved. Void and test rows are included but marked, so everything reconciles to Stripe and the bank.</p>
+      <p style="font-size:13px;color:#555;margin:0 0 10px;">CSV files for your accountant. Sales are by the date the order was placed; payments, refunds, fees and postage by the date the money moved. The monthly summary's Schedule C lines 1 and 2 follow your tax accounting method (Global settings → Bookkeeping), and each file says which it is. Void and test rows are included but marked, so everything reconciles to Stripe and the bank.</p>
       <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;">
         <label style="font-size:12px;font-weight:600;">From<br><input type="date" id="expFrom" value="${y - 1}-01-01" style="${inp}"></label>
         <label style="font-size:12px;font-weight:600;">To<br><input type="date" id="expTo" value="${y - 1}-12-31" style="${inp}"></label>
@@ -28018,7 +28102,8 @@ async function renderBooks(app){
       ["toFinishedStock","Blanks decorated into finished stock (between groups)"],["transfersToFinishedStock","Transfer sheets pressed onto finished stock (between groups)"],["inventoryCorrections","Inventory count corrections"],["testCardCharges","Test card charges (on 1099-K)"],
       ["expensesDeductible","Expenses — deductible"],["capitalPurchases","Capital equipment purchases"],["useTax","Use tax due"],
       ["serviceIncome","Service income (line 1)"],["otherIncome","Other income (line 6)"],["interestIncome","Interest (Schedule B)"],
-      ["ownerContributions","Owner contributions"],["ownerDraws","Owner draws"]],
+      ["ownerContributions","Owner contributions"],["ownerDraws","Owner draws"],
+      ["scheduleCReceipts","Gross receipts by the tax accounting method (line 1, before service income)"],["scheduleCReturns","Returns by the tax accounting method (line 2)"],["taxMethod","Tax accounting method"]],
     sales: [["date","Date placed"],["orderId","Order"],["orgId","Org"],["customer","Customer"],["paymentMethod","Payment method"],["product","Product"],
       ["size","Size"],["qty","Qty"],["gross","Line total (incl. tax)"],["tax","Sales tax"],["net","Net"],["taxRate","Tax rate %"],["taxMode","Tax in price (inclusive) or added (exclusive)"],["taxExempt","Tax-exempt"],
       ["shipState","Ship-to state"],["cogs","COGS"],["cogsSource","COGS basis"],["cancelled","Cancelled"],["status","Status"]],
@@ -28037,6 +28122,10 @@ async function renderBooks(app){
       ["vendorChargedTax","Sales tax charged"],["useTax","Use tax due"],["paidFrom","Paid from"],
       ["receipt","Receipt on file"],["status","Status"]],
   };
+  // The accounting method of each row's own tax year, in every file the return is made from.
+  for (const k of ["sales", "ledger", "postage", "expenses", "income"]) COLUMNS[k].push(["taxMethod", "Tax accounting method"]);
+  const withMethod = (rows, t) => rows.map(r => { const y = r.month ? String(r.month).slice(0, 4) : String(adminDay_(r.date)).slice(0, 4), m = ((t || {}).years || {})[y] || (t || {}).method;
+    return { ...r, taxMethod: m === "cash" ? "Cash" : m ? "Accrual" : "" }; });
   let task = null, running = false;
   async function part() {
     if (running || !task) return;
@@ -28056,7 +28145,7 @@ async function renderBooks(app){
       do {
         const d = await post({ action:"getAccountantExport", dateFrom:from, dateTo:to, ...(paged ? {dataset:kind,cursor} : {}) });
         if (!status.isConnected) return;
-        rows.push(...(d[kind] || []));
+        rows.push(...withMethod(d[kind] || [], d.taxMethods));
         cursor = d.next;
         status.textContent = "Preparing " + kind + " · " + (task.count + rows.length) + " rows";
       } while (cursor && rows.length < 5000);

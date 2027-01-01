@@ -1397,6 +1397,7 @@ CREATE INDEX IF NOT EXISTS idx_prod_blank_link ON product_blank_links(orgId, pro
 CREATE INDEX IF NOT EXISTS idx_prod_blank_link_blank ON product_blank_links(blankId, blankColor, blankSize);   -- migrations/0112: which products use a blank
 CREATE INDEX IF NOT EXISTS idx_rts_org         ON ready_to_ship(orgId, productId);
 CREATE INDEX IF NOT EXISTS idx_items_from_stock ON order_items (orgId, productId, size, stockVariant) WHERE fromStock = 1;
+CREATE INDEX IF NOT EXISTS idx_items_cancelled_day ON order_items(cancelDate) WHERE cancelDate IS NOT NULL;   -- migrations/0157
 
 -- Default global settings
 INSERT OR IGNORE INTO global_settings (key, value)

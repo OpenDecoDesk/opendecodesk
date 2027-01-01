@@ -19641,7 +19641,7 @@ export async function getCashReport(db, dateFrom, dateTo) {
 //   brings its share of the tax still to come (beyond what the order comes to, the order's own share). A refund first
 //   gives back what is beyond the order, with its tax, then money of the order itself: its goods carry their share of
 //   the tax, shipping none, and giving everything back takes all of it. Each step goes by the lines as they were that
-//   day (one cancelled later still counted), so what happens in a later year doesn't change an earlier one: a line
+//   day (one cancelled on a later day still counted), so what happens in a later year doesn't change an earlier one: a line
 //   cancelled after it was paid for in part puts the tax right in the month it is cancelled. The one thing not kept is an
 //   edit (a price, a discount, shipping, a rush fee, an item added): the order is read as it is today.
 // Each order is walked from its first payment on, so two ranges side by side add up to the whole.
@@ -19649,22 +19649,25 @@ export async function getCashReport(db, dateFrom, dateTo) {
 const CASH_INCOME_KEYS_ = ["received", "salesTax", "giftCardPaid", "giftCardTax", "refunded", "refundTax", "giftCardRefunded", "giftCardTaxBack", "receipts", "returns", "giftCardsSold", "giftCardsGiven"];
 export async function getCashIncome(db, dateFrom, dateTo) {
   const tz = await termsZone_(db);
-  const inRange = (id) => `(${id} IN (SELECT orderId FROM order_payments WHERE kind IN ('payment', 'refund', 'dispute') AND receivedAt >= ? AND receivedAt <= ? AND voidedAt IS NULL)
-      OR ${id} IN (SELECT orderId FROM order_items WHERE cancelDate IS NOT NULL AND ((cancelDate >= ? AND cancelDate <= ?) OR (refundDate >= ? AND refundDate <= ?))))`;
-  const span = [dateFrom, dateTo, dateFrom, dateTo, dateFrom, dateTo];
+  // The orders with money moved, or a line cancelled, in the range: each by its own index (migrations/0157 for the lines),
+  // so a short range doesn't read the whole history. A database without it reads every line once instead.
+  const inRange = (id) => `${id} IN (SELECT orderId FROM order_payments WHERE kind IN ('payment', 'refund', 'dispute') AND receivedAt >= ? AND receivedAt <= ? AND voidedAt IS NULL
+      UNION SELECT orderId FROM order_items WHERE cancelDate >= ? AND cancelDate <= ?)`;
+  const span = [dateFrom, dateTo, dateFrom, dateTo];
   const read = (gc) => withTaxMode_((tm) => db.prepare(rushSql_(tm, `
     SELECT p.orderId, p.receivedAt, p.kind, p.amountCents, COALESCE(p.shippingCents, 0) AS refundShipCents, ${gc ? "p.giftCardId" : "NULL"} AS giftCardId,
            o.voidedAt AS orderVoidedAt, ${ORDER_AMOUNT_COLS_.replace("o.taxMode", tm + " AS taxMode")}
     FROM order_payments p JOIN orders o ON o.orderId = p.orderId
-    WHERE p.kind IN ('payment', 'refund', 'dispute') AND p.voidedAt IS NULL AND p.receivedAt <= ? AND +o.isTest = 0 AND ${inRange("p.orderId")}
+    WHERE +p.kind IN ('payment', 'refund', 'dispute') AND p.voidedAt IS NULL AND +p.receivedAt <= ? AND +o.isTest = 0 AND ${inRange("p.orderId")}   -- + : by order, not through every payment there ever was
     ORDER BY p.receivedAt, p.amountCents < 0, p.id`)).bind(dateTo, ...span).all());
   const [{ results: rows }, { results: off }] = await Promise.all([
     read(true).catch(e => { if (!noGiftCardsYet_(e)) throw e; return read(false); }),
-    db.prepare(`SELECT orderId, lineTotalCents, taxCents, cancelDate, refundDate FROM order_items WHERE cancelDate IS NOT NULL AND ${inRange("orderId")}`).bind(...span).all()]);
-  const byOrder = new Map(), cancelled = new Map(), months = {}, DAY = 86400000;
+    db.prepare(`SELECT orderId, lineTotalCents, taxCents, cancelDate FROM order_items WHERE cancelDate IS NOT NULL AND ${inRange("orderId")}`).bind(...span).all()]);
+  const byOrder = new Map(), cancelled = new Map(), months = {}, dayOf = (ms) => businessDayOf_(new Date(ms).toISOString(), tz);
   const push = (map, k, v) => (map.get(k) || map.set(k, []).get(k)).push(v);
   for (const r of rows) push(byOrder, r.orderId, r);
-  for (const l of off) { const at = [l.cancelDate, l.refundDate].map(d => Date.parse(d)).filter(Number.isFinite); push(cancelled, l.orderId, { ...l, at: at.length ? Math.min(...at) : -Infinity }); }
+  // By the day it was cancelled, never its refundDate: that can be noted later, with a day in a period that is over.
+  for (const l of off) { const at = Date.parse(l.cancelDate); push(cancelled, l.orderId, { ...l, at: Number.isFinite(at) ? at : -Infinity }); }
   const M = (iso) => { if (iso < dateFrom || iso > dateTo) return null;   // outside the range it only says where the order stood
     const m = monthOf(iso, tz); return (months[m] = months[m] || { month: m, ...Object.fromEntries(CASH_INCOME_KEYS_.map(k => [k, 0])) }); };
   const part = (tax, money, of) => (of > 0 ? Math.round(tax * money / of) : 0);
@@ -19677,6 +19680,9 @@ export async function getCashIncome(db, dateFrom, dateTo) {
       const a = withLines(lines.filter(l => l.at > at)), gone = a.owedCents <= 0 || voided <= at;
       return { owed: gone ? 0 : Math.max(0, a.owedCents - shipBack), ship: gone ? 0 : Math.max(0, a.shippingCents - shipBack), tax: gone ? 0 : a.taxCents, like: a.owedCents > 0 ? a : withLines(lines) };
     };
+    // A refund is often entered a little before the cancelling or voiding it is for, so it goes by the order as it stood at
+    // the end of its own business day. Never later: what happens the next day must not change a month or year that is over.
+    const dayEnd = (at) => { const day = dayOf(at); return Math.max(at, ...[...lines.map(l => l.at), voided].filter(x => x > at && Number.isFinite(x) && dayOf(x) === day)); };
     // Lines cancelled by `until`: money that now only pays for what is left carries that much tax.
     const cancels = (until) => {
       for (; next < lines.length && lines[next].at <= until; next++) {
@@ -19699,7 +19705,7 @@ export async function getCashIncome(db, dateFrom, dateTo) {
         t += x; heldTax += x; held += cents - made;
         if (m && gift) { m.giftCardPaid += cents; m.giftCardTax += t; } else if (m) { m.received += cents; m.salesTax += t; }
       } else {
-        const o = then(Date.parse(r.receivedAt) + DAY);   // often entered a little before the cancelling or voiding it is for
+        const o = then(dayEnd(Date.parse(r.receivedAt)));
         const has = Math.max(0, held), back = Math.min(cents, has), over = Math.max(0, has - o.owed), extra = Math.min(back, over), own = back - extra;
         const ship = Math.min(own, o.ship, Math.max(0, Number(r.refundShipCents) || 0));
         t = part(heldTax - o.tax, extra, over) + part(o.tax, own - ship, o.owed - o.ship);
@@ -19863,6 +19869,7 @@ export async function getAccountantExport(db, dateFrom, dateTo) {
   return {
     summary,
     taxMethods: methods,
+    ...(methods.method === "cash" ? { cashIncome: { months: cashIncome.months, total: cashIncome.total } } : {}),   // for the tax packet, which then needn't ask again
     postageLines: postageLines.rows().map(r => ({ ...r, amount: fromCents(r.amount) })),
     inventoryGroups,
     sales: lines.map(r => ({
@@ -24236,7 +24243,8 @@ export async function getSalesTaxReturn(db, dateFrom, dateTo) {
 //   receivables    orders placed by the end date that still had money owing at the end date
 //   exempt         tax-exempt sales in the range, by shop, with whether a certificate is on file
 //   accounting     the accounting method of the range's tax year (getTaxMethods)
-//   cash           income on the cash method (getCashIncome), when that is the method
+//   cash           income on the cash method (getCashIncome), when that is the method; left out with `cash: false` (the
+//                  packet has it from the accountant export, its cashIncome, for the same range)
 //   firstSaleDate  the first real (not test, not void) order ever — expenses before it may be start-up costs
 // The Shop rate's home office for the tax packet — only when its "Include in the tax packet" is ticked (else null): the
 // method, square footage and share, a year's amounts by line (the typed costs, and the packet range's shared home
@@ -24256,7 +24264,7 @@ async function taxPacketHomeOffice_(db, dateFrom, dateTo) {
     lines, scheduleCLine: "30", scheduleCLabel: scheduleCLineFor("30").label };
 }
 // dateFrom / dateTo are ISO times (the start and end of the days). Dollars out (homeOffice: cents).
-export async function getTaxPacketExtras(db, dateFrom, dateTo) {
+export async function getTaxPacketExtras(db, dateFrom, dateTo, { cash: withCash = true } = {}) {
   const settings = await getSalesTaxSettings(db), tz = await termsZone_(db), day = (t) => businessDayOf_(t, tz);   // the business's days
   const rate = Number(settings.rateBps) || 0;
   const useTaxOf = (cents) => Math.round(Math.max(0, cents) * rate / 10000);
@@ -24337,7 +24345,7 @@ export async function getTaxPacketExtras(db, dateFrom, dateTo) {
 
   const first = await db.prepare("SELECT MIN(placedAt) AS d FROM orders WHERE isTest = 0 AND voidedAt IS NULL").first();
   const homeOffice = await taxPacketHomeOffice_(db, dateFrom, dateTo), accounting = await getTaxMethods(db, dateFrom, dateTo);
-  const cash = accounting.method === "cash" ? await getCashIncome(db, dateFrom, dateTo) : null;
+  const cash = withCash && accounting.method === "cash" ? await getCashIncome(db, dateFrom, dateTo) : null;
   return { ...(homeOffice ? { homeOffice } : {}), accounting, ...(cash ? { cash } : {}), selfUsed, receivables, exempt, firstSaleDate: first && first.d ? String(first.d).slice(0, 10) : "",
     ratePct: rate / 100, jurisdiction: settings.jurisdiction || "" };
 }

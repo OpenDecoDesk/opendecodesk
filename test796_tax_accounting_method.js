@@ -87,7 +87,7 @@ const cents = (n) => Math.round(Number(n) * 100);
   is("paid, given back (a bounced check) and paid again in January", await both(async d => { await order(d, "A", dec, [tee(100)]); await pay(d, "A", 110, dec); await back(d, "A", 110, "2026-12-28T15:00:00.000Z"); await pay(d, "A", 110, jan); }), "100,0,0,0", "100,100,100,0");
   is("the price halved after it was paid, and the difference given back in January", await both(async d => { await order(d, "A", dec, [tee(100)]); await pay(d, "A", 110, dec); d._raw.exec("UPDATE order_items SET lineTotalCents = 5000, taxCents = 500, unitPriceCents = 5000"); await back(d, "A", 55, jan); }), "50,0,0,0", "100,0,0,50");
   cashIs("a taxed and an untaxed item, a refund in December, the untaxed one cancelled in January", await both(async d => { await order(d, "A", dec, [tee(100), tee(90, { taxable: false })]); await pay(d, "A", 200, dec); await back(d, "A", 20, "2026-12-28T15:00:00.000Z");
-    const id = d.q("SELECT id FROM order_items ORDER BY id DESC LIMIT 1")[0].id; await L.cancelLineItem(d, id); await L.setLineItemRefund(d, id, 90, jan); await back(d, "A", 90, jan); }), "190,19,0,89.18");
+    const id = d.q("SELECT id FROM order_items ORDER BY id DESC LIMIT 1")[0].id; await L.cancelLineItem(d, id); d.q("UPDATE order_items SET cancelDate = ? WHERE id = ?", jan, id); await L.setLineItemRefund(d, id, 90, jan); await back(d, "A", 90, jan); }), "190,19,0,89.18");
   cashIs("a gift card and a shirt on one order, all given back", await both(async d => { await order(d, "A", dec, [tee(100), { productId: "__giftcard__", name: "Gift card", type: "giftcard", size: "", qty: 1, unitPrice: 55 }]); await pay(d, "A", 165, dec); await back(d, "A", 165, jan); }), "155,0,0,155");
 
   // A line cancelled on a day of its own. The tax is put right that month; the year before stays as it was.
@@ -107,6 +107,69 @@ const cents = (n) => Math.round(Number(n) * 100);
   cashIs("half paid on an order with $60 of shipping, all of it given back, marked as shipping first", await both(async d => { await order(d, "A", dec, [tee(100)], { shippingCost: 60 }); await pay(d, "A", 85, dec); await back(d, "A", 85, jan, { shippingCents: 6000 }); }), "80,0,0,80");
   cashIs("the shipping given back, half the rest too, and that half paid again", await both(async d => { await order(d, "A", dec, [tee(100)], { shippingCost: 60 }); await pay(d, "A", 170, dec); await back(d, "A", 60, "2026-12-28T15:00:00.000Z", { shippingCents: 6000 }); await back(d, "A", 55, jan); await pay(d, "A", 55, feb); }), "160,60,50,50");
   cashIs("…and the order paid again after it was voided, and given back", await both(async d => { await order(d, "A", dec, [tee(100)]); await pay(d, "A", 55, dec); await back(d, "A", 55, dec); await L.voidOrder(d, "A", "x"); d._raw.exec(`UPDATE orders SET voidedAt = '${jan}'`); await pay(d, "A", 110, feb); await back(d, "A", 110, feb); }), "50,50,100,100");
+
+  console.log("=== What happens in a later period leaves the one before as it was ===");
+  {
+    const IT = ["line1", "line2", "salesTax", "refundTax"];
+    // A $100 taxed and a $90 untaxed shirt, $200 paid and $20 given back at 10 pm on the last day; `later` is what happens after
+    // that. [the first period before it, after it, the second period], and whether the two add up to both at once.
+    const across = async (last, later, { placed = dec, from, next, end }, shippingCost = 0) => {
+      const d = await shop(); await order(d, "A", placed, [tee(100), tee(90, { taxable: false })], { shippingCost }); await pay(d, "A", 200 + shippingCost, placed); await back(d, "A", 20, last);
+      const edge = new Date(Date.parse(next) - 1).toISOString();
+      const of = async (a, b) => { const t = (await L.getCashIncome(d, a, b)).total; return [t.receipts, t.returns, t.salesTax, t.refundTax].map(cents); };
+      const before = await of(from, edge); await later(d);
+      const after = await of(from, edge), second = await of(next, end), all = await of(from, end);
+      return { before: before.join(), after: after.join(), second: second.join(), adds: IT.every((_, i) => after[i] + second[i] === all[i]) };
+    };
+    const cancelUntaxed = (at) => (d) => cancelLast(d, at), cancelLast = async (d, at) => { const id = d.q("SELECT max(id) AS id FROM order_items")[0].id; await L.cancelLineItem(d, id); d.q("UPDATE order_items SET cancelDate = ? WHERE id = ?", at, id); };
+    const voidAt = (at) => async (d) => { await L.voidOrder(d, "A", "x"); d.q("UPDATE orders SET voidedAt = ?", at); };
+    const year = { from: "2026-12-01T05:00:00.000Z", next: "2027-01-01T05:00:00.000Z", end: "2027-02-01T04:59:59.999Z" };
+    const month = { placed: nov, from: "2026-11-01T04:00:00.000Z", next: "2026-12-01T05:00:00.000Z", end: "2027-01-01T04:59:59.999Z" };
+    const steady = (name, r, first, second) => ok(`${name}` + (r.before === first && r.after === first && r.second === second && r.adds ? "" : ` (got ${JSON.stringify(r)})`), r.before === first && r.after === first && r.second === second && r.adds);
+    const DEC31 = "2027-01-01T03:00:00.000Z", NOV30 = "2026-12-01T03:00:00.000Z";
+    steady("an item cancelled at 9 am on January 1: December stays $190 and $19", await across(DEC31, cancelUntaxed("2027-01-01T14:00:00.000Z"), year), "19000,1900,1000,100", "0,0,0,0");
+    steady("…at midnight exactly", await across(DEC31, cancelUntaxed("2027-01-01T05:00:00.000Z"), year), "19000,1900,1000,100", "0,0,0,0");
+    steady("…and its refund noted on January 1, cancelled weeks later", await across(DEC31, async d => { await cancelLast(d, "2027-01-20T15:00:00.000Z"); d.q("UPDATE order_items SET refundDate = '2027-01-01T14:00:00.000Z', refundCents = 9000 WHERE cancelDate IS NOT NULL"); }, year), "19000,1900,1000,100", "0,0,0,0");
+    steady("…with the $90 given back that day too: the tax is put right in January", await across(DEC31, async d => { await cancelUntaxed("2027-01-01T14:00:00.000Z")(d); await back(d, "A", 90, "2027-01-01T15:00:00.000Z"); }, year), "19000,1900,1000,100", "0,8918,0,82");
+    steady("the order, with $60 of shipping, voided at 9 am on January 1", await across(DEC31, voidAt("2027-01-01T14:00:00.000Z"), year, 60), "25000,1900,1000,100", "0,0,0,0");
+    steady("the same at the end of a month: cancelled", await across(NOV30, cancelUntaxed("2026-12-01T14:00:00.000Z"), month), "19000,1900,1000,100", "0,0,0,0");
+    steady("…and voided", await across(NOV30, voidAt("2026-12-01T14:00:00.000Z"), month, 60), "25000,1900,1000,100", "0,0,0,0");
+    {   // A card refund of December 31, and the line's own note of it made in January with that day's date: the note moves no money.
+      const noted = async (give, paid) => { const d = await shop(), call = caller(d); await order(d, "A", dec, [tee(100), tee(90, { taxable: false })]); await pay(d, "A", paid, dec, { method: "card" }); if (give) await back(d, "A", give, "2026-12-31T17:00:00.000Z", { method: "card" });
+        const id = d.q("SELECT max(id) AS id FROM order_items")[0].id, of = async () => JSON.stringify(await L.getCashIncome(d, year.from, "2027-01-01T04:59:59.999Z")), was = await of();
+        await cancelUntaxed("2027-01-04T15:00:00.000Z")(d); const mid = await of();
+        const r = await call({ action: "setLineItemRefund", org: "shop", sheetRow: id, refundAmount: give, method: "card", at: "2026-12-31T17:00:00.000Z" });
+        return r.status === 200 && /^2026-12-31/.test(d.q("SELECT refundDate FROM order_items WHERE id = ?", id)[0].refundDate) && was === mid && was === await of(); };
+      ok("an item cancelled in January with its refund noted as December 31: December stays as it was", await noted(90, 200) && await noted(0, 110));
+    }
+    // The same evening it does go with the refund: $20 of the untaxed item's own money, so no tax in it.
+    const sameDay = async (later, ship) => { const r = await across("2027-01-01T01:00:00.000Z", later, year, ship); return r.after + (r.adds ? "" : " doesn't add up"); };
+    ok("a refund at 8 pm for an item cancelled at 11 pm that day goes with it, as one cancelled just before does", await sameDay(cancelUntaxed("2027-01-01T04:00:00.000Z")) === "19000,2000,1000,0" && await sameDay(cancelUntaxed("2027-01-01T00:59:00.000Z")) === "19000,2000,1000,0");
+    ok("…and one for an order voided at 11 pm, as one voided just before", await sameDay(voidAt("2027-01-01T04:00:00.000Z"), 60) === "25000,1923,1000,77" && await sameDay(voidAt("2027-01-01T00:59:00.000Z"), 60) === "25000,1923,1000,77");
+    // A discounted order: the discount's share of the tax doesn't move either.
+    const d = await shop(); await order(d, "A", dec, [tee(100), tee(100, { taxable: false })]); await L.setOrderDiscount(d, "A", 20, "x"); await pay(d, "A", 189, dec);
+    const was = JSON.stringify(await L.getCashIncome(d, year.from, "2027-01-01T04:59:59.999Z")); await cancelLast(d, "2027-01-01T14:00:00.000Z");
+    ok("with a discount on the order, an item cancelled in January leaves December as it was", was === JSON.stringify(await L.getCashIncome(d, year.from, "2027-01-01T04:59:59.999Z")));
+  }
+
+  console.log("=== What the cash figures read ===");
+  {
+    const d = await shop(), seen = new Map(), call = caller(d), watch = new Proxy(d, { get(t, k) { if (k === "prepare") return (sql) => { if (/UNION SELECT orderId FROM order_items/.test(sql)) seen.set(sql, (seen.get(sql) || 0) + 1); return t.prepare(sql); }; const v = t[k]; return typeof v === "function" ? v.bind(t) : v; } });
+    await order(d, "A", dec, [tee(100), tee(90, { taxable: false })]); await pay(d, "A", 200, dec);
+    await cancelOn(d, 1, jan); d.q("UPDATE order_items SET refundDate = ? WHERE cancelDate IS NOT NULL", feb); await back(d, "A", 90, feb);
+    const range = ["2027-01-01T05:00:00.000Z", "2027-03-01T04:59:59.999Z"], got = JSON.stringify(await L.getCashIncome(watch, ...range));
+    const plans = [...seen.keys()].map(sql => d.q("EXPLAIN QUERY PLAN " + sql, ...Array((sql.match(/\?/g) || []).length).fill("2027-01-01")).map(x => x.detail).join("\n"));
+    ok("a range is read by index: no pass over every line or payment", plans.length === 2 && plans.every(p => !/SCAN (order_items|order_payments|orders|p|o)\b/.test(p) && /idx_items_cancelled_day/.test(p)) && !plans.some(p => /SEARCH p USING INDEX idx_payments_(kind_)?received/.test(p)));
+    d._raw.exec("DROP INDEX idx_items_cancelled_day;");
+    ok("a database without that index yet has the same figures", got === JSON.stringify(await L.getCashIncome(d, ...range)) && /"returns":/.test(got));
+    // One packet works the figures out once: the export has them, so the lists leave them out when asked to.
+    await set(call, "cash");
+    const ask = (action, more) => call({ action, dateFrom: "2027-01-01", dateTo: "2027-02-28", ...more }).then(x => x.body);
+    const books = await ask("getAccountantExport"), full = await ask("getTaxPacketExtras"), lean = await ask("getTaxPacketExtras", { cash: false });
+    ok("the export has the cash figures the lists have, and the lists leave them out only when asked", books.cashIncome && JSON.stringify(books.cashIncome) === JSON.stringify(full.cash) && full.cash && !("cash" in lean) && lean.accounting.method === "cash");
+    await set(call, "accrual");
+    ok("…and on Accrual neither has them", !("cashIncome" in await ask("getAccountantExport")) && !("cash" in await ask("getTaxPacketExtras")));
+  }
 
   console.log("=== Gift cards: on the cash method the money counts when the card is sold ===");
   const gift = (amount) => ({ productId: "__giftcard__", name: "Gift card", type: "giftcard", size: "", qty: 1, unitPrice: amount });
@@ -264,6 +327,7 @@ const cents = (n) => Math.round(Number(n) * 100);
     await new Promise(res => setTimeout(res, 150));
     await w.loadAdminScript();
     w.eval('adminKey = "cookie"');
+    w.setAdminTimeZone_("America/New_York");   // as signing in does: the shop's zone, not this computer's
     return w;
   };
   const w = await page(call), gw = await page(gcall);
@@ -276,6 +340,22 @@ const cents = (n) => Math.round(Number(n) * 100);
     return { line1: of(/^1Gross receipts/), line2: of(/^2Returns/), cover: of(/^Gross receipts \(Schedule C line 1\)/), text: doc.body.textContent.replace(/\s+/g, " ") }; };
   const p26 = await rowsOf(w, "2026-01-01", "2026-12-31");
   ok("…with line 1, and the cover, as the money received less its tax", p26.line1 === "$50.00" && p26.cover === "$50.00" && p26.line2 === "$0.00");
+  {
+    const asked = [], real = w.hoopApi_; let down = false;
+    w.hoopApi_ = (b) => { asked.push(b); return down && b.action === "getAccountantExport" ? Promise.reject(new Error("down")) : real(b); };
+    const d = await w.loadTaxPacket_("2026-01-01", "2026-12-31"), lists = () => asked.filter(b => b.action === "getTaxPacketExtras").map(b => String(b.cash)).join();
+    ok("the packet takes the cash figures from the export instead of having them worked out twice", lists() === "false" && d.extras.cash.total.receipts === 50);
+    asked.length = 0; down = true;
+    const e = await w.loadTaxPacket_("2026-01-01", "2026-12-31");
+    ok("…and asks for them with the lists when the export doesn't load", lists() === "false,true" && e.extras.cash.total.receipts === 50 && Object.keys(e.errors).join() === "books");
+    asked.length = 0; down = false; w.eval('adminPerms = { "reports.taxpacket": "read" }');
+    const f = await w.loadTaxPacket_("2026-01-01", "2026-12-31");
+    ok("…or straight away for a role that can't open the export", lists() === "undefined" && f.extras.cash.total.receipts === 50);
+    w.eval("adminPerms = null"); w.hoopApi_ = (b) => b.action === "getAccountantExport" || b.cash === true ? Promise.reject(new Error("down")) : real(b);
+    const n = await w.loadTaxPacket_("2026-01-01", "2026-12-31"), txt = new JSDOM(w.taxPacketHtml_(n, ALL, {})).window.document.body.textContent.replace(/\s+/g, " ");
+    ok("…and when neither answers, lines 1 and 2 say so instead of $0.00", n.errors.cashIncome === "down" && /The money received couldn't be loaded: down/.test(txt) && (txt.match(/less the sales tax in (it|them)[^$]*?not loaded/g) || []).length === 2 && !/How line 1 was worked out/.test(txt));
+    w.hoopApi_ = real;
+  }
   ok("…and says what the records can't tell", /not tax advice/.test(t) && /doesn.t keep the date of a bill apart from the date it was paid/.test(t) && /Cost of goods sold stays on the inventory records/.test(t));
   await set(call, "accrual");
   const ta = await packet(w, "2026-01-01", "2026-12-31");

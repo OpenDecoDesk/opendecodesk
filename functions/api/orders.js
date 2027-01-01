@@ -3800,7 +3800,7 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "error", message: "The dates must be like 2026-12-31." }, 400);
     }
     const { fromIso, toIso } = await businessRange_(env.DB, dateFrom, dateTo);
-    const data = await getTaxPacketExtras(env.DB, fromIso, toIso);
+    const data = await getTaxPacketExtras(env.DB, fromIso, toIso, { cash: body.cash !== false });
     audit({ orgId: null, orderId: null, action: "report.tax_packet", detail: { dateFrom, dateTo } });
     return jsonResponse({ status: "ok", dateFrom, dateTo, ...data });
   }

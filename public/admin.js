@@ -27517,12 +27517,19 @@ async function loadTaxPacket_(dateFrom, dateTo){
     cash: { action: "getRevenueReport", basis: "cash", ...range },
     inventory: { action: "getInventoryReport", ...range },
     books: { action: "getAccountantExport", ...range },
-    extras: { action: "getTaxPacketExtras", ...range },
+    // Income on the cash method comes with the accountant export, so the lists leave it out for a role that has both.
+    extras: { action: "getTaxPacketExtras", ...range, ...(adminCan_("reports.books") ? { cash: false } : {}) },
   };
   const keys = Object.keys(calls);
   const settled = await Promise.allSettled(keys.map(k => hoopApi_(calls[k])));
   const data = { dateFrom, dateTo, errors: {} };
   settled.forEach((r, i) => { if (r.status === "fulfilled") data[keys[i]] = r.value; else data.errors[keys[i]] = (r.reason && r.reason.message) || "Couldn't load"; });
+  const x = data.extras;
+  if (x && (x.accounting || {}).method === "cash" && !x.cash) {
+    x.cash = (data.books || {}).cashIncome;
+    // The export didn't load: the figures are asked for with the lists, as before.
+    if (!x.cash) try { x.cash = (await hoopApi_({ ...calls.extras, cash: true })).cash; } catch (e) { data.errors.cashIncome = (e && e.message) || "Couldn't load"; }
+  }
   return data;
 }
 
@@ -27600,6 +27607,7 @@ function taxPacketHtml_(data, sections, opts){
   const refundedNotInSales = Math.max(0, num(num(taxTotals.refunded) - num(taxTotals.taxRefunded) - accrual2));
   const line1 = method === "cash" ? num(cashT.receipts) : accrual1, line2 = method === "cash" ? num(cashT.returns) : accrual2;
   const incomeLoaded = method === "cash" ? !!extras.cash : method === "accrual" && !!data.revenue;
+  const income = (v) => incomeLoaded ? $(v) : "<b>not loaded</b>";
   const saleDateWord = (data.revenue && data.revenue.saleDate) === "placed" ? "the date it was ordered" : "the date it shipped";
   const otherIncome = books.income || [];
   const incomeOn = (re) => sum(otherIncome.filter(i => re.test(String(i.type))), i => i.amount);
@@ -27757,13 +27765,13 @@ function taxPacketHtml_(data, sections, opts){
       ${missing("books", "other-income figures")}
       <h3>Proposed Schedule C income lines (cash method)</h3>
       ${table(["Line", "", "Amount"], [
-        ["1", `Gross receipts: money received from customers in the period, each payment on the day it was received, less the sales tax in it ${proposed}`, $(line1)],
+        ["1", `Gross receipts: money received from customers in the period, each payment on the day it was received, less the sales tax in it ${proposed}`, income(line1)],
         ...otherLines,
-        ["2", `Returns and allowances: refunds paid in the period, less the sales tax in them ${proposed}`, $(line2)],
+        ["2", `Returns and allowances: refunds paid in the period, less the sales tax in them ${proposed}`, income(line2)],
         ["6", "Other business income", $(line6)],
       ], { right: [2] })}
       ${interestNote}
-      <h3>How line 1 was worked out</h3>
+      ${!incomeLoaded ? `<p class="warn">The money received couldn't be loaded: ${esc(data.errors.cashIncome || "not available")}. Lines 1 and 2 are missing. Load the packet again.</p>` : `<h3>How line 1 was worked out</h3>
       ${table(["", "Amount"], [["Received from customers", $(cashT.received)], ["Less: sales tax in those payments", $(-num(cashT.salesTax))],
         ...(num(cashT.giftCardTax) ? [["Less: sales tax on orders paid with gift cards", $(-num(cashT.giftCardTax))]] : []),
         ...(num(cashT.giftCardTaxBack) ? [["Add back: sales tax on refunds put on gift cards", $(cashT.giftCardTaxBack)]] : []),
@@ -27772,7 +27780,7 @@ function taxPacketHtml_(data, sections, opts){
       ${num(cashT.giftCardsSold) ? `<p class="note">Gift cards sold in the period: ${$(cashT.giftCardsSold)}. The money is in line 1 now; spending the card later adds no income.</p>` : ""}
       ${num(cashT.giftCardsGiven) ? `<p class="note">Gift cards staff issued in the period: ${$(cashT.giftCardsGiven)}. They have no payment on record, so they aren't in line 1. If any were sold for money, add that money to line 1.</p>` : ""}
       <h3>By month (by the date the money moved)</h3>
-      ${table(["Month", "Received", "Sales tax in it", "Line 1", "Refunds paid", "Line 2"], (cashIn.months || []).map(m => [esc(mon(m.month)), $(m.received), $(num(m.salesTax) + num(m.giftCardTax) - num(m.giftCardTaxBack)), $(m.receipts), $(m.refunded), $(m.returns)]), { right: [1, 2, 3, 4, 5] })}
+      ${table(["Month", "Received", "Sales tax in it", "Line 1", "Refunds paid", "Line 2"], (cashIn.months || []).map(m => [esc(mon(m.month)), $(m.received), $(num(m.salesTax) + num(m.giftCardTax) - num(m.giftCardTaxBack)), $(m.receipts), $(m.refunded), $(m.returns)]), { right: [1, 2, 3, 4, 5] })}`}
       <h3>Accrual view: what was earned in the period, for comparison</h3>
       ${data.revenue && data.tax ? table(["", "Amount"], [[`Sold in the period, before sales tax, each order counted on ${saleDateWord}`, $(accrual1)], ["Refunds of that money, less sales tax", $(accrual2)]], { right: [1] }) : missing("revenue", "revenue report") + missing("tax", "sales figures")}
       <p class="note">The difference is mostly unpaid invoices, deposits, gift cards and timing.</p>

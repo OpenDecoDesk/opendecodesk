@@ -67,7 +67,9 @@ It decides only what the packet and the accountant's monthly summary put on Sche
 
 Dates are your days in the business time zone (Global settings → Region): a payment at 10 pm on December 31 is that
 year's. An order that is paid for, or paid and given back, comes to the same income on both methods in the end. Only the
-year differs. (An order never paid, or paid with a card the shop gave away, is income on the accrual method only.)
+year differs. (An order never paid, or paid with a card the shop gave away, is income on the accrual method only. Some
+orders with several refunds, or a refund and then a cancelled item, end a little apart: the two methods share the sales
+tax over shipping and a discount differently.)
 
 **What the records can't tell:**
 
@@ -76,9 +78,12 @@ year differs. (An order never paid, or paid with a card the shop gave away, is i
 - Cost of goods sold stays on the inventory records on the cash method too. Some small businesses may deduct blanks
   sooner (§471(c)). The packet doesn't work that out. Ask your accountant.
 - Sales tax inside a payment is its share of the order's tax. A line cancelled later still counts until the day it is
-  cancelled; any difference in the tax is put right in that month. An edit isn't dated (a price, a quantity, a discount,
-  shipping, a rush fee, or an item added later): the order is read as it is today, so such an edit can move the tax part of
-  an earlier payment. Closing the month the order is in stops those edits.
+  cancelled; any difference in the tax is put right in that month. A refund goes with a line cancelled, or an order
+  voided, by the end of the same business day. One cancelled the next day is the next day's, so a cancellation on
+  January 1 never changes December, whatever date its refund is noted with. An edit isn't dated (a price, a quantity,
+  a discount, shipping, a rush fee, an item added later, or a large order discount worked out again when an item is
+  taken off): the order is read as it is today, so such an edit can move the tax part of an earlier payment. Closing
+  the month the order is in stops those edits.
 - Card payments on an order voided later are in line 1 on the cash method (and the refund in line 2). The 1099-K table
   leaves them out and says how much they were.
 - A check counts on the day entered for its payment. If you had it in hand in December, enter that day.

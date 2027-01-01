@@ -191,6 +191,14 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   press("S", "writeoff"); await wait(() => $("scwOk")); $("scwOk").click(); await wait(() => w2.there);
   nw = lists(); w2.go(); await idle(nw);
   ok("a write-off recorded but never answered: the page finds it, so it can't be written off twice", qty("S") === 0 && diff("S") === "0" && !row("S").querySelector('[data-sc-act="writeoff"]'));
+  // It never got there, and somebody else took as many.
+  type("M", 24); await correct("M"); type("M", 20);
+  const w4 = hold("writeOffBlanks", "down");
+  press("M", "writeoff"); await wait(() => $("scwOk")); $("scwOk").click(); await wait(() => w4.there);
+  type("M", 22);
+  await act({ action: "writeOffBlanks", blankId: cap, color: "Navy", size: "M", qty: 4, note: "Lost", reason: "lost" });
+  nw = lists(); w4.go(); await idle(nw);
+  ok("a write-off that never arrived, and as many gone for another reason: the count typed since isn't offered against what is left", qty("M") === 20 && /You typed 22 when there were 24 in the system\. It's 20 now: count this one again/.test(text("M")) && !/were written off\./.test(text("M")) && !row("M").querySelector('[data-sc-act="correct"]'));
   // A write-off goes through whatever the stock was: one that somebody else changed just before isn't settled by it.
   type("M", 24); await correct("M"); type("M", 20);
   const w0 = hold("writeOffBlanks", "slow");
@@ -364,8 +372,10 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   w.fetch = real; await fsPress();
   ok("…nor once the list is read again", (await fsPress()) === "" && shelf() === 23 && /You typed 18 when there were 21/.test(fsRow()));
   // Typed against another number, and the box shows the stock by now: it goes on showing it.
-  await db.setFinishedCount(d1, { orgId: "club", productId: "p3", size: "", quantity: 30 }); d.querySelector("#fsBody .fsMakeQty").focus();
+  d.querySelector("#fsBody .fsMakeQty").focus(); fsType(".fsMakeQty", 1); d.querySelector("#fsBody .fsMake").click(); await wait(() => shelf() === 24); await settled();
+  await db.setFinishedCount(d1, { orgId: "club", productId: "p3", size: "", quantity: 30 });
   noList(); fsType(".fsMakeQty", 1); d.querySelector("#fsBody .fsMake").click(); await wait(() => shelf() === 31); await settled();
+  ok("a row to be counted again, and the list can't be read after a save: its box shows the new number too", shown() === "25,25|25|25" && /You typed 18 when there were 21\. It's 25 now/.test(fsRow()));
   w.fetch = real; await fsPress();
   ok("a row to be counted again never shows a number that was neither typed nor in stock", fs1().value === "31" && /You typed 18 when there were 21\. It's 31 now/.test(fsRow()));
   fsType(".fsCount", ""); await fsShut();

@@ -283,6 +283,37 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("…Correct all again does the rest, and leaves that one to be counted", zq(3) === 13 && zq(110) === 8 && zq(129) === 8 && /count this one again/.test(zk(3).textContent));
   await shut();
 
+  console.log("=== Count stock: an entry voided in History ===");
+  const hat = await blank("Delta cap", ["S"], 10), hk = `${hat}|Navy|S`;
+  const hr = () => [...d.querySelectorAll("#scTable tr[data-sc]")].find(t => t.dataset.sc === hk), hb = () => hr().querySelector(".sc-count"), ht = (v) => { hb().value = String(v); fire(hb(), "input"); };
+  const hsee = () => [hr().querySelector(".sc-sys") ? hr().querySelector(".sc-sys").textContent : hr().children[1].textContent, hr().querySelector(".sc-diff").textContent].join();
+  const top = () => [...d.querySelectorAll(".admin-modal")].pop();
+  const plus2 = async () => { await act({ action: "countBlankStock", rows: [{ blankId: hat, color: "Navy", size: "S", counted: qty("S", hat) + 2, onHand: qty("S", hat) }] }); return d1.q("SELECT id FROM inventory_movements WHERE blankId = ? AND kind = 'adjust' ORDER BY id DESC", hat)[0].id; };
+  const history = async (id) => { hr().querySelector('[data-sc-act="history"]').click(); await wait(() => d.querySelector(`[data-mid="${id}"]`)); await settled(); };
+  const away = async () => { top().querySelector("[data-modal-close]").click(); await settled(); };
+  let e1 = await plus2();
+  await open(); ht(7); await history(e1);
+  w.fetch = async (url, init) => init && /"getBlanks"/.test(init.body) ? offline() : real(url, init);
+  d.querySelector(`[data-mid="${e1}"]`).click(); await settled(); await away();
+  ok("voided in History, and the list can't be read again: the row shows the 10 there are, and the 7 is a difference of −3 from it", qty("S", hat) === 10 && hsee() === "10,−3" && hb().value === "7" && !/count this one again/.test(hr().textContent));
+  w.fetch = real;
+  await shut(); e1 = await plus2();
+  await open(); await history(e1);
+  const late = hold("voidInventoryMovement", "late");
+  d.querySelector(`[data-mid="${e1}"]`).click(); await wait(() => late.there); await settled(1);
+  top().querySelector("[data-modal-close]").click(); await settled(1);
+  ht(7);
+  ok("the void recorded, its answer on the way, and the list read with it: 7 is typed against the 10", hsee() === "10,−3");
+  late.go(); await settled();
+  ok("…the answer comes, and the 7 still stands against the 10", hsee() === "10,−3" && hb().value === "7" && !/count this one again/.test(hr().textContent));
+  await act({ action: "writeOffBlanks", blankId: hat, color: "Navy", size: "S", qty: 2, note: "Lost", reason: "lost" });
+  await history(e1); await away(); while (d.querySelectorAll(".admin-modal").length > 1) await away();
+  ok("…somebody takes 2: the 7 has to be typed again, and there is no button for it", qty("S", hat) === 8 && /You typed 7 when there were 10 in the system\. It's 8 now: count this one again/.test(hr().textContent) && !hr().querySelector('[data-sc-act="correct"]'));
+  await act({ action: "receiveBlanks", blankId: hat, lines: [{ color: "Navy", size: "S", qty: 2, unitCost: 4 }] });
+  await history(e1); await away(); while (d.querySelectorAll(".admin-modal").length > 1) await away();
+  ok("…also when it is 10 again", /The stock changed after you typed 7\. It's 10 now: count this one again/.test(hr().textContent) && !hr().querySelector('[data-sc-act="correct"]'));
+  await shut();
+
   console.log("=== Count stock: transfers ===");
   const crest = String(await db.createTransfer(d1, { name: "Crest" }));
   await db.receiveTransferSheet(d1, { rows: [{ transferId: Number(crest), count: 10, pctOfSheet: 100 }], totalCents: 1000, receivedAt: "2026-11-02" });
@@ -297,6 +328,38 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   await correct(crest);
   ok("…saved once each", tq() === 8 && d1.q("SELECT qtyDelta q FROM transfer_movements WHERE kind = 'adjust' AND transferId = ? ORDER BY id", Number(crest)).map(r => r.q).join() === "-6,5,-1");
   await shut();
+  // Every change the window leads to, from its own button: the count typed before it stands, against the new number.
+  const own = async (name, kind, get, now, run) => {
+    const before = now();
+    await open(kind);
+    get().querySelector(".sc-count").value = "5"; fire(get().querySelector(".sc-count"), "input");
+    await run(); await settled();
+    while (d.querySelectorAll(".admin-modal").length > 1) await away();
+    const sys = now();
+    ok(`${name}: the 5 typed before it stands`, sys !== before && sys > 5 && get().children[1].textContent === String(sys) && get().querySelector(".sc-diff").textContent === `−${sys - 5}` && !/count this one again/.test(get().textContent));
+    await shut();
+  };
+  const go1 = async (row, act1, sel) => { row().querySelector(`[data-sc-act="${act1}"]`).click(); await wait(() => d.querySelector(sel)); await settled(); d.querySelector(sel).click(); };
+  const undo = `[data-admin-action="restoreBlankMovement_"][data-mid="${e1}"]`;
+  await own("a void undone", "blanks", hr, () => qty("S", hat), () => go1(hr, "history", undo));
+  // Past orders, with made-up lines: the answers are this test's, the stock they take is real.
+  const answers = (to) => { w.fetch = async (url, init) => { const q = init && JSON.parse(init.body), f = q && to[q.action]; return f ? { ok: true, status: 200, json: async () => f(q) } : real(url, init); }; };
+  const lineOf = { itemId: 901, orgId: "club", orgName: "Club", orderId: "S-9", customerName: "Sam Sample", name: "Cap", size: "", qty: 2, useDate: "2026-11-03", source: "order" };
+  answers({ previewBlankCatchUp: async () => ({ status: "ok", shortLines: 0, lines: [{ ...lineOf, blankId: hat, blankColor: "Navy", blankSize: "S", blankName: "Delta cap", unitCost: 4, cost: 8 }] }),
+    applyBlankCatchUp: async () => { await db.writeOffBlanks(d1, { blankId: hat, color: "Navy", size: "S", qty: 2, note: "x", reason: "lost" }); return { status: "ok", applied: 1, totalUnits: 2, total: 8 }; } });
+  await own("blanks used for past orders", "blanks", hr, () => qty("S", hat), () => go1(hr, "past", "#cuApply"));
+  answers({ previewTransferCatchUp: async () => ({ status: "ok", lines: [{ ...lineOf, uses: [{ transferId: Number(crest), name: "Crest", qty: 2, unitCost: 1 }] }] }),
+    applyTransferCatchUp: async () => { await db.writeOffTransfers(d1, { transferId: Number(crest), qty: 2, note: "x" }); return { status: "ok", applied: 1, totalUnits: 2, total: 2, unitsBy: { [crest]: 2 } }; } });
+  await own("transfers used for past orders", "transfers", () => row(crest), tq, () => go1(() => row(crest), "past", "#tcuApply"));
+  w.fetch = real;
+  const page = d.createElement("div"); d.body.appendChild(page); await w.renderTransfers(page); await settled();
+  await db.receiveTransferSheet(d1, { rows: [{ transferId: Number(crest), count: 4, pctOfSheet: 100 }], totalCents: 400, receivedAt: "2026-11-02" });
+  const sheet = d1.q("SELECT id FROM transfer_movements WHERE kind = 'writeoff' AND transferId = ? ORDER BY id DESC", Number(crest))[0].id;
+  answer((t) => { asked = t; return /Void this/.test(t) ? "Entered twice" : true; });
+  await own("a transfer's entry voided", "transfers", () => row(crest), tq, () => go1(() => row(crest), "history", `[data-admin-action="transferVoid_"][data-mid="${sheet}"]`));
+  await own("…and the void undone", "transfers", () => row(crest), tq, () => go1(() => row(crest), "history", `[data-admin-action="transferRestore_"][data-mid="${sheet}"]`));
+  answer((t) => { asked = t; return true; });
+  page.remove();
 
   console.log("=== Finished stock ===");
   await db.setFinishedCount(d1, { orgId: "club", productId: "p3", size: "", quantity: 10 });
@@ -378,6 +441,15 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("a row to be counted again, and the list can't be read after a save: its box shows the new number too", shown() === "25,25|25|25" && /You typed 18 when there were 21\. It's 25 now/.test(fsRow()));
   w.fetch = real; await fsPress();
   ok("a row to be counted again never shows a number that was neither typed nor in stock", fs1().value === "31" && /You typed 18 when there were 21\. It's 31 now/.test(fsRow()));
+  fsType(".fsCount", ""); await fsShut();
+  // Typed, other stock takes some, and pieces made bring the old number back.
+  await fsOpen(13);
+  fsType(".fsCount", 9); await db.setFinishedCount(d1, { orgId: "club", productId: "p3", size: "", quantity: 10 });
+  ok("the stock changed under a count: refused, and to be typed again", (await fsPress()) === "13>9" && shelf() === 10 && /You typed 9 when there were 13\. It's 10 now/.test(fsRow()));
+  noList(); fsType(".fsMakeQty", 3); d.querySelector("#fsBody .fsMake").click(); await wait(() => shelf() === 13); await settled();
+  ok("…also when pieces made bring it back to the number it was typed against", /The stock changed after you typed 9\. It's 13 now: count this one again/.test(fsRow()) && shown().startsWith("13,13|13|"));
+  w.fetch = real; await fsPress();
+  ok("…and the button alone goes on refusing it", (await fsPress()) === "" && shelf() === 13);
   fsType(".fsCount", ""); await fsShut();
   // The button pressed on the number shown, and the save refused: nobody typed it, so it follows the stock.
   await fsOpen(5);

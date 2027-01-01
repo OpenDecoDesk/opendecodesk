@@ -96,7 +96,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("a count already recorded is done with: stock received after it stays", size(a) === 13 && !/count this one again/.test(row(a).textContent) && row(a).querySelector(".sc-count").value === "13");
   // The window's own changes move the count along.
   type(a, 12);
-  w.stockCountMoved_("blanks", a + "|Navy|OSFA", 3);
+  w.stockCountMoved_("blanks", a + "|Navy|OSFA", 3, w.eval("stockCountAsks_"));
   await act({ action: "receiveBlanks", blankId: a, lines: [{ color: "Navy", size: "OSFA", qty: 3, unitCost: 4 }] });
   type(b, 4);
   await reload(async () => row(b).querySelector('[data-sc-act="correct"]').click());

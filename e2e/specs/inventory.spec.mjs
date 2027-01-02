@@ -136,7 +136,7 @@ test("In stock only hides the sizes with none on Blanks; Count stock lists what 
   await year.selectOption(first);
   await expect(m.getByRole("spinbutton", { name: "Counted" })).toHaveValue("0");
   // A search for the size that isn't listed offers the rest.
-  await dlg.getByRole("searchbox", { name: "Search" }).fill(BLANK + " navy l");
+  await dlg.getByRole("searchbox", { name: "Search" }).fill("navy l " + BLANK);
   await dlg.getByRole("button", { name: "Search all sizes" }).click();
   await expect(l).toBeVisible();
   await only2.focus();

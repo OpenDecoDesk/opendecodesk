@@ -22782,7 +22782,7 @@ function showStockCount_(kind, onDone){
     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:2px 0 10px;">
       <input type="search" id="scSearch" data-no-dirty placeholder="Search ${isB ? "blanks, colors, sizes" : "transfers"}…" aria-label="Search" style="font-size:13px;padding:6px 10px;border:1px solid #ccc;border-radius:4px;min-width:220px;">
       <label style="font-size:13px;cursor:pointer;"><input type="checkbox" id="scDiffOnly" data-no-dirty> Only rows with a difference</label>
-      <span style="font-size:13px;"><label style="cursor:pointer;" title="The ${unit}s that had any in the system at some point in the year, also if there are none now. The others aren't counted or changed."><input type="checkbox" id="scInStock" data-no-dirty checked> Only items in stock at some point in</label>
+      <span style="font-size:13px;display:inline-flex;gap:6px;align-items:center;"><label style="cursor:pointer;" title="The ${unit}s that had any in the system at some point in the year, also if there are none now. The others aren't counted or changed."><input type="checkbox" id="scInStock" data-no-dirty checked> Only items in stock at some point in</label>
         <select id="scYear" data-no-dirty aria-label="Year" style="font-size:13px;padding:3px 4px;border:1px solid #ccc;border-radius:4px;">${[thisYear, thisYear - 1].map(y => `<option value="${y}"${y === firstYear ? " selected" : ""}>${y}</option>`).join("")}</select></span>
     </div>
     <div style="display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;font-size:13px;color:#555;line-height:1.5;">
@@ -22946,10 +22946,12 @@ function showStockCount_(kind, onDone){
       <td class="sc-act" style="${td}text-align:right;">${actHtml(r)}</td></tr>`;
   }
   const searched = () => (ov.querySelector("#scSearch").value || "").toLowerCase().trim();
+  // As typed, or each of its words wherever it is ("hoodie sand 2xl"). A size among them is a word of its own: L isn't any l.
+  const finds = (r, q) => r.find.includes(q) || q.split(/\s+/).every(x => SIZE_ORDER_ALL.includes(x.toUpperCase()) ? r.find.split(/\s+/).includes(x) : r.find.includes(x));
   const typingIn = () => { const a = document.activeElement; return a && a.classList.contains("sc-count") && ov.contains(a) ? a : null; };
   function shownRows(at){
     const q = searched(), off = ov.querySelector("#scDiffOnly").checked;
-    return rows.filter(r => (!q || r.find.includes(q)) && (!off || diffOf(r) !== 0 || stale(r) || (at && at.dataset.key === r.key)));
+    return rows.filter(r => finds(r, q) && (!off || diffOf(r) !== 0 || stale(r) || (at && at.dataset.key === r.key)));
   }
   // That the list isn't everything, said above it whatever else narrows it. How many it leaves out isn't known: counting them
   // would take reading them all, which the list is there to spare.
@@ -22979,9 +22981,9 @@ function showStockCount_(kind, onDone){
     listNote();
     if (!list.length) {
       // Somebody may be holding a box the system says was never in stock, so a search that finds nothing here can go on in the rest.
-      const part = listed !== null, all = part && wanted() === listed && (!rows.length || (q && !rows.some(r => r.find.includes(q))));
-      box.innerHTML = `<div style="padding:12px;color:#555;font-size:13px;">${part && wanted() !== listed ? "Loading…" : !rows.length ? (part ? `No ${unit} was in stock at some point in ${listed}.` : `No ${noun}s on file yet.`)
-        : all ? `No ${unit} in this list matches. It may be one that wasn't in stock in ${listed}.` : "Nothing matches."}${all ? ` <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="scSearchAll" style="margin-left:6px;">${q ? "Search" : "Show"} all ${unit}s</button>` : ""}</div>`;
+      const part = listed !== null, all = part && wanted() === listed && (!rows.length || (q && !rows.some(r => finds(r, q))));
+      box.innerHTML = `<div style="padding:12px;color:#555;font-size:13px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;"><span>${part && wanted() !== listed ? "Loading…" : !rows.length ? (part ? `No ${unit} was in stock at some point in ${listed}.` : `No ${noun}s on file yet.`)
+        : all ? `No ${unit} in this list matches. It may be one that wasn't in stock in ${listed}.` : "Nothing matches."}</span>${all ? `<button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="scSearchAll">${q ? "Search" : "Show"} all ${unit}s</button>` : ""}</div>`;
       summary(); return;
     }
     let body = "", group = null;
@@ -23202,7 +23204,7 @@ function showStockCount_(kind, onDone){
     const off = rows.filter(r => diffOf(r) !== 0), list = off.map(countAs);
     if (!off.length) return;
     const lines = off.slice(0, 15).map(r => `${nameOf(r)}: ${r.onHand} → ${counted(r)} (${signed(diffOf(r))})`).join("\n");
-    if (!await askConfirm_(`Record corrections for ${off.length} ${off.length === 1 ? "row" : "rows"}?\n\n${lines}${off.length > 15 ? `\n…and ${off.length - 15} more` : ""}${listed === null ? "" : `\n\nOnly these are changed. The ${unit}s that aren't in the list aren't counted and stay as they are.`}\n\nShort stock that orders used is better taken out with Past orders…, and damaged or lost stock with Write off…, so the reports show why.`)) return;
+    if (!await askConfirm_(`Record corrections for ${off.length} ${off.length === 1 ? "row" : "rows"}?\n\n${lines}${off.length > 15 ? `\n…and ${off.length - 15} more` : ""}${listed === null ? "" : `\n\nThe ${unit}s that aren't in the list aren't counted and stay as they are.`}\n\nShort stock that orders used is better taken out with Past orders…, and damaged or lost stock with Write off…, so the reports show why.`)) return;
     await correct(list);
   };
 

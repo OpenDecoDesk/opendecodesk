@@ -123,6 +123,8 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("…which finds it, with the search and the keyboard where they were", n() === 1 && !!row(...k("sold out before")) && $("scSearch").value === "sold out" && d.activeElement === $("scSearch") && !$("scInStock").checked);
   type(k("sold out before"), 3); await correct(...k("sold out before"));
   ok("…and it can be counted", qty(...k("sold out before")) === 3);
+  search("tee  LAST navy"); ok("a search finds each of its words, in any order", n() === 1 && !!row(...k("last minute")));
+  search("s tee"); ok("…but a size only as a word of its own, not as a letter in another", n() === 0);
   search("no such thing"); ok("with everything listed there is nothing more to offer", /Nothing matches\./.test($("scTable").textContent) && !$("scSearchAll"));
   search(""); await tick("scInStock", true); await tick("scDiffOnly", true);
   ok("nothing listed only because nothing differs: that isn't offered either", n() === 0 && !$("scSearchAll"));

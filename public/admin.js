@@ -29178,30 +29178,37 @@ function readBlanksView_() {
 // { year: the year it is of, or null for everything; blanks, related, unlisted, unlistedArchived }
 let blanksShown_ = { year: null };
 const shownBlanks_ = () => blanksShown_.year === null ? window._blanksAll || [] : blanksShown_.blanks;
+// Kept only while the screen's own list is every blank, which each change there brings up to date; else asked for each time.
 async function everyBlank_() {
+  if (blanksShown_.year !== null) return (await hoopApi_({ action: "getBlanks" })).blanks || [];
   if (!(window._blanksAll || []).length) window._blanksAll = (await hoopApi_({ action: "getBlanks" })).blanks || [];
   return window._blanksAll;
 }
 // For the tools that go through every blank: said in their window when the list behind it is only part of them.
 const everyBlankNote_ = () => document.getElementById("blanksPanel") && blanksShown_.year !== null
   ? `<div class="every-blank" style="color:#555;margin-bottom:8px;">This covers every blank on file, also the ones the list leaves out.</div>` : "";
-// Opens a window on a blank (null: a new one) with the whole blank, and every other one's name in _blanksCache.
+// The other blanks for that window's lists (stands in for, merge), when they were read by name only. Never put in _blanksCache:
+// a blank is opened from there as it is, so those must be whole.
+let blankNames_ = null;
+const otherBlanks_ = () => blankNames_ || window._blanksCache || [];
+// Opens a window on a blank (null: a new one) with the whole blank.
 async function withBlank_(id, open, app) {
   if (blanksShown_.year === null) {
+    blankNames_ = null;
     const blank = id === null ? null : (window._blanksCache || []).find(x => x.id === id);
     if (id === null || blank) open(blank);
     return;
   }
-  if (withBlank_.busy) return;
-  withBlank_.busy = true;
   const panel = document.getElementById("blanksPanel");
+  if (withBlank_.busy === panel) return;   // pressed twice
+  withBlank_.busy = panel;
   try {
     const d = await hoopApi_({ action: "getBlank", id });
     if (!panel || !panel.isConnected) return;   // left the screen meanwhile
-    window._blanksCache = d.blank ? [d.blank, ...d.others] : d.others;
+    blankNames_ = d.others;
     open(d.blank);
   } catch (e) { showToast("Couldn't open it: " + e.message, true); if (e.status === 404) refreshBlanks_(app); }
-  finally { withBlank_.busy = false; }
+  finally { if (withBlank_.busy === panel) withBlank_.busy = null; }
 }
 
 // After any change on the Blanks screen: reload the list in place — the search, group and scroll stay where they
@@ -29229,7 +29236,12 @@ async function loadBlanks_(app, turn) {
   // The list on the screen stays when another one can't be had, and the boxes go back to what it is.
   const failed = (message) => {
     if (turn !== blanksTurn_) return blanksLoading_;
-    if (!other || !document.getElementById("blankInStock")) { panel.innerHTML = `<div class="admin-empty">${escapeHtml(message)}</div>`; return; }
+    if (!other || !document.getElementById("blankInStock")) {
+      // The same list again: what was on the screen is out of date, so neither it nor anything said about it stays.
+      panel.innerHTML = `<div class="admin-empty">${escapeHtml(message)}</div>`; panel.dataset.listed = ""; window._blanksAll = null;
+      if (document.getElementById("blankHidden")) { document.getElementById("blankHidden").textContent = ""; document.getElementById("blankShowHidden").hidden = true; }
+      return;
+    }
     document.getElementById("blankInStock").checked = blanksShown_.year !== null;
     if (blanksShown_.year !== null) document.getElementById("blankYear").value = blanksShown_.year;
     drawBlanks_(app);
@@ -29460,9 +29472,11 @@ function renderBlanksTable(panel, app, blanks, query, only = {}) {
   const setArchived = async (idStr, archived) => {
     try {
       const r = await hoopApi_({ action: "setBlankArchived", id: Number(idStr), archived });
-      if (Array.isArray(r.blanks) && blanksShown_.year === null) window._blanksAll = r.blanks;
+      // Every blank may have been asked for since this was sent: its answer is without the blanks then.
+      const here = Array.isArray(r.blanks) && blanksShown_.year === null;
+      if (here) window._blanksAll = r.blanks;
       showToast(archived ? "Blank archived. Show archived lists it again." : "Blank back in use.");
-      if (blanksShown_.year !== null) await refreshBlanks_(app, Number(idStr)); else await keepView_(async () => drawBlanks_(app));
+      if (here) await keepView_(async () => drawBlanks_(app)); else await refreshBlanks_(app, Number(idStr));
     } catch (e) { showToast((archived ? "Couldn't archive the blank: " : "Couldn't put the blank back in use: ") + e.message, true); }
   };
   window.blankArchive = (idStr) => setArchived(idStr, true);
@@ -29589,7 +29603,7 @@ async function showBlankModal(blank, onSave) {
   const inp = (val, placeholder, id, type = "text") =>
     `<input id="${id}" type="${type}" value="${escapeHtml(String(val || ""))}" placeholder="${escapeHtml(placeholder)}" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;">`;
   // The general blanks it could stand in for: none once other blanks stand in for it (one level only).
-  const others = window._blanksCache || [];
+  const others = otherBlanks_();
   const standsFor = f.standsInForIds || [];
   const standInChoices = f.id && others.some(x => (x.standsInForIds || []).includes(f.id)) ? []
     : others.filter(x => x.id !== f.id && !(x.standsInForIds || []).length && (!x.archivedAt || standsFor.includes(x.id)));
@@ -29867,7 +29881,7 @@ async function showBlankModal(blank, onSave) {
 // Fold other blanks (separate one-per-color rows) into one style (migrations/0037). Pick the
 // sources to merge into `target`; their colors/sizes/stock history and product links move over.
 function showMergeBlanksModal_(target, onDone) {
-  const all = (window._blanksCache || []).filter(b => b.id !== target.id);
+  const all = otherBlanks_().filter(b => b.id !== target.id);
   const label = (b) => (b.name || b.brand || "Blank #" + b.id) + (b.color ? " · " + b.color : "") + (b.productType ? " (" + b.productType + ")" : "");
   const body = all.length
     ? `<div style="font-size:13px;color:#555;margin-bottom:8px;">Fold these blanks into <strong>${escapeHtml(target.name || target.brand || "#" + target.id)}</strong> — their colors, stock history and product links move over, then they're deleted.</div>

@@ -159,6 +159,33 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("a tool that needs every blank doesn't go on without them", !modal() && /Couldn't load the blanks/.test(d.body.textContent));
   w.fetch = real;
 
+  // Every blank asked for, and one opened or a new one begun before they are in: its answer, with the others by name only,
+  // comes last. What is opened next must still be whole.
+  const rowsOf = (id) => JSON.stringify([d1.q("SELECT color, size, quantity, vendorPriceCents FROM blank_sizes WHERE blankId = ? ORDER BY color, size", id), d1.q("SELECT color, imagesJson FROM blank_colors WHERE blankId = ? ORDER BY color", id), d1.q("SELECT notes, name FROM blanks WHERE id = ?", id)]);
+  const holdBack = (action) => { const h = {}; w.fetch = async (u, i) => { const b = i && i.body ? JSON.parse(i.body) : {}; if (b.action === action && !h.go) await new Promise(r => { h.go = r; }); return real(u, i); }; return h; };
+  for (const [what, begin] of [["Edit", () => w.blankEdit(held)], ["+ New blank", () => $("blankAddBtn").click()]]) {
+    await tick("blankInStock", true); const h = holdBack("getBlank");
+    $("blankShowHidden").click(); begin(); await settled(1); h.go(); await wait(() => modal()); await settled(); w.fetch = real;
+    modal().remove(); const as = rowsOf(tee);
+    w.blankEdit(tee); await wait(() => modal()); await settled();
+    const whole = modal().querySelectorAll("[data-sf=size]").length === count(tee) && count(tee) === 5;
+    modal().querySelector("#blkSaveBtn").click(); await settled();
+    ok(`${what}, with its answer after the list of every blank: the next blank opened is whole, and saving it changes nothing`, !$("blankInStock").checked && whole && !modal() && rowsOf(tee) === as);
+  }
+  // A blank archived while every blank is read, its answer last: that one has no list in it.
+  await tick("blankInStock", true); let h = holdBack("setBlankArchived");
+  w.blankArchive(held); await settled(1); $("blankShowHidden").click(); await settled(1); h.go(); await settled();
+  ok("a blank archived before every blank was read isn't left on the list", !row(held) && !!d1.q("SELECT archivedAt a FROM blanks WHERE id = ?", held)[0].a);
+  w.fetch = real; await tick("blankInStock", true); await tick("blankShowArchived", true); w.blankUnarchive(held); await settled(); await tick("blankShowArchived", false);
+  // The tools ask for every blank each time while the screen has only a part: nothing older is kept.
+  h = holdBack("setBlankArchived"); await w.everyBlank_(); w.blankArchive(held); await settled(1); await w.everyBlank_(); h.go(); await settled();
+  ok("…and the tools that need every blank know it", !!(await w.everyBlank_()).find(b => b.id === held).archivedAt);
+  w.fetch = real; await tick("blankShowArchived", true); w.blankUnarchive(held); await settled(); await tick("blankShowArchived", false);
+  w.fetch = async (u, i) => { const b = i && i.body ? JSON.parse(i.body) : {}; if (b.action === "getBlanksInStock") throw new Error("offline"); return real(u, i); };
+  await w.refreshBlanks_($("app")); await settled();
+  ok("the same list can't be read again: that is said, and nothing about a list that isn't there", /Couldn't reach the server/.test(panel()) && note() === "" && $("blankShowHidden").hidden);
+  w.fetch = real; await w.refreshBlanks_($("app")); await settled(); ok("…until it can", !!row(tee) && /in 2026 are listed/.test(note()));
+
   console.log("=== What goes through every blank ===");
   w.eval("window.ResizeObserver = window.ResizeObserver || class { observe(){} disconnect(){} }; photoFingerprint_ = async () => ({ sha: '', look: null });");
   await w.findDuplicateBlankPhotos_(() => {}); await settled();

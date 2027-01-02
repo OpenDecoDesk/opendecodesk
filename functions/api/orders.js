@@ -9944,7 +9944,7 @@ async function handleOrdersPost_(context, listBefore = null) {
 
     // The blank form: the colors and sizes all the stand-ins ticked there come in (migrations/0160). For whoever may change
     // blanks, who sees their prices.
-    if (body.action === "getCommonStandInSizes") return jsonResponse({ status: "ok", ...await commonStandInSizes(env.DB, body.standInIds) });
+    if (body.action === "getCommonStandInSizes") return jsonResponse({ status: "ok", ...await commonStandInSizes(env.DB, body.standInIds, body.colors) });
 
     if (body.action === "getBlankVendorPriceHistory") {
       return jsonResponse({ status: "ok", history: stripCosts_(await getBlankVendorPriceHistory(env.DB, Number(body.blankId)), "inventory.blanks", "blankPrices") });

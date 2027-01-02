@@ -30025,17 +30025,19 @@ async function showBlankModal(blank, onSave) {
     const asPut = (c, s) => [c.color, s.size, s.vendorPrice, s.mapPrice, s.weightOz, s.reorderPoint == null ? "" : s.reorderPoint, s.quantity].join("\u0001");
     const left = new Set();
     let putting = null;
-    const leaveOut = (c, list) => { for (const s of list) left.add(sizeKey(c.color, s.size)); };
+    const leaveOut = (c, list) => { for (const s of list) for (const name of [c.color, ...(c.from || [])]) left.add(sizeKey(name, s.size)); };   // under each stand-in's name for it too
     const putCommon = (again) => {
       const ids = blankPairsTicked_(ov, "blkStandIns").map(c => Number(c.value)), on = ids.length > 0 && ov.querySelector("#blkPricesUp").checked, says = ov.querySelector("#blkCommonSays");
       if (again) left.clear();
       ov.querySelector("#blkCommon").style.display = on ? "" : "none";
       const mine = putting = (async () => {
         await null;   // `mine` is set by then
-        let got = { sizes: [], otherColors: 0 };
+        let got = { colors: [], sizes: [], otherColors: 0 };
+        const stays = (c) => c.color.trim() && (!c.putIn || c.sizes.some(s => s.putIn !== asPut(c, s)));
+        syncFromDom();
         if (on) {
           says.textContent = "Looking at its stand-ins…";
-          try { got = await hoopApi_({ action: "getCommonStandInSizes", standInIds: ids }); }
+          try { got = await hoopApi_({ action: "getCommonStandInSizes", standInIds: ids, colors: colors.filter(stays).map(c => c.color) }); }
           catch (e) { if (putting === mine) says.textContent = "Couldn't read its stand-ins' colors and sizes: " + e.message; return; }
         }
         if (putting !== mine || !ov.isConnected) return;   // ticked again meanwhile
@@ -30045,10 +30047,12 @@ async function showBlankModal(blank, onSave) {
         const changed = new Set(), names = new Set();
         let n = 0;
         for (const z of got.sizes) {
-          if (left.has(sizeKey(z.color, z.size))) continue;
+          const from = (got.colors.find(x => x.color === z.color) || { from: [] }).from;
+          if ([z.color, ...from].some(name => left.has(sizeKey(name, z.size)))) continue;
           let c = colors.find(x => plain(x.color) === plain(z.color));
           if (c && c.sizes.some(s => plain(s.size) === plain(z.size))) continue;
           if (!c) colors.push(c = { color: z.color, images: [], sizes: [], putIn: true });
+          c.from = from;
           const s = { size: z.size, vendorPrice: z.vendorPrice, mapPrice: z.mapPrice, weightOz: z.weightOz, quantity: 0 };
           s.putIn = asPut(c, s); c.sizes.push(s); changed.add(c); names.add(plain(z.color)); n++;
         }
@@ -30057,10 +30061,12 @@ async function showBlankModal(blank, onSave) {
         if (!colors.length) colors.push({ color: "", images: [], sizes: [] });
         drawColors();
         const count = (k, one) => `${k} ${one}${k === 1 ? "" : "s"}`, one = ids.length === 1;
+        const joined = got.colors.filter(x => new Set(x.from.concat(x.color).map(plain)).size > 1 && names.has(plain(x.color)));
         says.textContent = (n ? `Put in below: ${count(n, "size")} in ${count(names.size, "color")}. Take out any you don't want, then save.`
           : !got.sizes.length ? (one ? "Its stand-in has no colors and sizes yet." : "No color and size is in all of its stand-ins.")
           : "It has the colors and sizes its stand-ins share" + (left.size ? ", but for what you took out." : "."))
-          + (got.otherColors && !one ? ` ${count(got.otherColors, "other color")} ${got.otherColors === 1 ? "isn't" : "aren't"} in all of them under the same name.` : "");
+          + (got.otherColors && !one ? ` ${count(got.otherColors, "other color")} ${got.otherColors === 1 ? "isn't" : "aren't"} in all of them under the same or a similar name.` : "")
+          + (joined.length ? ` Taken as one color: ${joined.map(x => `${x.color} (${x.from.join(", ")})`).join("; ")}.` : "");
       })();
       return mine;
     };

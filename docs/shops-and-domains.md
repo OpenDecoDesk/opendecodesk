@@ -620,7 +620,7 @@ garment with any blank.
 **Which color fills which.** A stand-in fills a size in the color of the same name; capitals and spaces don't matter.
 When it has no color of that name, another maker's name for the same color counts: “True Navy”, “Dark Navy” or “Navy Blue”
 for “Navy”, “Jet Black” for “Black”, “Sport Red” for “True Red”. When it has both “Navy” and “True Navy”, “Navy” is filled
-by “Navy”. Only words known to leave a color what it is are looked past (True, Jet, Sport, Team, Classic, Solid and the
+by “Navy”. Only words known to leave a color what it is are looked past (True, Sport, Team, Classic, Solid and the
 like). “Light Blue” isn't “Blue”, “Hot Pink” isn't “Pink”, “Navy Heather” and “Navy/Gold” aren't “Navy”, and “Sport Grey”
 isn't “Grey”. For two other names of one color, add the general blank's color by hand or rename one. A stand-in with one
 color of a size fills every color.

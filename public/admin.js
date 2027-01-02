@@ -30023,12 +30023,12 @@ async function showBlankModal(blank, onSave) {
     // change; left: what was taken out by hand in this window.
     const plain = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, ""), sizeKey = (color, size) => plain(color) + "\u0001" + plain(size);
     const asPut = (c, s) => [c.color, s.size, s.vendorPrice, s.mapPrice, s.weightOz, s.reorderPoint == null ? "" : s.reorderPoint, s.quantity].join("\u0001");
-    const left = new Set(), removed = new Set();
+    const left = new Set(), removed = new Set(), gone = new Set();   // gone: whole colors, in every size
     let putting = null;
     const leaveOut = (c, list) => { for (const name of [c.color, ...(c.from || [])]) removed.add(name); for (const s of list) for (const name of [c.color, ...(c.from || [])]) left.add(sizeKey(name, s.size)); };   // under each stand-in's name for it too
     const putCommon = (again) => {
       const ids = blankPairsTicked_(ov, "blkStandIns").map(c => Number(c.value)), on = ids.length > 0 && ov.querySelector("#blkPricesUp").checked, says = ov.querySelector("#blkCommonSays");
-      if (again) { left.clear(); removed.clear(); }
+      if (again) { left.clear(); removed.clear(); gone.clear(); }
       ov.querySelector("#blkCommon").style.display = on ? "" : "none";
       const mine = putting = (async () => {
         await null;   // `mine` is set by then
@@ -30044,15 +30044,15 @@ async function showBlankModal(blank, onSave) {
         syncFromDom();
         // Whoever is typing in a color or size stays in it when the cards are drawn again.
         const at = document.activeElement, on_ = at && at.closest("#blkColors") && colors[Number(at.dataset.ci)], size = on_ && at.dataset.si != null ? on_.sizes[Number(at.dataset.si)] : null;
-        const field = on_ && (at.dataset.sf || at.dataset.cfield) ? { color: plain(on_.color), size: size && plain(size.size), sf: at.dataset.sf } : null;
+        const field = on_ && (at.dataset.sf || at.dataset.cfield) ? { color: plain(on_.color), size: size && plain(size.size), sf: at.dataset.sf, typed: at.value, caret: at.type === "text" ? at.selectionStart : null } : null;
         const fieldOf = (ci, x) => { const card = ci < 0 ? null : ov.querySelector(`[data-color-card="${ci}"]`); return card && card.querySelector(x.sf ? `[data-sf="${x.sf}"][data-si="${colors[ci].sizes.findIndex(s => plain(s.size) === x.size)}"]` : "[data-cfield]"); };
         for (const c of colors) c.sizes = c.sizes.filter(s => !s.putIn || s.putIn !== asPut(c, s));
-        colors = colors.filter(c => c.sizes.length || c.images.length || c.uploading || !(c.putIn || !c.color.trim()));
+        colors = colors.filter(c => c.sizes.length || c.images.length || c.uploading || c === on_ || !(c.putIn || !c.color.trim()));
         const changed = new Set(), names = new Set();
         let n = 0;
         for (const z of got.sizes) {
           const { from, out } = got.colors.find(x => x.color === z.color);
-          if ([z.color, ...from, ...out].some(name => left.has(sizeKey(name, z.size)))) continue;
+          if ([z.color, ...from, ...out].some(name => gone.has(plain(name)) || left.has(sizeKey(name, z.size)))) continue;
           let c = colors.find(x => plain(x.color) === plain(z.color));
           if (c && c.sizes.some(s => plain(s.size) === plain(z.size))) continue;
           if (!c) colors.push(c = { color: z.color, images: [], sizes: [], putIn: true });
@@ -30064,12 +30064,12 @@ async function showBlankModal(blank, onSave) {
         for (const c of changed) c.sizes.sort((a, b) => rank(a) - rank(b));
         if (!colors.length) colors.push({ color: "", images: [], sizes: [] });
         drawColors();
-        if (field) { const el = fieldOf(colors.findIndex(c => plain(c.color) === field.color), field); if (el) el.focus(); }
+        if (field) { const el = fieldOf(colors.findIndex(c => plain(c.color) === field.color), field); if (el) { el.value = field.typed; el.focus(); if (field.caret != null) el.setSelectionRange(field.caret, field.caret); } }
         const count = (k, one) => `${k} ${one}${k === 1 ? "" : "s"}`, one = ids.length === 1;
         const joined = got.colors.filter(x => new Set(x.from.concat(x.color).map(plain)).size > 1 && names.has(plain(x.color)));
         says.textContent = (n ? `Put in below: ${count(n, "size")} in ${count(names.size, "color")}. Take out any you don't want, then save.`
           : !got.sizes.length ? (one ? "Its stand-in has no colors and sizes yet." : "No color and size is in all of its stand-ins.")
-          : "It has the colors and sizes its stand-ins share" + (left.size ? ", but for what you took out." : "."))
+          : "It has the colors and sizes its stand-ins share" + (left.size || gone.size ? ", but for what you took out." : "."))
           + (got.others.length && !one ? ` Not in all of them: ${got.others.slice(0, 12).join(", ")}${got.others.length > 12 ? ` and ${got.others.length - 12} more` : ""}.` : "")
           + (joined.length ? ` Taken as one color: ${joined.map(x => `${x.color} (${x.from.join(", ")})`).join("; ")}.` : "");
       })();
@@ -30110,7 +30110,7 @@ async function showBlankModal(blank, onSave) {
 
     ov.addEventListener("click", e => {
       const t = e.target;
-      if (t.dataset.colorRm != null) { syncFromDom(); leaveOut(colors[Number(t.dataset.colorRm)], colors[Number(t.dataset.colorRm)].sizes); colors.splice(Number(t.dataset.colorRm), 1); if (!colors.length) colors.push({ color: "", images: [], sizes: [] }); drawColors(); }
+      if (t.dataset.colorRm != null) { syncFromDom(); const c = colors[Number(t.dataset.colorRm)]; leaveOut(c, c.sizes); if (c.sizes.length || c.color.trim()) for (const name of [c.color, ...(c.from || [])]) gone.add(plain(name)); colors.splice(Number(t.dataset.colorRm), 1); if (!colors.length) colors.push({ color: "", images: [], sizes: [] }); drawColors(); }
       else if (t.dataset.colorDup != null) {
         // Add another color with the same sizes & prices (stock starts at 0 — it's a new color).
         syncFromDom(); const src = colors[Number(t.dataset.colorDup)];
@@ -30156,7 +30156,13 @@ async function showBlankModal(blank, onSave) {
       say("Uploading…");
       c.uploading = (c.uploading || 0) + 1;
       try { syncFromDom(); const url = await uploadImage(file, "blanks"); syncFromDom(); c.images.push({ url, locationId: null }); c.uploading--; drawColors(); }
-      catch (err) { c.uploading--; say((err && err.message) || "Couldn't upload it."); }
+      catch (err) {
+        c.uploading--;
+        const why = (err && err.message) || "Couldn't upload it.";
+        // Its color went while it was on its way (another stand-in ticked), and was kept only for the photo.
+        if (c.putIn && !c.sizes.length && !c.images.length && !c.uploading && colors.includes(c)) { syncFromDom(); colors.splice(colors.indexOf(c), 1); if (!colors.length) colors.push({ color: "", images: [], sizes: [] }); drawColors(); showToast(why, true); }
+        else say(why);
+      }
     });
 
     ov.querySelector("#blkCancel").onclick = () => { close(); resolve(null); };

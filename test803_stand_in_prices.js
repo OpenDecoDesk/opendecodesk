@@ -403,14 +403,14 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   for (const [ours, theirs, want] of [
     [["Navy"], ["True Navy"], "navy=truenavy"], [["Jet Black"], ["Black"], "jetblack=black"], [["True Red"], ["Sport Red"], "truered=sportred"], [["Navy"], ["Sport Dark Navy"], "navy=sportdarknavy"],
     [["Forest Green"], ["Sport Forest"], "forestgreen=sportforest"], [["Navy Blue"], ["navy"], "navyblue=navy"], [["Navy Blue"], ["Team Dark Navy"], "navyblue=teamdarknavy"], [["Dark Gray"], ["Dark-Grey"], "darkgray=dark-grey"], [["True"], ["Sport"], ""],
-    [["Dark Navy"], ["Navy Blue"], "darknavy=navyblue"], [["Kelly"], ["Kelly Green"], "kelly=kellygreen"], [["Heather Navy"], ["Navy Heather"], "heathernavy=navyheather"], [["Lt Blue"], ["Light Blue"], "ltblue=lightblue"],
+    [["Dark Navy"], ["Navy Blue"], "darknavy=navyblue"], [["Navy-Blue", "Heather-Grey"], ["Navy", "Heather Grey"], "navy-blue=navy heather-grey=heathergrey"], [["White/Navy"], ["White/Navy Blue"], "white/navy=white/navyblue"], [["Kelly"], ["Kelly Green"], "kelly=kellygreen"], [["Heather Navy"], ["Navy Heather"], "heathernavy=navyheather"], [["Lt Blue"], ["Light Blue"], "ltblue=lightblue"],
     [["True Navy/White"], ["Navy/White"], "truenavy/white=navy/white"], [["Dark Heather"], ["Dark Heather Gray"], "darkheather=darkheathergray"],
     // The other side has the plain name: that one, and the longer name stays its own color.
     [["Navy"], ["True Navy", "Navy"], "navy=navy"], [["Navy", "True Navy"], ["Navy"], "navy=navy"], [["Navy"], ["Dark Navy", "True Navy"], "navy=darknavy+truenavy"],
     // Another color: a shade, a pattern or finish, two tones, a number, a word not known.
     [["Blue"], ["Light Blue", "Navy Blue", "Royal Blue", "Powder Blue", "Steel Blue"], ""], [["Green"], ["Forest Green", "Kelly Green"], ""], [["Grey"], ["Steel Grey", "Sport Grey", "Dark Grey", "Grey Concrete"], ""],
     [["Black"], ["Black/White", "Black White", "Black Camo", "Vintage Black", "Black Marble", "Black Heather"], ""], [["Navy"], ["Navy Heather", "Navy/Blue", "Navy-Gold", "Navy, Gold", "Navy Gold", "Navy w/ Gold", "Navy Plaid"], ""],
-    [["Black/White"], ["White/Black"], ""], [["Heather"], ["Heather Red", "Heather Blue"], ""], [["Royal"], ["Royal Purple", "Royal/Blue"], ""], [["Pink"], ["Hot Pink"], ""], [["White"], ["Off White"], ""], [["Gold"], ["Old Gold"], ""],
+    [["Black/White"], ["White/Black"], ""], [["Heather"], ["Heather Red", "Heather Blue"], ""], [["Royal"], ["Royal Purple", "Royal/Blue"], ""], [["Pink"], ["Hot Pink"], ""], [["White"], ["Off White"], ""], [["Gold"], ["Old Gold"], ""], [["Grey"], ["Jet Grey"], ""],
     [["Color"], ["Color 1"], ""], [["Color 1"], ["Color 2"], ""], [["Azul"], ["Azul Marino"], ""], [["Red"], ["Orange Red"], ""], [["Dark Green"], ["Forest Green"], ""], [["Kelly Green"], ["Forest Green"], ""],
     [["/"], ["-"], ""], [[""], ["Black"], ""], [[""], [""], "="],
   ]) ok(`${ours.join(", ") || "(no name)"} beside ${theirs.join(", ") || "(no name)"}: ${pairs(ours, theirs) || "none"}`, pairs(ours, theirs) === want);
@@ -431,7 +431,7 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   ok("…and goes up with Team Dark Navy", at("Navy") === 1100);
   // On the order pages: the line's color under the maker's name, and one color where two would do.
   const navyGen = await blank("Order general", { Navy: { S: 5, M: 5 } });
-  await blank("Order maker", { Black: { M: 5 }, "Dark Navy": { S: 5 }, "True Navy": { S: 5, M: 5 } }, { standsInForIds: [navyGen] });
+  await blank("Order maker", { Black: { M: 5 }, "Dark Navy": { S: 5, L: 5, XL: 5 }, "True Navy": { S: 5, M: 5 } }, { standsInForIds: [navyGen] });
   await lib.createProduct(d1, "club", { productId: "p-navy", type: "shirt", name: "Navy polo", pricingMode: "sized", sizePricing: { S: 30, M: 30 }, visible: true, noDesignNeeded: true });
   for (const z of ["S", "M"]) await lib.setBlankLink(d1, "club", "p-navy", "", z, navyGen, "Navy", z);
   await lib.insertOrder(d1, { orderId: "N-1", orgId: "club", customerName: "Pat Example", contact: "pat@example.com", placedAt: "2026-12-01T12:00:00.000Z", paid: true }, ["S", "M"].map(size => ({ productId: "p-navy", name: "Navy polo", type: "shirt", size, qty: 1, unitPrice: 30, lineTotal: 30 })));
@@ -478,13 +478,23 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   // What is typed stays, and so does the place.
   const field = () => [...d.querySelectorAll('[data-sf="vendorPrice"]')][1];
   field().focus(); field().value = "12.5"; tick("blkStandIns", m3, true); await settled(/8 sizes|7 sizes/);
-  ok("typing goes on where it was", d.activeElement === field() && field().value === "12.50");
+  ok("typing goes on where it was", d.activeElement === field() && field().value === "12.5");
   // A photo on its way keeps to its color, whatever its card's place.
   const upload = w.uploadImage; let arrived; w.uploadImage = () => new Promise(res => { arrived = res; });
   const red = [...d.querySelectorAll("[data-color-card]")].findIndex(c => c.querySelector('[data-cfield="color"]').value === "Red"), pick = d.querySelector(`[data-img-add="${red}"]`);
   Object.defineProperty(pick, "files", { value: [{}] }); pick.dispatchEvent(new w.Event("change", { bubbles: true })); await until(() => arrived);
   box(false); await until(() => !/White/.test(shown())); arrived("/img/red.png"); await until(() => d.querySelector("[data-img-rm]")); w.uploadImage = upload;
   ok("a photo being uploaded stays with its color", d.querySelector("[data-img-rm]").closest("[data-color-card]").querySelector('[data-cfield="color"]').value === "Red");
+  // One that fails, for a color that went meanwhile: its empty card goes too.
+  await open(null); tick("blkStandIns", m1, true); box(true); await settled(/14 sizes/);
+  let failed; w.uploadImage = () => new Promise((_, rej) => { failed = rej; });
+  const pick2 = d.querySelector('[data-img-add="1"]'); Object.defineProperty(pick2, "files", { value: [{}] }); pick2.dispatchEvent(new w.Event("change", { bubbles: true })); await until(() => failed);
+  tick("blkStandIns", m3, true); await settled(/10 sizes in 5 colors/); const kept = /Cardinal: (;|$)/.test(shown()); failed(new Error("no connection")); await until(() => !/Cardinal/.test(shown())); w.uploadImage = upload;
+  ok("a photo that fails, for a color that went meanwhile: no empty color is left", kept && !/Cardinal/.test(shown()));
+  // A color taken out in one size stays out in all.
+  await open(null); d.getElementById("blkAddColor").click(); d.querySelector('[data-cfield="color"]').value = "Navy"; d.querySelector("[data-size-add]").click(); d.querySelector('[data-sf="size"]').value = "S"; d.querySelector("[data-color-rm]").click();
+  tick("blkStandIns", m1, true); box(true); await settled(/12 sizes in 6 colors/);
+  ok("a color taken out in one size stays out in all", !/Navy/.test(shown()));
   // Save and the answer still on its way.
   const ask = w.hoopApi_; let answer, asks = 0; const held = (b) => b.action !== "getCommonStandInSizes" ? ask(b) : new Promise((res, rej) => { asks++; answer = (fail) => fail ? rej(new Error("no connection")) : ask(b).then(res, rej); });
   const named = (n) => d1.q(`SELECT COUNT(*) AS n FROM blanks WHERE name = '${n}'`)[0].n, slow = async (n) => { await open(null); d.getElementById("blkName").value = n; w.hoopApi_ = held; asks = 0; tick("blkStandIns", m1, true); box(true); await until(() => asks === 1); sent.length = 0; d.getElementById("blkSaveBtn").click(); };

@@ -13914,7 +13914,7 @@ function sizesByBlank_(sizes) {
 // The same name first (capitals and spaces don't matter). A color with no such partner takes one that is the same color under
 // another maker's name (colorKey_): "Navy", "True Navy", "Sport Dark Navy" and "Navy Blue". Only words known to leave a color
 // what it is are looked past: "Hot Pink" isn't "Pink", and a word nobody listed here makes another color.
-const MAKERS_WORDS = new Set("true jet sport team classic solid basic pure standard new athletic collegiate varsity official uniform authentic".split(" "));
+const MAKERS_WORDS = new Set("true sport team classic solid basic pure standard new athletic collegiate varsity official uniform authentic".split(" "));
 // A shade named with its family is the shade ("Navy Blue" is "Navy"), and these are dark as they are ("Dark Navy" too).
 const SHADES_OF = { blue: "navy royal sky carolina columbia sapphire", green: "forest kelly hunter olive lime mint moss military army sage", grey: "charcoal graphite ash silver heather", red: "cardinal maroon burgundy wine" };
 const SHADE_FAMILY = new Map(Object.entries(SHADES_OF).flatMap(([family, shades]) => shades.split(" ").map(x => [x, family])));
@@ -13923,13 +13923,16 @@ const COLOR_WORDS = new Set([...SHADE_FAMILY.keys(), ...Object.keys(SHADES_OF), 
 const COLOR_SPELLINGS = { gray: "grey", lt: "light", dk: "dark", hthr: "heather", htr: "heather", heathered: "heather" };
 const colorNorm_ = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, "");
 // "Sport Grey" and "Athletic Grey" are colors of their own (heathers), not a maker's grey.
-const withoutMakers_ = (words, wordOf = (w) => w) => { const rest = words.filter(w => !MAKERS_WORDS.has(wordOf(w))); return !rest.length || (rest.length === 1 && wordOf(rest[0]) === "grey" && words.some(w => /^(sport|athletic)$/.test(wordOf(w)))) ? words : rest; };
+// "Jet" is a maker's word for black only.
+const withoutMakers_ = (words, wordOf = (w) => w) => { const black = words.some(w => wordOf(w) === "black"), rest = words.filter(w => !MAKERS_WORDS.has(wordOf(w)) && !(black && wordOf(w) === "jet")); return !rest.length || (rest.length === 1 && wordOf(rest[0]) === "grey" && words.some(w => /^(sport|athletic)$/.test(wordOf(w)))) ? words : rest; };
+// "Navy-Gold" is two tones; "Navy-Blue" and "Heather-Navy" are one.
+const twoTones_ = (a, b) => COLOR_WORDS.has(a) && COLOR_WORDS.has(b) && a !== "heather" && b !== "heather" && SHADE_FAMILY.get(a) !== b && SHADE_FAMILY.get(b) !== a;
 // A color's plain name to compare by: "navy" for all of the above. Each tone of a two-tone name by itself, in its order.
 function colorKey_(color) {
-  const tones = String(color || "").toLowerCase().replace(/(\p{L}+)\s*-\s*(?=(\p{L}+))/gu, (m, a, b) => a + (COLOR_WORDS.has(a) && COLOR_WORDS.has(b) ? "/" : " ")).split(/[\/&+|,;]|\b(?:and|with|w)\b/)
+  const tones = String(color || "").toLowerCase().replace(/(\p{L}+)\s*-\s*(?=(\p{L}+))/gu, (m, a, b) => a + (twoTones_(a, b) ? "/" : " ")).split(/[\/&+|,;]|\b(?:and|with|w)\b/)
     .map(t => (t.match(/[\p{L}\p{N}]+/gu) || []).map(w => COLOR_SPELLINGS[w] || w)).filter(t => t.length);
   return tones.map(t => {
-    const families = tones.length > 1 ? new Set() : new Set(t.map(w => SHADE_FAMILY.get(w))), dark = t.some(w => DARK_SHADES.has(w)) && !t.includes("heather");
+    const families = new Set(t.map(w => SHADE_FAMILY.get(w))), dark = t.some(w => DARK_SHADES.has(w)) && !t.includes("heather");
     return withoutMakers_(t).filter(w => !families.has(w) && !(dark && (w === "dark" || w === "deep"))).sort().join(" ");
   }).join("/");
 }
@@ -13977,9 +13980,15 @@ function standInChoices_(waiting, blanks, sizes, blankAt, sizeAt, rows, inbound,
     const [id, color, size] = w.general.split("\u0001"), standIns = of.get(Number(id)) || [];
     if (!standIns.length || !blankAt.has(Number(id))) continue;
     const fills = [{ blankId: Number(id), key: w.general }].concat(standIns.map(b => {
-      // Of two of its colors that would do, the one in the most sizes (then the most in stock), so an order isn't of both.
-      const fit = standInSizes_(sizesOf, id, b, color, size), worth = (z) => (sizesOf.get(Number(b.id)) || []).filter(x => x.color === z.color).reduce((n, x) => n + 1e6 + Math.max(0, Number(x.quantity) || 0), 0);
-      const z = fit.length < 2 ? fit[0] : fit.map(x => [worth(x), x]).reduce((m, x) => x[0] > m[0] ? x : m)[1];
+      // Of two of its colors that would do, one for the whole order: the one that comes in the most of the waiting sizes, then
+      // with the most of them in stock, then in the most sizes.
+      const fit = standInSizes_(sizesOf, id, b, color, size);
+      const worth = (z) => {
+        const own = (sizesOf.get(Number(b.id)) || []).filter(x => x.color === z.color), sizesIn = new Map(own.map(x => [colorNorm_(x.size), Math.max(0, Number(x.quantity) || 0)]));
+        const asked = waiting.map(x => [...x.general.split("\u0001"), x.qty]).filter(x => x[0] === id && x[1] === color && sizesIn.has(colorNorm_(x[2])));
+        return [asked.length, asked.reduce((n, x) => n + Math.min(Number(x[3]) || 0, sizesIn.get(colorNorm_(x[2]))), 0), own.length];
+      };
+      const z = fit.length < 2 ? fit[0] : fit.map(x => [worth(x), x]).sort(([x], [y]) => y[0] - x[0] || y[1] - x[1] || y[2] - x[2])[0][1];
       return { blankId: Number(b.id), name: b.name || "", key: z ? [Number(z.blankId), z.color || "", z.size || ""].join("\u0001") : null };
     }));
     for (const k of new Set([w.now, ...fills.map(f => f.key)])) if (k) keep(k);

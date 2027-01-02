@@ -9229,6 +9229,9 @@ async function handleOrdersPost_(context, listBefore = null) {
         const v = shipping.find(x => x.name.toLowerCase() === String(sup.vendor || "").toLowerCase());
         sup.vendorId = v ? v.id : null;
       }
+      // The order optimizer: the shipping of every vendor a stand-in comes from, on the list yet or not.
+      if (report.standInChoices) report.standInChoices.shipping = Object.fromEntries([...new Set(Object.values(report.standInChoices.stock).map(r => r.vendor))].filter(Boolean)
+        .map(v => [v, { freeShipping: vendorShippingFor(shipping, v), pickup: vendorPickupFor(shipping, v) }]));
       const vendors = shipping.filter(v => v.forBlanks && !v.hidden).map(v => ({ id: v.id, vendor: v.name, freeShipping: v.freeShipping, pickup: v.pickup }));
       // Supplies running low (phase 13): the active supplies at or under their reorder level, while Supplies stock is on
       // and only to a role that can read Supplies; what they cost goes only to costs.view (supplyCostsFor_).

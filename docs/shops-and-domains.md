@@ -616,6 +616,23 @@ garment with any blank.
 - The garment can't be changed once a piece of the line has been made.
 - One level only: a stand-in can't have stand-ins of its own.
 
+**Order optimizer** (Inventory → Blanks to order, for roles that see its prices) works out which garments fill the open
+orders for the lowest landed price: the whole list at the vendors' prices, plus each vendor's shipping, before tax.
+Shipping is nothing once an order reaches the vendor's free shipping, else the vendor's **Flat-rate** (Manage vendors).
+A vendor with neither has a box to type what it charges, and until you do, its options are never shown as the lowest.
+
+- It shows the five best options with their totals, what each costs over the lowest and against the list as it is now,
+  and what to buy. Every combination considered is listed under them.
+- It follows the page's **Use stock on hand first**, **Include unpaid orders** and **Include restock** boxes, and counts
+  the blanks that have no stand-ins, since they help reach free shipping.
+- One garment fills every size of a blank, unless you tick **Let each size use a different garment**, and every order
+  for it. Picking a garment by hand for a single order (a few pieces on the shelf, say) can come out lower still.
+- Lines with a garment already picked stay as they are, unless you tick **Reconsider garments already picked**. Lines
+  partly made always keep their garment.
+- A garment that doesn't come in a size, or that has to be bought and has no vendor or price, is left out, with the reason.
+- Up to 5,000 combinations are priced. With more than that, the most promising ones are, and the window says so.
+- It changes nothing. Pick the garments on the order lines with **Choose garment**.
+
 ## Blanks from vendors, and their prices
 
 **Vendor prices** are kept apart from what your stock cost. On a blank's form each color and size has a

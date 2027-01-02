@@ -24010,6 +24010,7 @@ async function renderBlanksToOrder(app){
         <label title="Sizes below their reorder point (Keep on the blank form) are topped back up"><input type="checkbox" id="btoRestock" ${view.includeRestock ? "checked" : ""}> Include restock (reorder points)</label>
         <button type="button" class="admin-btn admin-btn-secondary" id="btoRefresh" style="padding:5px 12px;">Refresh</button>
         <span style="display:inline-flex;flex-wrap:wrap;max-width:100%;gap:6px;align-items:center;margin-left:auto;"><select id="btoStartVendor" aria-label="Vendor to start an order for" style="font-size:13px;padding:5px 6px;"><option value="">Start an order for…</option></select>
+          ${adminCan_("costs.view") || adminCan_("inventory.blankorder", "edit") ? `<button type="button" class="admin-btn admin-btn-secondary" id="btoOptimize" style="padding:5px 12px;order:-1;" title="Which stand-ins fill the open orders for the lowest price, shipping included">Order optimizer</button>` : ""}
           <button type="button" class="admin-btn" id="btoStartBtn" data-need="inventory.blankorder:edit" style="padding:5px 12px;" title="Build an order for a vendor from scratch — restock and best sellers, up to its free shipping">Get me to free shipping</button></span>
       </div>
       <div id="btoBody"><div class="admin-summary">Loading&hellip;</div></div>
@@ -24131,6 +24132,7 @@ async function renderBlanksToOrder(app){
   const afterOrder = () => { view.restockEdits = {}; return load(); };
   const load = async () => {
     const late = askedLater_("blanksToOrder");
+    report = null;   // nothing works from the last list while (or if) this one doesn't come
     body.innerHTML = `<div class="admin-summary">Loading&hellip;</div>`;
     try {
       const [r, sup] = await Promise.all([
@@ -24156,6 +24158,8 @@ async function renderBlanksToOrder(app){
     const s = t.suppliers.find(x => x.vendor === vendor);
     showFreeShipping_(vendor, s ? s.rows : [], { supplier, onDone: afterOrder });
   };
+  const optimize = document.getElementById("btoOptimize");
+  if (optimize) optimize.onclick = () => { if (report) showOrderOptimizer_(report, view); else showToast("The list hasn't loaded. Wait a moment, or press Refresh.", true); };
   document.getElementById("btoRefresh").onclick = load;
   await load();
 }
@@ -24211,6 +24215,244 @@ function restockOrdersHtml_(list){
       <td style="${td}">${o.lines.length} line${o.lines.length === 1 ? "" : "s"}, ${o.pieces} piece${o.pieces === 1 ? "" : "s"}${o.waiting ? "" : ` <span style="color:#166534;">· received</span>`}</td>
       <td style="${td}text-align:right;"><button type="button" class="admin-btn bto-rso-cancel admin-btn-danger" data-need="inventory.blankorder:full" data-id="${o.id}" style="padding:2px 8px;font-size:12px;">Cancel</button></td></tr>`).join("")}
     </tbody></table></div></div>`;
+}
+
+// ---- Order optimizer (Blanks to order): which stand-ins fill the open orders for the lowest landed price ----
+// Landed price = what the whole list costs to buy at the vendors' prices, plus each vendor's shipping: nothing once its
+// free shipping is reached, else its flat rate. Every combination is worked out as the list itself would be once those
+// garments were picked (blanksToOrderRow_), so stock on hand, restock and the blanks that have no stand-ins all count.
+const STANDIN_MAX_COMBOS_ = 5000;
+const blankKey_ = (r) => [r.blankId, r.color || "", r.size || ""].join("\u0001");
+// Pure. o = { useStock, includeRestock, edits, bySize (each size may use its own garment), repick (lines with a garment
+// already picked are open again), shipping: { vendor: cents per order when it isn't free } }. Returns
+//   units: [{ name, qty, orders, lines, options: [{ name, keys (one per line), isNow }] }] — one choice each;
+//   combos: [{ pick (an option per unit), goods, shipping, total, pieces, vendors, unknown, short, problem, isNow }], cents,
+//     the cheapest first, then those with something unknown (a vendor's shipping; `short`: pieces of restock with no vendor or
+//     price that the others don't need), then those that can't be bought;
+//   buyOf(combo): { vendor: [{ blank, color, size, qty, cents }] };
+//   leftOut: garments no combination uses, and why; possible: how many combinations there are (combos can be fewer).
+function optimizeStandIns_(report, o){
+  const sc = report.standInChoices || { lines: [], stock: {}, shipping: {} };
+  const rows = new Map(Object.entries(sc.stock)), vendorOf = new Map();
+  for (const v of Object.entries(sc.shipping || {})) vendorOf.set(v[0], v[1]);
+  for (const sup of report.suppliers || []) { vendorOf.set(sup.vendor, sup); for (const r of sup.rows) rows.set(blankKey_(r), { ...r, archived: !!(sc.stock[blankKey_(r)] || {}).archived }); }
+  const fixed = new Map([...rows].map(([k, r]) => [k, Number(r.needed) || 0]));
+  const priceOf = (r) => Math.round((Number(r.vendorPrice != null ? r.vendorPrice : r.price) || 0) * 100);
+  const sizeText = (k) => { const r = rows.get(k); return [r.color, r.size].filter(Boolean).join(" ") || "that size"; };
+  const order = (k, needed) => blanksToOrderRow_({ ...rows.get(k), needed }, o.useStock, o.includeRestock, o.edits);
+  // Why pieces a garment would need can't be bought ("" = they can, or none are needed).
+  const cantBuy = (k, r) => !(r.base > 0) ? "" : !r.vendor ? "has no vendor" : !(priceOf(r) > 0) ? "has no price" : "";
+
+  const byUnit = new Map(); let pickedPieces = 0, startedPieces = 0;
+  for (const l of sc.lines) {
+    const g = rows.get(l.general);
+    if (l.started) { startedPieces += l.qty; continue; }   // a piece is made: the line keeps its garment
+    if (l.now !== l.general && !o.repick) { pickedPieces += l.qty; continue; }
+    const id = JSON.stringify([g.blankId, g.color || "", o.bySize ? g.size || "" : ""]);
+    if (!byUnit.has(id)) byUnit.set(id, { name: [g.blank, g.color, o.bySize ? g.size : ""].filter(Boolean).join(" · "), lines: [], options: [] });
+    byUnit.get(id).lines.push(l);
+    fixed.set(l.now, fixed.get(l.now) - l.qty);
+  }
+  const units = [], leftOut = [], stuck = [];
+  for (const u of byUnit.values()) {
+    u.qty = u.lines.reduce((n, l) => n + l.qty, 0);
+    u.orders = [...new Set(u.lines.flatMap(l => l.orders))];
+    const all = u.lines[0].fills.map((f, i) => ({ name: f.name || rows.get(u.lines[0].general).blank, blankId: f.blankId, keys: u.lines.map(l => l.fills[i].key) }));
+    const now = u.lines.map(l => l.now), same = all.find(x => x.keys.every((k, i) => k === now[i]));
+    if (same) same.isNow = true;
+    else all.push({ name: new Set(now.map(k => rows.get(k).blankId)).size === 1 ? rows.get(now[0]).blank : "As picked now", keys: now, isNow: true });
+    // Names that tell the garments apart: the color when it isn't the blank's own, the vendor (then the number) when two match.
+    const g = rows.get(u.lines[0].general), low = (v) => String(v || "").toLowerCase().replace(/\s+/g, ""), twice = (x) => all.filter(y => low(y.name) === low(x.name)).length > 1;
+    for (const x of all) { const colors = new Set(x.keys.filter(Boolean).map(k => rows.get(k).color)), c = [...colors][0]; if (colors.size === 1 && x.blankId !== g.blankId && c && low(c) !== low(g.color)) x.name += " · " + c; }
+    for (const more of [(x) => { const k = x.keys.find(Boolean); return k ? rows.get(k).vendor || "no vendor" : "not in these sizes"; }, (x) => "#" + (x.blankId || rows.get(x.keys[0]).blankId)])
+      all.filter(twice).map(x => [x, `${x.name} (${more(x)})`]).forEach(([x, name]) => { x.name = name; });
+    for (const x of all) {
+      const gone = x.keys.findIndex(k => !k);
+      let why = gone >= 0 ? `doesn't come in ${sizeText(u.lines[gone].general)}` : !x.isNow && x.keys.some(k => rows.get(k).archived) ? "is archived" : "";
+      if (!why) {
+        const want = new Map();
+        x.keys.forEach((k, i) => want.set(k, (want.get(k) || fixed.get(k) || 0) + u.lines[i].qty));
+        for (const [k, n] of want) { const bad = cantBuy(k, order(k, n)); if (bad) { why = `${bad} (${sizeText(k)})`; break; } }
+      }
+      if (why) leftOut.push({ unit: u.name, name: x.name, why, isNow: !!x.isNow }); else u.options.push(x);
+    }
+    if (u.options.length) { units.push(u); continue; }
+    stuck.push(u.name);   // nothing can be priced for it: it stays on the list as it is
+    for (const l of u.lines) fixed.set(l.now, (fixed.get(l.now) || 0) + l.qty);
+  }
+
+  // What one size comes to when `needed` pieces wait on it (worked out once per count).
+  const known = new Map();
+  const at = (k, needed) => {
+    const id = k + "\u0002" + needed;
+    if (!known.has(id)) { const r = order(k, needed), cents = priceOf(r); known.set(id, { vendor: r.vendor, goods: cents * r.toOrder, pieces: r.toOrder, cents, missing: r.vendor && cents > 0 ? 0 : r.toOrder, bad: cantBuy(k, r) }); }
+    return known.get(id);
+  };
+  // The list with none of the open lines on it; a combination only adds its own garments to that.
+  const touched = new Set(units.flatMap(u => u.options.flatMap(x => x.keys))), base = new Map();
+  for (const r of rows.values()) if (!base.has(r.vendor)) base.set(r.vendor, { goods: 0, pieces: 0 });
+  let restMissing = 0, noPrice = 0, noVendor = 0;
+  for (const k of rows.keys()) {
+    const x = at(k, fixed.get(k)), v = base.get(x.vendor);
+    v.goods += x.goods; v.pieces += x.pieces;
+    if (touched.has(k)) restMissing += x.missing; else { if (!(x.cents > 0)) noPrice += x.pieces; if (!x.vendor) noVendor += x.pieces; }
+  }
+  const names = [...base.keys()].sort((a, b) => (a === "") - (b === "") || a.localeCompare(b));
+  const rate = (vendor) => {
+    const v = vendorOf.get(vendor);
+    return o.shipping && Object.hasOwn(o.shipping, vendor) ? o.shipping[vendor] : v && v.pickup ? Math.round(v.pickup.price * 100) : null;
+  };
+  const needOf = (pick) => {
+    const need = new Map();
+    units.forEach((u, i) => u.options[pick[i]].keys.forEach((k, j) => need.set(k, (need.has(k) ? need.get(k) : fixed.get(k) || 0) + u.lines[j].qty)));
+    return need;
+  };
+  const price = (pick) => {
+    const sums = new Map(names.map(n => [n, { ...base.get(n) }]));
+    let problem = "", short = restMissing;
+    for (const [k, n] of needOf(pick)) {
+      const was = at(k, fixed.get(k) || 0), x = at(k, n), v = sums.get(x.vendor);
+      v.goods += x.goods - was.goods; v.pieces += x.pieces - was.pieces; short += x.missing - was.missing;
+      if (x.bad && !problem) problem = `${rows.get(k).blank} ${x.bad} (${sizeText(k)}), and there aren't enough in stock for all of these`;
+    }
+    const vendors = [];
+    for (const [vendor, v] of sums) if (v.pieces > 0) {
+      const fs = (vendorOf.get(vendor) || {}).freeShipping || null, free = freeShipMet_(fs, v.goods, v.pieces);
+      vendors.push({ vendor, goods: v.goods, pieces: v.pieces, free, freeShipping: fs, shipping: !vendor || free ? 0 : rate(vendor) });
+    }
+    const goods = vendors.reduce((t, v) => t + v.goods, 0), shipping = vendors.reduce((t, v) => t + (v.shipping || 0), 0);
+    return { pick, goods, shipping, total: goods + shipping, pieces: vendors.reduce((t, v) => t + v.pieces, 0), vendors, unknown: vendors.filter(v => v.shipping == null).map(v => v.vendor),
+      short, problem, isNow: units.every((u, i) => u.options[pick[i]].isNow), changes: pick.filter((p, i) => !units[i].options[p].isNow).length };
+  };
+  const buyOf = (c) => {
+    const out = new Map(), need = needOf(c.pick);
+    for (const [k, r] of rows) { const x = at(k, need.has(k) ? need.get(k) : fixed.get(k)); if (x.pieces > 0) (out.get(x.vendor) || out.set(x.vendor, []).get(x.vendor)).push({ blank: r.blank, color: r.color, size: r.size, qty: x.pieces, cents: x.cents }); }
+    return out;
+  };
+  const rank = (c) => c.problem ? 2 : c.unknown.length || c.short ? 1 : 0;
+  const better = (a, b) => rank(a) - rank(b) || a.total - b.total || a.vendors.length - b.vendors.length || a.changes - b.changes;
+
+  const possible = units.reduce((n, u) => n * u.options.length, units.length ? 1 : 0), seen = new Map();
+  const look = (pick) => { const id = pick.join(); if (!seen.has(id) && seen.size < STANDIN_MAX_COMBOS_) seen.set(id, price(pick)); };
+  if (possible && possible <= STANDIN_MAX_COMBOS_) {
+    for (let n = 0; n < possible; n++) { let left = n; look(units.map(u => { const p = left % u.options.length; left = Math.floor(left / u.options.length); return p; })); }
+  } else if (possible) {
+    // Too many to price them all: start from now and from the cheapest garments of every set of vendors, then keep
+    // changing one garment at a time in the best combination found so far.
+    const cost = (u, x) => x.keys.reduce((t, k, i) => t + priceOf(rows.get(k)) * u.lines[i].qty, 0);
+    const from = (x) => [...new Set(x.keys.map(k => rows.get(k).vendor))];
+    const sellers = [...new Set(units.flatMap(u => u.options.flatMap(from)))];
+    const sets = sellers.length <= 8 ? Array.from({ length: 2 ** sellers.length - 1 }, (_, n) => sellers.filter((_, i) => (n + 1) >> i & 1)) : sellers.map(n => [n]).concat([sellers]);
+    look(units.map(u => Math.max(0, u.options.findIndex(x => x.isNow))));
+    for (const set of sets) look(units.map(u => {
+      const list = u.options.map((x, i) => ({ i, cost: cost(u, x), ok: from(x).every(v => set.includes(v)) }));
+      return list.sort((a, b) => b.ok - a.ok || a.cost - b.cost)[0].i;
+    }));
+    const done = new Set();
+    while (seen.size < STANDIN_MAX_COMBOS_) {
+      let best = null;
+      for (const c of seen.values()) if (!done.has(c) && (!best || better(c, best) < 0)) best = c;
+      if (!best) break;
+      done.add(best);
+      units.forEach((u, i) => u.options.forEach((_, p) => { if (p !== best.pick[i]) look(best.pick.map((q, j) => j === i ? p : q)); }));
+    }
+  }
+  const combos = [...seen.values()];
+  // Pieces with no vendor or price that every combination needs make no difference between them: only a note.
+  const everyShort = combos.reduce((n, c) => Math.min(n, c.short), Infinity);
+  for (const c of combos) c.short -= everyShort;
+  combos.sort(better);
+  return { units, leftOut, stuck, pickedPieces, startedPieces, possible, combos, buyOf, now: combos.find(c => c.isNow && !c.problem) || null, noPrice, noVendor, everyShort: combos.length ? everyShort : 0,
+    vendors: [...new Set(combos.flatMap(c => c.vendors.map(v => v.vendor)))].filter(Boolean).sort((a, b) => a.localeCompare(b))
+      .map(vendor => ({ vendor, freeShipping: (vendorOf.get(vendor) || {}).freeShipping || null, rate: rate(vendor) })) };
+}
+// The window. It only compares: garments are picked on the order lines (Choose garment…).
+function showOrderOptimizer_(report, view){
+  // The two boxes stay as they were while you're on the page; a typed shipping charge is for this window only.
+  const opt = view.optimizer = { bySize: false, repick: false, ...view.optimizer, shipping: Object.create(null) };
+  const { ov } = inventoryModal_("Order optimizer", `
+    <div style="font-size:13px;color:#555;margin-bottom:10px;">Compares the garments that can fill the open orders and finds the lowest landed price: the whole list at the vendors' prices plus each vendor's shipping, before tax. A blank with no vendor price counts at its own cost, so the goods can differ from the page's total. It changes nothing. To use an option, pick its garments on the order lines (Choose garment…).</div>
+    <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px;margin-bottom:10px;">
+      <label><input type="checkbox" id="ooSize"${opt.bySize ? " checked" : ""}> Let each size use a different garment</label>
+      <label><input type="checkbox" id="ooRepick"${opt.repick ? " checked" : ""}> Reconsider garments already picked</label></div>
+    <div id="ooShip"></div><div id="ooBody"></div>`, 1160);
+  const $ = (id) => ov.querySelector("#" + id);
+  const cash = (cents) => adminMoney_(cents / 100), many = (n, one, more) => `${Number(n).toLocaleString()} ${n === 1 ? one : more || one + "s"}`;
+  const th = (t, right) => `<th class="admin-th"${right ? ' style="text-align:right;"' : ""}>${t}</th>`;
+  const td = "padding:6px 8px;border-top:1px solid #eee;font-size:13px;vertical-align:top;", num = td + "text-align:right;white-space:nowrap;";
+  const list = (items) => `<ul style="margin:4px 0 0 18px;padding:0;">${items.map(x => `<li>${x}</li>`).join("")}</ul>`;
+  const table = (head, body) => `<div style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;"><table style="width:100%;border-collapse:collapse;"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  const h = (t) => `<h4 style="margin:18px 0 6px;font-size:14px;">${t}</h4>`;
+  let shown = 200, shipFor = null;
+  const draw = () => {
+    const r = optimizeStandIns_(report, { useStock: view.useStock, includeRestock: view.includeRestock, edits: view.restockEdits, ...opt });
+    const best = r.combos[0], garments = (c) => r.units.map((u, i) => `<div><span style="color:#666;">${escapeHtml(u.name)}:</span> ${escapeHtml(u.options[c.pick[i]].name)}</div>`).join("");
+    const unsureOf = (c) => c.unknown.length || c.short;
+    const shipText = (c) => c.unknown.length ? `${c.shipping ? cash(c.shipping) + " + " : ""}not known` : c.shipping ? cash(c.shipping) : "Free";
+    const gap = (c, from) => !from || c.problem || c.short !== from.short || c.unknown.join() !== from.unknown.join() ? "—" : c.total === from.total ? "same" : (c.total > from.total ? "+" : "−") + cash(Math.abs(c.total - from.total));
+    const totalText = (c) => c.problem ? "—" : (unsureOf(c) ? "at least " : "") + cash(c.total);
+    const shortText = (c) => c.short ? `<div style="font-size:12px;color:#92400e;">${many(c.short, "piece")} of restock in it ${c.short === 1 ? "has" : "have"} no vendor or no price.</div>` : "";
+    const tag = (c) => c.isNow ? ` <span class="pill pill-info">As it is now</span>` : "";
+    const vendorLine = (v) => `${escapeHtml(v.vendor || "No vendor set")}: ${cash(v.goods)}, ${many(v.pieces, "piece")} · ${!v.vendor ? "shipping not counted" : v.shipping == null ? "shipping not known" : v.free ? "free shipping" : cash(v.shipping) + " shipping"}${v.vendor && !v.free && v.freeShipping ? ` (${escapeHtml(freeShipProgress_(v.freeShipping, v.goods, v.pieces).label)} for free shipping)` : ""}`;
+    const change = (c) => r.units.flatMap((u, i) => {
+      const x = u.options[c.pick[i]], orders = new Set();
+      u.lines.forEach((l, j) => { if (x.keys[j] !== l.now) l.orders.forEach(id => orders.add(id)); });
+      return orders.size ? [`${escapeHtml(x.name)} for ${escapeHtml(u.name)} on ${[...orders].map(escapeHtml).join(", ")}`] : [];
+    });
+    // The shipping boxes are drawn again only when the vendors change, so Tab from one to the next still works.
+    const names = r.vendors.map(v => v.vendor).join("\u0001"), money2 = (v) => v.rate == null ? "" : (v.rate / 100).toFixed(2);
+    if (names === shipFor) ov.querySelectorAll(".oo-ship").forEach(inp => { inp.value = money2(r.vendors.find(v => v.vendor === inp.dataset.vendor)); });
+    else $("ooShip").innerHTML = r.vendors.length ? `<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-end;font-size:13px;border:1px solid #e5e7eb;border-radius:6px;padding:10px;">
+      ${r.vendors.map(v => v.freeShipping && v.freeShipping.overCents === 0 ? `<span>${escapeHtml(v.vendor)}<br>always ships free</span>` : `<label>${escapeHtml(v.vendor)} shipping ($)<br><input type="number" class="oo-ship" data-vendor="${escapeHtml(v.vendor)}" min="0" step="0.01" placeholder="not set" value="${money2(v)}" style="width:100px;"><span style="display:block;font-size:11px;color:#666;">${v.freeShipping ? "free " + escapeHtml(freeShipText_(v.freeShipping)) : "no free shipping"}</span></label>`).join("")}
+      <span style="flex:1;min-width:200px;font-size:12px;color:#666;">Per order, from the vendor's Flat-rate. A change here is only for this comparison; save it on the vendor to keep it.</span></div>` : "";
+    shipFor = names;
+    ov.querySelectorAll(".oo-ship").forEach(inp => inp.onchange = () => {
+      const n = Number(inp.value), t = inp.value.trim();
+      if (t && Number.isFinite(n) && n >= 0) opt.shipping[inp.dataset.vendor] = Math.round(n * 100); else delete opt.shipping[inp.dataset.vendor];
+      draw();
+    });
+    const notes = [
+      r.pickedPieces ? `${many(r.pickedPieces, "piece")} with a garment already picked ${r.pickedPieces === 1 ? "stays" : "stay"} as picked.` : "",
+      r.noVendor ? `${many(r.noVendor, "piece")} on the list ${r.noVendor === 1 ? "has" : "have"} no vendor, so no shipping is counted for ${r.noVendor === 1 ? "it" : "them"}.` : "",
+      r.noPrice ? `${many(r.noPrice, "piece")} on the list ${r.noPrice === 1 ? "has" : "have"} no price, so every total is low by the same amount.` : "",
+      r.startedPieces ? `${many(r.startedPieces, "piece")} on lines already partly made ${r.startedPieces === 1 ? "keeps its" : "keep their"} garment.` : "",
+      r.everyShort ? `${many(r.everyShort, "piece")} of restock in every combination ${r.everyShort === 1 ? "has" : "have"} no vendor or no price.` : "",
+      r.stuck.length ? `Nothing can be compared for ${r.stuck.join(", ")}.` : "",
+    ].filter(Boolean);
+    const left = r.leftOut.length ? h("Garments left out") + `<div id="ooLeft" style="font-size:13px;">${list(r.leftOut.map(x => `${escapeHtml(x.name)} for ${escapeHtml(x.unit)}: ${escapeHtml(x.why)}${x.isNow ? " (as it is now)" : ""}`))}${!opt.bySize && r.leftOut.some(x => /^doesn't come in/.test(x.why)) ? `<div style="margin-top:4px;color:#666;">Tick “Let each size use a different garment” to use a garment for the sizes it does come in.</div>` : ""}</div>` : "";
+    const noteHtml = notes.length ? `<div style="font-size:12px;color:#92400e;margin-top:8px;">${notes.map(escapeHtml).join(" ")}</div>` : "";
+    if (!best) {
+      $("ooBody").innerHTML = `<div class="admin-empty" style="margin-top:10px;">${r.stuck.length ? "No garment for these orders has both a vendor and a price, so there is nothing to compare." : r.startedPieces && !r.pickedPieces ? "Every line that has stand-ins is already partly made, so its garment can't be changed." : r.pickedPieces ? "Every line that has stand-ins already has a garment picked. Tick “Reconsider garments already picked” to compare them." : "No blank waiting to be ordered has stand-ins. Add one on Blanks (⋯ → Add stand-in)."}</div>${noteHtml}${left}`;
+      return;
+    }
+    // Without the missing charge these already come to no more than the lowest one.
+    const unsure = r.combos.filter(c => !c.problem && unsureOf(c) && c.total <= best.total);
+    const missing = [...new Set(unsure.flatMap(c => c.unknown))], shelf = unsure.some(c => c.short);
+    const top = r.combos.filter(c => !c.problem).slice(0, 5), orders = new Set(r.units.flatMap(u => u.orders));
+    const buys = top.map(r.buyOf);
+    $("ooBody").innerHTML = `${noteHtml}
+      ${unsure.length ? `<div role="alert" id="ooUnsure" style="font-size:13px;color:#92400e;margin-top:8px;">${unsure.includes(best) ? "The lowest landed price can't be told yet" : `${many(unsure.length, "combination")} could be lower still`}:${missing.length ? ` shipping isn't known for ${escapeHtml(missing.join(", "))}. Type what a small order costs to ship above.` : ""}${shelf ? " some restock has no vendor or no price. Set them on the blank." : ""}</div>` : ""}
+      ${top.length ? h("Best options") + `<div style="font-size:13px;color:#555;margin-bottom:6px;">For ${many(r.units.reduce((n, u) => n + u.qty, 0), "piece")} on ${many(orders.size, "order")}. ${opt.bySize ? "Each size of a blank gets" : "Each blank gets"} one garment for all its orders, so picking one by hand for a single order can come out lower still. ${r.now ? "" : "What is on the list now can't be priced, so there is no difference from now to show."}</div>` +
+        table(th("") + `<th class="admin-th" style="min-width:180px;">Garments</th>` + `<th class="admin-th" style="min-width:170px;">Vendors</th>` + th("Goods", 1) + th("Shipping", 1) + th("Landed total", 1) + th("Each", 1) + th("Over the lowest", 1) + th("Against now", 1), top.map((c, i) => `<tr class="oo-top">
+          <td style="${td}white-space:nowrap;"><strong>${i + 1}</strong>${i === 0 && !unsureOf(c) ? ` <span class="pill pill-ok">Lowest</span>` : ""}${tag(c)}</td>
+          <td style="${td}">${garments(c)}${shortText(c)}<details style="margin-top:4px;font-size:12px;"><summary style="cursor:pointer;color:#2563eb;">What to buy</summary>
+            ${c.vendors.map(v => `<div style="margin-top:4px;"><strong>${escapeHtml(v.vendor || "No vendor set")}</strong>${list((buys[i].get(v.vendor) || []).map(b => `${b.qty} × ${escapeHtml([b.blank, b.color, b.size].filter(Boolean).join(" · "))} at ${b.cents ? cash(b.cents) : "no price"}`))}</div>`).join("") || "Nothing: stock covers it."}
+            ${change(c).length ? `<div style="margin-top:4px;"><strong>Garments to pick</strong>${list(change(c))}</div>` : ""}</details></td>
+          <td style="${td}font-size:12px;">${c.vendors.map(v => `<div>${vendorLine(v)}</div>`).join("") || "—"}</td>
+          <td style="${num}">${cash(c.goods)}</td><td style="${num}">${shipText(c)}</td><td style="${num}font-weight:700;">${totalText(c)}</td><td style="${num}">${c.pieces && !unsureOf(c) ? cash(c.total / c.pieces) : "—"}</td>
+          <td style="${num}">${i ? gap(c, best) : "—"}</td><td style="${num}">${c.isNow ? "—" : gap(c, r.now)}</td></tr>`).join("")) : ""}
+      ${h(`All combinations considered (${r.combos.length.toLocaleString()})`)}
+      <div id="ooCount" style="font-size:13px;color:#555;margin-bottom:6px;">${r.units.map(u => `${escapeHtml(u.name)}: ${many(u.options.length, "garment")}`).join(" × ")}.${r.possible > r.combos.length ? ` There are ${r.possible > 1e9 ? "more than a billion" : r.possible.toLocaleString()} possible combinations, too many to price. These are the most promising ones, so a cheaper one could exist.` : ""}</div>
+      ${table(th("") + th("Garments") + th("Goods", 1) + th("Shipping", 1) + th("Landed total", 1) + th("Over the lowest", 1), r.combos.slice(0, shown).map((c, i) => `<tr class="oo-all"${c.problem ? ' style="opacity:.6;"' : ""}>
+        <td style="${td}white-space:nowrap;">${i + 1}${tag(c)}</td><td style="${td}">${garments(c)}${shortText(c)}${c.problem ? `<div style="font-size:12px;color:#b03a2e;">Can't be bought: ${escapeHtml(c.problem)}.</div>` : ""}</td>
+        <td style="${num}">${c.problem ? "—" : cash(c.goods)}</td><td style="${num}">${c.problem ? "—" : shipText(c)}</td><td style="${num}font-weight:700;">${totalText(c)}</td><td style="${num}">${i ? gap(c, best) : "—"}</td></tr>`).join(""))}
+      ${r.combos.length > shown ? `<button type="button" class="admin-btn admin-btn-secondary" id="ooMore" style="margin-top:8px;">Show all ${r.combos.length.toLocaleString()}</button>` : ""}
+      ${left}`;
+    if ($("ooMore")) $("ooMore").onclick = () => { shown = Infinity; draw(); };
+  };
+  $("ooSize").onchange = (e) => { opt.bySize = e.target.checked; draw(); };
+  $("ooRepick").onchange = (e) => { opt.repick = e.target.checked; draw(); };
+  draw();
 }
 
 // What to add to reach free shipping — pure. base = lines already in the order [{blankId, color, size, qty, price}];
@@ -32108,13 +32350,13 @@ function showVendorFormModal_(vendor, onSaved){
       <label class="pick-row" style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" id="vfmNone"${f.noFreeShipping ? " checked" : ""}> No free shipping — this vendor always charges for shipping</label>
     </fieldset>
     <fieldset style="border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;margin:0 0 12px;">
-      <legend><label class="pick-row"><input type="checkbox" id="vfmPickup"${f.pickup ? " checked" : ""}> Flat-rate local pickup</label></legend>
+      <legend><label class="pick-row"><input type="checkbox" id="vfmPickup"${f.pickup ? " checked" : ""}> Flat-rate</label></legend>
       <div id="vfmPickupFields" style="font-size:13px;">
         <div style="display:flex;gap:12px;flex-wrap:wrap;">
-          <label style="flex:1;min-width:150px;">Pickup name<br><input id="vfmPickupLabel" maxlength="80" value="${escapeHtml(f.pickup?.label || "")}" placeholder="FedEx local pickup" style="${inp}width:100%;"></label>
+          <label style="flex:1;min-width:150px;">Name<br><input id="vfmPickupLabel" maxlength="80" value="${escapeHtml(f.pickup?.label || "")}" placeholder="Flat rate" style="${inp}width:100%;"></label>
           <label>Price per order ($)<br><input id="vfmPickupPrice" type="number" min="0" max="100000" step="0.01" placeholder="9.99" value="${f.pickup ? f.pickup.price.toFixed(2) : ""}" style="${inp}width:110px;"></label>
         </div>
-        <div class="admin-note">The pickup fee applies once per order. It drops to $0 when the order meets either free-shipping threshold above.</div>
+        <div class="admin-note">The flat rate applies once per order. It drops to $0 when the order meets either free-shipping threshold above.</div>
       </div>
     </fieldset>
     <label style="font-size:12px;font-weight:600;display:block;margin-bottom:12px;">Shipping time (business days)<br>

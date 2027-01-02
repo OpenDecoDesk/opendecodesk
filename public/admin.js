@@ -6617,11 +6617,11 @@ async function showChooseGarment_(orgId, orderId, itemId){
     const c = chosen();
     sizeSel.innerHTML = c ? `<option value="">Pick a color and size…</option>` + c.sizes.map((z, i) => `<option value="${i}">${escapeHtml([z.color, z.size].filter(Boolean).join(" · ") || "One size")}</option>`).join("") : "";
     if (c) {
-      const size = norm(d.general ? d.general.size : d.size);
+      const size = norm(d.size);
       let i = cur && cur.blankId === c.blankId ? c.sizes.findIndex(z => z.color === cur.color && z.size === cur.size) : -1;
-      if (i < 0) i = c.sizes.findIndex(z => norm(z.size) === size && d.general && norm(z.color) === norm(d.general.color));
-      if (i < 0) i = c.sizes.findIndex(z => norm(z.size) === size);
-      sizeSel.value = i < 0 ? "" : String(i);   // no match for the line's size: nothing is chosen for them
+      if (i < 0 && d.general) i = c.match;   // the one that is the line's color, by this or another maker's name
+      else if (i < 0 && c.sizes.filter(z => norm(z.size) === size).length === 1) i = c.sizes.findIndex(z => norm(z.size) === size);
+      sizeSel.value = i < 0 ? "" : String(i);   // not in the line's color and size: nothing is chosen for them
     }
     warn();
   };
@@ -24266,6 +24266,7 @@ function optimizeStandIns_(report, o){
     for (const x of all) { const colors = new Set(x.keys.filter(Boolean).map(k => rows.get(k).color)), c = [...colors][0]; if (colors.size === 1 && x.blankId !== g.blankId && c && low(c) !== low(g.color)) x.name += " · " + c; }
     for (const more of [(x) => { const k = x.keys.find(Boolean); return k ? rows.get(k).vendor || "no vendor" : "not in these sizes"; }, (x) => "#" + (x.blankId || rows.get(x.keys[0]).blankId)])
       all.filter(twice).map(x => [x, `${x.name} (${more(x)})`]).forEach(([x, name]) => { x.name = name; });
+    for (const x of all.filter(x => x.isNow && twice(x))) x.name += ", as picked now";   // one garment, in other colors than suggested
     for (const x of all) {
       const gone = x.keys.findIndex(k => !k);
       let why = gone >= 0 ? `doesn't come in ${sizeText(u.lines[gone].general)}` : !x.isNow && x.keys.some(k => rows.get(k).archived) ? "is archived" : "";
@@ -24395,9 +24396,10 @@ function showOrderOptimizer_(report, view){
     const tag = (c) => c.isNow ? ` <span class="pill pill-info">As it is now</span>` : "";
     const vendorLine = (v) => `${escapeHtml(v.vendor || "No vendor set")}: ${cash(v.goods)}, ${many(v.pieces, "piece")} · ${!v.vendor ? "shipping not counted" : v.shipping == null ? "shipping not known" : v.free ? "free shipping" : cash(v.shipping) + " shipping"}${v.vendor && !v.free && v.freeShipping ? ` (${escapeHtml(freeShipProgress_(v.freeShipping, v.goods, v.pieces).label)} for free shipping)` : ""}`;
     const change = (c) => r.units.flatMap((u, i) => {
-      const x = u.options[c.pick[i]], orders = new Set();
-      u.lines.forEach((l, j) => { if (x.keys[j] !== l.now) l.orders.forEach(id => orders.add(id)); });
-      return orders.size ? [`${escapeHtml(x.name)} for ${escapeHtml(u.name)} on ${[...orders].map(escapeHtml).join(", ")}`] : [];
+      const x = u.options[c.pick[i]], of = new Map();   // by the garment's color: an order gets one, another order may get another
+      u.lines.forEach((l, j) => { if (x.keys[j] === l.now) return; const [, color, size] = x.keys[j].split("\u0001"), g = of.get(color) || of.set(color, { orders: new Set(), sizes: new Set() }).get(color); g.sizes.add(size); l.orders.forEach(id => g.orders.add(id)); });
+      const on = (g) => `on ${[...g.orders].map(escapeHtml).join(", ")}`;
+      return of.size ? [`${escapeHtml(x.name)} for ${escapeHtml(u.name)}${of.size === 1 ? " " + on([...of.values()][0]) : ": " + [...of].map(([color, g]) => `${escapeHtml([color || "no color", ...[[...g.sizes].filter(Boolean).join(", ")].filter(Boolean)].join(" "))} ${on(g)}`).join("; ")}`] : [];
     });
     // The shipping boxes are drawn again only when the vendors change, so Tab from one to the next still works.
     const names = r.vendors.map(v => v.vendor).join("\u0001"), money2 = (v) => v.rate == null ? "" : (v.rate / 100).toFixed(2);
@@ -29997,7 +29999,8 @@ async function showBlankModal(blank, onSave) {
         ${standsForChoices.length ? blankPairsHtml_("blkStandsIn", "Stands in for", "general blanks this garment can fill; you pick it on the order line", standsForChoices, standsFor) : ""}
         ${filledByChoices.length ? blankPairsHtml_("blkStandIns", "Stand-ins for this blank", "garments that can fill this one, if it's a general blank", filledByChoices, filledBy) : ""}
         <label id="blkPricesUpBox" style="display:none;gap:8px;align-items:flex-start;font-size:13px;margin:-4px 0 14px;cursor:pointer;"><input type="checkbox" id="blkPricesUp"${f.pricesFromStandIns ? " checked" : ""} style="margin-top:2px;">
-          <span><b>Prices and weights from its stand-ins</b> <span style="color:#666;">— each color and size a stand-in also comes in takes the highest stand-in's vendor price and MAP, and the heaviest one's weight for shipping. Checked on every save and whenever a stand-in changes. They only go up: if a stand-in gets cheaper or lighter, lower it here yourself.</span></span></label>
+          <span><b>Colors, sizes, prices and weights from its stand-ins</b> <span style="color:#666;">— the colors and sizes all of them come in are put in below, to check before you save. Each color and size a stand-in also comes in takes the highest stand-in's vendor price and MAP, and the heaviest one's weight for shipping. Prices and weights are checked on every save and whenever a stand-in changes. They only go up: if a stand-in gets cheaper or lighter, lower it here yourself.</span></span></label>
+        <div id="blkCommon" style="display:none;font-size:12px;color:#555;margin:-6px 0 14px 24px;line-height:1.5;"><span id="blkCommonSays" role="status"></span> <button type="button" id="blkCommonAgain" style="padding:3px 10px;background:#e5e7eb;border:none;border-radius:4px;cursor:pointer;font-size:12px;">Put in their shared colors and sizes</button></div>
         <div style="font-size:13px;font-weight:600;margin-bottom:4px;">Colors</div>
         <div style="font-size:12px;color:#555;margin-bottom:8px;line-height:1.45;"><b>Vendor price</b> is what the vendor charges for one, before shipping — enter it when you check their prices; product prices are set from it. <b>Avg cost</b> is what the pieces on hand really cost, shipping and fees included, worked out from what you received; cost of goods uses it, so it isn't typed here.</div>
         ${isNew ? "" : `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;margin-bottom:10px;">
@@ -30015,6 +30018,81 @@ async function showBlankModal(blank, onSave) {
         </div>`, 620, { guard: true, onClose: () => resolve(null) });
     drawColors();
     blankPairsShow_(ov);
+
+    // The colors and sizes its stand-ins share (getCommonStandInSizes), put in the form while the box is ticked: when it is
+    // ticked, when a stand-in is ticked or unticked, on a blank that has none yet, and with the button. Not on opening a blank
+    // that has some: one taken out on purpose stays out. What was put in and not touched since goes again when the stand-ins
+    // change; left: what was taken out by hand in this window.
+    const plain = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, ""), sizeKey = (color, size) => plain(color) + "\u0001" + plain(size);
+    const asPut = (c, s) => [c.color, s.size, s.vendorPrice, s.mapPrice, s.weightOz, s.reorderPoint == null ? "" : s.reorderPoint, s.quantity].join("\u0001");
+    const left = new Set(), removed = new Set(), gone = new Set();   // gone: whole colors, in every size
+    let putting = null, putFor = "";   // putFor: the stand-ins what is put in came from
+    const leaveOut = (c, list) => { for (const name of [c.color, ...(c.from || [])]) removed.add(name); for (const s of list) for (const name of [c.color, ...(c.from || [])]) left.add(sizeKey(name, s.size)); };   // under each stand-in's name for it too
+    const putCommon = (again) => {
+      const ids = blankPairsTicked_(ov, "blkStandIns").map(c => Number(c.value)), on = ids.length > 0 && ov.querySelector("#blkPricesUp").checked, says = ov.querySelector("#blkCommonSays");
+      if (again) { left.clear(); removed.clear(); gone.clear(); }
+      ov.querySelector("#blkCommon").style.display = on ? "" : "none";
+      const mine = putting = (async () => {
+        await null;   // `mine` is set by then
+        let got = { colors: [], sizes: [], others: [] }, failed = null;
+        const stays = (c) => c.color.trim() && (!c.putIn || c.images.length || c.uploading || c.sizes.some(s => s.putIn !== asPut(c, s)));
+        syncFromDom();
+        if (on) {
+          says.textContent = "Looking at its stand-ins…";
+          try { got = await hoopApi_({ action: "getCommonStandInSizes", standInIds: ids, colors: colors.filter(stays).map(c => c.color), removed: [...removed] }); }
+          catch (e) { failed = "Couldn't read its stand-ins' colors and sizes: " + e.message; }
+        }
+        if (putting !== mine || !ov.isConnected) return;   // ticked again meanwhile
+        // What came from other stand-ins than these goes all the same, or a Save would keep it.
+        if (failed && putFor === ids.join()) { says.textContent = failed + " What is below is from before."; return; }   // (Save goes on with it)
+        putFor = on && !failed ? ids.join() : "";
+        syncFromDom();
+        // Whoever is typing in a color or size stays in it when the cards are drawn again.
+        const at = document.activeElement, on_ = at && at.closest("#blkColors") && colors[Number(at.dataset.ci)], size = on_ && at.dataset.si != null ? on_.sizes[Number(at.dataset.si)] : null;
+        const field = on_ && (at.dataset.sf || at.dataset.cfield) ? { c: on_, s: size, color: plain(on_.color), size: size && plain(size.size), sf: at.dataset.sf, typed: at.value, caret: at.type === "text" ? at.selectionStart : null } : null;
+        // The same card and row, with what is typed there as it is; else (drawn anew by this answer) the one of that name, left as the answer has it.
+        const fieldOf = (x) => {
+          const same = colors.includes(x.c) && (!x.s || x.c.sizes.includes(x.s)), c = same ? x.c : colors.find(c => plain(c.color) === x.color), ci = colors.indexOf(c), si = !x.sf || !c ? -1 : same ? c.sizes.indexOf(x.s) : c.sizes.findIndex(s => plain(s.size) === x.size);
+          const el = c && ov.querySelector(`[data-color-card="${ci}"] ${x.sf ? `[data-sf="${x.sf}"][data-si="${si}"]` : "[data-cfield]"}`);
+          if (el && same) el.value = x.typed;
+          return el;
+        };
+        const had = new Set(colors.filter(c => c.sizes.length).map(c => plain(c.color)));
+        for (const c of colors) c.sizes = c.sizes.filter(s => !s.putIn || s.putIn !== asPut(c, s));
+        colors = colors.filter(c => c.sizes.length || c.images.length || c.uploading || (c === on_ && !c.putIn) || !(c.putIn || !c.color.trim()));
+        const changed = new Set(), names = new Set();
+        let n = 0;
+        for (const z of got.sizes) {
+          const { from, out } = got.colors.find(x => x.color === z.color);
+          if ([z.color, ...(had.has(plain(z.color)) ? [] : [...from, ...out])].some(name => gone.has(plain(name)) || left.has(sizeKey(name, z.size)))) continue;
+          let c = colors.find(x => plain(x.color) === plain(z.color));
+          if (c && c.sizes.some(s => plain(s.size) === plain(z.size))) continue;
+          if (!c) colors.push(c = { color: z.color, images: [], sizes: [], putIn: true });
+          c.from = from;
+          const s = { size: z.size, vendorPrice: z.vendorPrice, mapPrice: z.mapPrice, weightOz: z.weightOz, quantity: 0 };
+          s.putIn = asPut(c, s); c.sizes.push(s); changed.add(c); names.add(plain(z.color)); n++;
+        }
+        const rank = (s) => { const i = SIZE_ORDER_ALL.indexOf(String(s.size || "").trim().toUpperCase()); return i < 0 ? 999 : i; };
+        for (const c of changed) c.sizes.sort((a, b) => rank(a) - rank(b));
+        if (!colors.length) colors.push({ color: "", images: [], sizes: [] });
+        drawColors();
+        if (field) { const el = fieldOf(field); if (el) { el.focus(); if (field.caret != null && field.caret <= el.value.length) el.setSelectionRange(field.caret, field.caret); } }
+        if (failed) { says.textContent = failed; return false; }
+        const count = (k, one) => `${k} ${one}${k === 1 ? "" : "s"}`, one = ids.length === 1;
+        const joined = got.colors.filter(x => new Set(x.from.concat(x.color).map(plain)).size > 1 && names.has(plain(x.color)));
+        says.textContent = (n ? `Put in below: ${count(n, "size")} in ${count(names.size, "color")}. Take out any you don't want, then save.`
+          : !got.sizes.length ? (one ? "Its stand-in has no colors and sizes yet." : "No color and size is in all of its stand-ins.")
+          : "It has the colors and sizes its stand-ins share" + (left.size || gone.size ? ", but for what you took out." : "."))
+          + (got.others.length && !one ? ` Not in all of them: ${got.others.slice(0, 12).join(", ")}${got.others.length > 12 ? ` and ${got.others.length - 12} more` : ""}.` : "")
+          + (joined.length ? ` Taken as one color: ${joined.map(x => `${x.color} (${x.from.join(", ")})`).join("; ")}.` : "");
+      })();
+      return mine;
+    };
+    ov.querySelector("#blkPricesUp").onchange = () => putCommon();
+    ov.querySelector("#blkCommonAgain").onclick = () => putCommon(true);
+    if (ov.querySelector("#blkPricesUp").checked && blankPairsTicked_(ov, "blkStandIns").length) {
+      if (colors.some(c => c.sizes.length)) ov.querySelector("#blkCommon").style.display = ""; else putCommon();
+    }
 
     ov.querySelector("#blkAddColor").onclick = () => { syncFromDom(); colors.push({ color: "", images: [], sizes: [] }); drawColors(); };
     if (!isNew) {
@@ -30045,7 +30123,7 @@ async function showBlankModal(blank, onSave) {
 
     ov.addEventListener("click", e => {
       const t = e.target;
-      if (t.dataset.colorRm != null) { syncFromDom(); colors.splice(Number(t.dataset.colorRm), 1); if (!colors.length) colors.push({ color: "", images: [], sizes: [] }); drawColors(); }
+      if (t.dataset.colorRm != null) { syncFromDom(); const c = colors[Number(t.dataset.colorRm)]; if (c.color.trim() || c.putIn || c.sizes.some(s => s.existing)) { leaveOut(c, c.sizes); for (const name of [c.color, ...(c.from || [])]) gone.add(plain(name)); } colors.splice(Number(t.dataset.colorRm), 1); if (!colors.length) colors.push({ color: "", images: [], sizes: [] }); drawColors(); }
       else if (t.dataset.colorDup != null) {
         // Add another color with the same sizes & prices (stock starts at 0 — it's a new color).
         syncFromDom(); const src = colors[Number(t.dataset.colorDup)];
@@ -30072,7 +30150,7 @@ async function showBlankModal(blank, onSave) {
         colors.forEach((c, ci) => { if (ci === Number(t.dataset.vpAll)) return; (c.sizes || []).forEach(s => { const k = (s.size || "").trim().toUpperCase(); if (bySize.has(k) && s.vendorPrice !== bySize.get(k)) { s.vendorPrice = bySize.get(k); n++; } if (wBySize.has(k) && s.weightOz == null) { s.weightOz = wBySize.get(k); n++; } }); });
         drawColors(); showToast(n ? `Copied to ${n} size${n === 1 ? "" : "s"} in the other colors — Save to keep them.` : "The other colors already have these prices.");
       }
-      else if (t.dataset.sizeRm != null) { syncFromDom(); colors[Number(t.dataset.ci)].sizes.splice(Number(t.dataset.sizeRm), 1); drawColors(); }
+      else if (t.dataset.sizeRm != null) { syncFromDom(); leaveOut(colors[Number(t.dataset.ci)], [colors[Number(t.dataset.ci)].sizes[Number(t.dataset.sizeRm)]]); colors[Number(t.dataset.ci)].sizes.splice(Number(t.dataset.sizeRm), 1); drawColors(); }
       else if (t.dataset.imgRm != null) { syncFromDom(); colors[Number(t.dataset.ci)].images.splice(Number(t.dataset.imgRm), 1); drawColors(); }
     });
 
@@ -30082,23 +30160,39 @@ async function showBlankModal(blank, onSave) {
       e.target.closest("details").querySelectorAll("[data-pair]").forEach(l => { l.style.display = !q || l.textContent.toLowerCase().includes(q) ? "flex" : "none"; });
     });
     ov.addEventListener("change", async e => {
-      if (e.target.closest("#blkStandsIn, #blkStandIns")) { blankPairsShow_(ov); return; }
+      if (e.target.closest("#blkStandsIn, #blkStandIns")) { blankPairsShow_(ov); if (e.target.closest("#blkStandIns") && !e.target.closest("[data-pair-find]") && (putting || ov.querySelector("#blkPricesUp").checked)) putCommon(); return; }
       const inputEl = e.target;
       if (inputEl.dataset.imgAdd == null) return;
       const ci = Number(inputEl.dataset.imgAdd), file = inputEl.files && inputEl.files[0];
       if (!file) return;
-      const status = ov.querySelector(`[data-img-status="${ci}"]`);
-      if (status) status.textContent = "Uploading…";
-      try { syncFromDom(); const url = await uploadImage(file, "blanks"); colors[ci].images.push({ url, locationId: null }); drawColors(); }
-      catch (err) { if (status) status.textContent = (err && err.message) || "Couldn't upload it."; }
+      const c = colors[ci], say = (t) => { const el = ov.querySelector(`[data-img-status="${colors.indexOf(c)}"]`); if (el) el.textContent = t; };   // its card may move meanwhile
+      say("Uploading…");
+      c.uploading = (c.uploading || 0) + 1;
+      try { syncFromDom(); const url = await uploadImage(file, "blanks"); syncFromDom(); c.images.push({ url, locationId: null }); c.uploading--; drawColors(); }
+      catch (err) {
+        c.uploading--;
+        const why = (err && err.message) || "Couldn't upload it.";
+        // Its color went while it was on its way (another stand-in ticked), and was kept only for the photo.
+        if (c.putIn && !c.sizes.length && !c.images.length && !c.uploading && colors.includes(c)) { syncFromDom(); colors.splice(colors.indexOf(c), 1); if (!colors.length) colors.push({ color: "", images: [], sizes: [] }); drawColors(); showToast(why, true); }
+        else say(why);
+      }
     });
 
     ov.querySelector("#blkCancel").onclick = () => { close(); resolve(null); };
 
-    ov.querySelector("#blkSaveBtn").onclick = async () => {
-      syncFromDom();
+    ov.querySelector("#blkSaveBtn").onclick = oneAtATime_(async () => {
       const errEl = ov.querySelector("#blkErr");
       errEl.textContent = "";
+      if (putting) {   // what the stand-ins share may still be on its way, and another may be ticked meanwhile
+        const btn = ov.querySelector("#blkSaveBtn"), label = btn.textContent;
+        btn.disabled = true; btn.textContent = "Saving…";
+        let on, read;
+        do { on = putting; read = await on; } while (on !== putting);
+        if (!ov.isConnected) return;   // closed: nothing is saved
+        btn.disabled = false; btn.textContent = label;
+        if (read === false) { putting = null; errEl.textContent = "Its stand-ins' colors and sizes couldn't be read, so they aren't in. Use “Put in their shared colors and sizes” to try again, or save again to save without them."; return; }
+      }
+      syncFromDom();
       const odd = colors.flatMap(c => c.sizes.filter(s => (s.size || "").trim() && typeof s.quantity === "string").map(s => [c.color, s.size].filter(Boolean).join(" ")));
       if (odd.length) { errEl.textContent = `Enter a whole number, 0 or more, for the quantity of ${odd.slice(0, 5).join(", ")}.`; return; }
       // Per size: quantity (with what it was shown as), and the vendor price only when it was changed here.
@@ -30161,7 +30255,7 @@ async function showBlankModal(blank, onSave) {
         errEl.textContent = "Network error.";
         btn.disabled = false; btn.textContent = isNew ? "Create blank" : "Save changes";
       }
-    };
+    });
   });
 }
 

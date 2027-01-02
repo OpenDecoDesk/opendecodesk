@@ -617,13 +617,31 @@ garment with any blank.
 - The garment can't be changed once a piece of the line has been made.
 - One level only: a stand-in can't have stand-ins of its own.
 
-**Prices and weights from its stand-ins** is a box on the general blank's Edit window, there while it has stand-ins. With
-it ticked, each color and size of the general blank is kept at or above its stand-ins:
+**Which color fills which.** A stand-in fills a size in the color of the same name; capitals and spaces don't matter.
+When it has no color of that name, another maker's name for the same color counts: “True Navy”, “Dark Navy” or “Navy Blue”
+for “Navy”, “Jet Black” for “Black”, “Sport Red” for “True Red”. When it has both “Navy” and “True Navy”, “Navy” is filled
+by “Navy”. Only words known to leave a color what it is are looked past (True, Sport, Team, Classic, Solid and the
+like). “Light Blue” isn't “Blue”, “Hot Pink” isn't “Pink”, “Navy Heather” and “Navy/Gold” aren't “Navy”, and “Sport Grey”
+isn't “Grey”. For two other names of one color, add the general blank's color by hand or rename one. A stand-in with one
+color of a size fills every color. When two of a stand-in's colors would do (“True Navy” and “Dark Navy” for “Navy”), each
+order gets one of them for all its sizes where one covers them; the order optimizer and Choose garment pick the same one.
+
+**Colors, sizes, prices and weights from its stand-ins** is a box on the general blank's window, there while it has
+stand-ins. Ticking it puts the colors and sizes all of them come in on the general blank, each at the highest vendor price
+and MAP and the heaviest weight of theirs. They are only in the window until you save: take out any you don't want.
+
+- A color counts when every stand-in in use has it, under the same or a similar name (see below). Two names for one color
+  come in under the plain one, “True Navy” and “Dark Navy” as “Navy”, and the window says which it took as one, and which colors aren't in all.
+- They are worked out again when you tick or untick a stand-in, and when you open a general blank that has none yet.
+  Otherwise a color you took out stays out, and one a stand-in gets later isn't added: **Put in their shared colors and
+  sizes** does that.
+
+While it is ticked, each color and size of the general blank is kept at or above its stand-ins:
 
 - The vendor price and MAP are at least the highest stand-in's, and the weight (used for shipping) at least the heaviest
-  one's. One stand-in with that color and size is enough to count; sizes no stand-in has are left alone, and no size is added.
-- Colors and sizes match as they do on the order pages: capitals and spaces don't matter, and a stand-in with one color of
-  a size fills every color. A stand-in with no vendor price counts at its average cost. Archived ones don't count.
+  one's. One stand-in with that color and size is enough to count; sizes no stand-in has are left alone.
+- Colors and sizes match as they do on the order pages: see **Which color fills which** below. A stand-in with no vendor
+  price counts at its average cost. Archived ones don't count.
 - It is checked when you tick the box, when a stand-in is added, and whenever a price, weight, size or color of either
   blank changes: typed, from a file or a vendor, by a receipt, or by a merge.
 - Nothing is ever lowered. When a stand-in gets cheaper or stops standing in, lower the general blank yourself, down to

@@ -8105,7 +8105,7 @@ async function raiseGeneralPrices_(db, blankIds, { actor = "", raised: into = nu
       const changes = [];
       let maps = 0, weights = 0;
       for (const z of standIns.length ? sizesOf.get(Number(g.id)) || [] : []) {
-        const fills = standIns.flatMap(b => standInSizes_(sizesOf, b, z.color, z.size));
+        const fills = standIns.flatMap(b => standInSizes_(sizesOf, g.id, b, z.color, z.size));
         const most = (of) => fills.reduce((n, x) => Math.max(n, of(x)), 0), price = most(priceOf), map = most(mapOf), weight = most(weightOf);
         const more = price > priceOf(z), moreMap = map > mapOf(z), heavier = weight > weightOf(z);
         if (!more && !moreMap && !heavier) continue;
@@ -8138,7 +8138,60 @@ async function raiseGeneralPrices_(db, blankIds, { actor = "", raised: into = nu
   if (into) into.push(...raised.values());
   return [...raised.values()];
 }
-// The same after stock moved (a receipt, a void, a cost worked out again): the average cost is the price of a size with no
+// What the blank form puts on a general blank from the stand-ins ticked there: the colors and sizes every one of them in use
+// comes in, two makers' names for a color counting as one (colorPairs_), each at the highest price and MAP and the heaviest
+// weight of theirs, as raiseGeneralPrices_ would have it. Unlike there, a stand-in with one color doesn't count for every
+// color: its name is not the others'. `mine`: the colors already on the form; one of those keeps its name. `out`: the ones
+// taken off it. Returns { colors: [{ color, from: the stand-ins' names for it, out: which of `out` it is }],
+// sizes: [{ color, size, vendorPrice, mapPrice, weightOz }], others: the names of theirs that aren't in all }.
+export async function commonStandInSizes(db, blankIds, { mine = [], out = [] } = {}) {
+  const list = JSON.stringify(idList_(blankIds));
+  const [{ results: blanks }, { results: rows }] = await db.batch([
+    db.prepare("SELECT b.id FROM json_each(?) k CROSS JOIN blanks b ON b.id = k.value WHERE b.archivedAt IS NULL ORDER BY k.key").bind(list),
+    db.prepare(`SELECT z.blankId, z.color, z.size, z.vendorPriceCents, z.purchasePriceCents, z.mapPriceCents, z.weightOz FROM json_each(?) k CROSS JOIN blanks b ON b.id = k.value CROSS JOIN blank_sizes z ON z.blankId = b.id
+      LEFT JOIN blank_colors c ON c.blankId = z.blankId AND c.color = z.color WHERE b.archivedAt IS NULL ORDER BY k.key, c.sortOrder, z.id`).bind(list),
+  ]);
+  const sizesOf = sizesByBlank_(rows.filter(z => colorNorm_(z.size))), all = blanks.map(b => sizesOf.get(Number(b.id)) || []);
+  const given = (l) => (Array.isArray(l) ? l : []).map(c => String(c ?? "").slice(0, 80)).filter(c => c.trim()), kept = given(mine);
+  // Each stand-in's colors by name, and the names by plain color.
+  const colorsOf = all.map(l => new Map(l.map(z => [colorNorm_(z.color), z.color || ""])));
+  const byKey = colorsOf.map(m => { const of = new Map(); for (const c of m.values()) { const k = colorKey_(c); if (k) (of.get(k) || of.set(k, []).get(k)).push(c); } return of; });
+  // One name that all have stays; else it is the shortest of theirs without the makers' words: "True Navy" and "Sport Dark Navy" are "Navy".
+  const bare = (c) => withoutMakers_(c.trim().split(/\s+/), w => COLOR_SPELLINGS[w.toLowerCase()] || w.toLowerCase()).join(" "), inAll = (k) => colorsOf.every(m => m.has(k));
+  let names = new Map();
+  const first = [...(colorsOf[0] || new Map())], named = new Set(first.filter(([k]) => inAll(k)).map(([, c]) => colorKey_(c)));
+  for (const [k, c] of first) {
+    if (inAll(k)) { names.set(k, c); continue; }
+    const key = colorKey_(c);
+    if (!key || named.has(key) || !byKey.every(m => m.has(key))) continue;
+    named.add(key);
+    const name = byKey.flatMap(m => m.get(key)).map(bare).sort((a, b) => a.length - b.length || (a < b ? -1 : 1))[0];
+    names.set(colorNorm_(name), name);
+  }
+  const onForm = colorPairs_([...names.values()], kept), nameOf = new Map(kept.map(c => [colorNorm_(c), c])), taken = new Set();
+  names = [...names].map(([k, name]) => { const has = (onForm.get(k) || []).find(x => !taken.has(x)); if (has !== undefined) taken.add(has); return has === undefined ? name : nameOf.get(has); });
+  // Read back under those names, as the general blank will be: what is put in is what its prices are checked against later.
+  const pairs = colorsOf.map(m => colorPairs_([...kept, ...names], [...m.values()])), gone = colorPairs_(names, given(out)), used = new Set(), colors = [], sizes = [];
+  const outNames = new Map(given(out).map(c => [colorNorm_(c), c])), bySizes = all.map(l => { const of = new Map(); for (const z of l) { const k = colorNorm_(z.color); (of.get(k) || of.set(k, []).get(k)).push(z); } return of; });
+  for (const color of names) {
+    const hits = pairs.map(p => p.get(colorNorm_(color)) || []), bySize = new Map();
+    hits.forEach((h, i) => { for (const z of h.flatMap(k => bySizes[i].get(k))) {
+      const k = colorNorm_(z.size), x = bySize.get(k) || bySize.set(k, { size: z.size, of: new Set(), price: 0, map: 0, weight: 0 }).get(k);
+      x.of.add(i);
+      x.price = Math.max(x.price, z.vendorPriceCents != null ? Number(z.vendorPriceCents) : Number(z.purchasePriceCents) || 0);
+      x.map = Math.max(x.map, Number(z.mapPriceCents) || 0); x.weight = Math.max(x.weight, Number(z.weightOz) || 0);
+    } });
+    const shared = [...bySize.values()].filter(x => x.of.size === all.length);
+    if (!shared.length) continue;
+    const from = new Map(hits.flatMap((h, i) => h.map(k => [k, colorsOf[i].get(k)])));
+    for (const k of from.keys()) used.add(k);
+    colors.push({ color, from: [...from.values()], out: (gone.get(colorNorm_(color)) || []).map(k => outNames.get(k)) });
+    for (const x of shared) sizes.push({ color, size: x.size, vendorPrice: x.price ? fromCents(x.price) : null, mapPrice: x.map ? fromCents(x.map) : null, weightOz: x.weight || null });
+  }
+  const others = new Map(colorsOf.flatMap(m => [...m]).filter(([k]) => !used.has(k)));
+  return { colors, sizes, others: [...others.values()] };
+}
+// raiseGeneralPrices_ after stock moved (a receipt, a void, a cost worked out again): the average cost is the price of a size with no
 // vendor price. The stock is in the books by then, so a failure here is logged and must not pass for the move having failed;
 // the next change to either blank puts it right.
 const raiseAfterStock_ = (db, blankIds, opts) => raiseGeneralPrices_(db, blankIds, opts).catch((e) => { console.error("Keeping a general blank's prices up with its stand-ins failed:", e); return []; });
@@ -13740,8 +13793,8 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0,
     low ? { results: [] } : db.prepare("SELECT orgId, productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links").all(),
     // SELECT * so a database without the later columns (vendorConnectionId 0064, vendorPriceCents 0061) still works.
     low ? db.prepare("SELECT * FROM blanks WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify([...new Set(low.map(z => Number(z.blankId)))])).all()
-      : generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks`).all()),
-    low ? { results: low } : db.prepare("SELECT * FROM blank_sizes").all(),
+      : generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks ORDER BY id`).all()),
+    low ? { results: low } : db.prepare("SELECT * FROM blank_sizes ORDER BY id").all(),
   ]);
   const linkAt = new Map((low ? await lineLinks_(db, lines) : links).map(l => [[l.orgId, l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
   const blankAt = new Map(blanks.map(b => [Number(b.id), b]));
@@ -13778,8 +13831,8 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0,
     // For the order optimizer: what waits on the product's own blank, and what has been picked for it so far.
     if (state === "need" && own && !low) {
       const g = [Number(own.blankId), own.blankColor || "", own.blankSize || ""].join("\u0001"), started = Number(ln.made) > 0, k = [g, key, started].join("\u0002");   // started: its garment can't be changed any more (setLineBlank)
-      const f = fillable.get(k) || fillable.set(k, { general: g, now: key, started, qty: 0, orders: [] }).get(k);
-      f.qty += left; if (!f.orders.includes(ln.orderId)) f.orders.push(ln.orderId);
+      const f = fillable.get(k) || fillable.set(k, { general: g, now: key, started, byOrder: new Map() }).get(k);
+      f.byOrder.set(ln.orderId, (f.byOrder.get(ln.orderId) || 0) + left);
     }
   }
   // Sizes with fewer on hand than are set aside, and the orders that hold them (as getBlankShortfalls, from what is read here).
@@ -13834,13 +13887,12 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0,
 }
 
 // For a general blank's color + size: the blanks standing in for it (migrations/0134) with pieces of that size free —
-// [{blankId, name, color, size, free}]. Sizes match ignoring case and spaces; so do colors, except that a stand-in with
-// one color of that size matches whatever the general one calls it.
+// [{blankId, name, color, size, free}]. Which color and size fills which: standInSizes_.
 function standInFree_(blanks, sizes, reserved) {
   const of = standInsOf_(blanks), sizesOf = sizesByBlank_(sizes);
   return (blankId, color, size) => {
     const out = [];
-    for (const b of of.get(Number(blankId)) || []) for (const z of standInSizes_(sizesOf, b, color, size)) {
+    for (const b of of.get(Number(blankId)) || []) for (const z of standInSizes_(sizesOf, blankId, b, color, size)) {
       const free = (Number(z.quantity) || 0) - (reserved[[z.blankId, z.color || "", z.size || ""].join("|")] || 0);
       if (free > 0) out.push({ blankId: Number(b.id), name: b.name || "", color: z.color || "", size: z.size || "", free });
     }
@@ -13858,22 +13910,88 @@ function sizesByBlank_(sizes) {
   for (const z of sizes) { const id = Number(z.blankId); (of.get(id) || of.set(id, []).get(id)).push(z); }
   return of;
 }
-// The size rows of stand-in `b` that fill a general blank's color + size (sizesOf: sizesByBlank_, not changed after).
+// ---- Which of a stand-in's colors a general blank's color is ----
+// The same name first (capitals and spaces don't matter). A color with no such partner takes one that is the same color under
+// another maker's name (colorKey_): "Navy", "True Navy", "Sport Dark Navy" and "Navy Blue". Only words known to leave a color
+// what it is are looked past: "Hot Pink" isn't "Pink", and a word nobody listed here makes another color.
+const MAKERS_WORDS = new Set("true sport team classic solid basic pure standard new athletic collegiate varsity official uniform authentic".split(" "));
+// A shade named with its family is the shade ("Navy Blue" is "Navy"), and these are dark as they are ("Dark Navy" too).
+const SHADES_OF = { blue: "navy royal sky carolina columbia sapphire", green: "forest kelly hunter olive lime mint moss military army sage", grey: "charcoal graphite ash silver heather", red: "cardinal maroon burgundy wine" };
+const SHADE_FAMILY = new Map(Object.entries(SHADES_OF).flatMap(([family, shades]) => shades.split(" ").map(x => [x, family])));
+const DARK_SHADES = new Set("navy black forest maroon burgundy royal".split(" "));
+const COLOR_WORDS = new Set([...SHADE_FAMILY.keys(), ...Object.keys(SHADES_OF), ..."black white gold purple pink brown yellow orange teal tan khaki".split(" ")]);
+const COLOR_SPELLINGS = { gray: "grey", lt: "light", dk: "dark", hthr: "heather", htr: "heather", heathered: "heather" };
+const colorNorm_ = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, "");
+// "Sport Grey" and "Athletic Grey" are colors of their own (heathers), not a maker's grey.
+// "Jet" is a maker's word for black only.
+const withoutMakers_ = (words, wordOf = (w) => w) => { const black = words.some(w => wordOf(w) === "black"), rest = words.filter(w => !MAKERS_WORDS.has(wordOf(w)) && !(black && wordOf(w) === "jet")); return !rest.length || (rest.length === 1 && wordOf(rest[0]) === "grey" && words.some(w => /^(sport|athletic)$/.test(wordOf(w)))) ? words : rest; };
+// "Navy-Gold" and "Navy-Heather Grey" are two tones; "Navy-Blue" and "Navy-Heather" are one. `next`: the word after `b`.
+const twoTones_ = (...words) => {
+  const [a, b, next] = words.map(w => COLOR_SPELLINGS[w] || w);
+  if (!COLOR_WORDS.has(a) || !COLOR_WORDS.has(b) || a === "heather" || SHADE_FAMILY.get(a) === b) return false;
+  return b === "heather" ? next === "grey" && a !== "grey" : SHADE_FAMILY.get(b) !== a;
+};
+// A color's plain name to compare by: "navy" for all of the above. Each tone of a two-tone name by itself, in its order.
+function colorKey_(color) {
+  const tones = String(color || "").toLowerCase().replace(/(\p{L}+)\s*-\s*(?=(\p{L}+)(?:\s+(\p{L}+))?)/gu, (m, a, b, next) => a + (twoTones_(a, b, next) ? "/" : " ")).split(/[\/&+|,;]|\b(?:and|with|w)\b/)
+    .map(t => (t.match(/[\p{L}\p{N}]+/gu) || []).map(w => COLOR_SPELLINGS[w] || w)).filter(t => t.length);
+  return tones.map(t => {
+    const families = new Set(t.map(w => SHADE_FAMILY.get(w))), dark = t.some(w => DARK_SHADES.has(w)) && !t.includes("heather");
+    return withoutMakers_(t).filter(w => !families.has(w) && !(dark && (w === "dark" || w === "deep"))).sort().join(" ");
+  }).join("/");
+}
+// Map color (colorNorm_) of `ours` → the colors (colorNorm_) of `theirs` it is; a color that is none of them is left out.
+// A color whose own name is on the other side is never taken for a similar one.
+function colorPairs_(ours, theirs) {
+  const distinct = (list) => new Map(list.map(c => [colorNorm_(c), c])), mine = distinct(ours), other = distinct(theirs), of = new Map(), byKey = new Map();
+  for (const [k, c] of other) { const key = mine.has(k) ? "" : colorKey_(c); if (key) (byKey.get(key) || byKey.set(key, []).get(key)).push(k); }
+  for (const [k, c] of mine) { const hits = other.has(k) ? [k] : byKey.get(colorKey_(c)); if (hits) of.set(k, hits); }
+  return of;
+}
+// The size rows of stand-in `b` that fill a color + size of general blank `generalId` (sizesOf: sizesByBlank_, not changed
+// after): all of that size in that color or a similar one (colorPairs_), and a garment with one color of a size fills every color.
 // Each blank's rows are put by size and color once: a large blank is asked about for every size of the general one.
 const standInIndex_ = new WeakMap();
-function standInSizes_(sizesOf, b, color, size) {
-  const norm = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, ""), put = (m, k, z) => (m.get(k) || m.set(k, []).get(k)).push(z);
-  const of = standInIndex_.get(sizesOf) || standInIndex_.set(sizesOf, new Map()).get(sizesOf), id = Number(b.id);
-  let at = of.get(id);
+function standInSizes_(sizesOf, generalId, b, color, size) {
+  const put = (m, k, z) => (m.get(k) || m.set(k, []).get(k)).push(z), index = standInIndex_.get(sizesOf) || standInIndex_.set(sizesOf, new Map()).get(sizesOf), id = Number(b.id);
+  let at = index.get(id);
   if (!at) {
-    of.set(id, at = { size: new Map(), both: new Map() });
-    for (const z of sizesOf.get(id) || []) { const k = norm(z.size); put(at.size, k, z); put(at.both, k + "\u0001" + norm(z.color), z); }
+    index.set(id, at = { size: new Map(), both: new Map(), pairs: new Map() });
+    for (const z of sizesOf.get(id) || []) { const k = colorNorm_(z.size); put(at.size, k, z); put(at.both, k + "\u0001" + colorNorm_(z.color), z); }
   }
-  const same = at.size.get(norm(size)) || [];
-  return same.length === 1 ? same : at.both.get(norm(size) + "\u0001" + norm(color)) || [];
+  const same = at.size.get(colorNorm_(size)) || [], colorsOf = (x) => (sizesOf.get(Number(x)) || []).map(z => z.color), c = colorNorm_(color);
+  if (same.length <= 1) return same;
+  let pairs = at.pairs.get(Number(generalId));
+  if (!pairs) at.pairs.set(Number(generalId), pairs = { ours: new Set(colorsOf(generalId).map(colorNorm_)), of: colorPairs_(colorsOf(generalId), colorsOf(id)), more: new Map() });
+  // A color the general blank doesn't have itself (taken off it since the order) is looked at beside those it has.
+  const of = pairs.ours.has(c) ? pairs.of : pairs.more.get(c) || pairs.more.set(c, colorPairs_([...colorsOf(generalId), color], colorsOf(id))).get(c);
+  return (of.get(c) || []).flatMap(k => at.both.get(colorNorm_(size) + "\u0001" + k) || []);
+}
+// Which of the size rows `fit` (standInSizes_) of stand-in `b` an order takes for a general blank's color, when more than one of
+// the stand-in's colors would do. `waiting` as standInChoices_ has it. Returns pick(orderId, generalId, color, b, fit): a row, or undefined.
+function standInPicker_(sizesOf, waiting) {
+  // Of two of a stand-in's colors that would do, each order gets one for all its sizes when there is one: the color its pieces
+  // already made are in, then the one that comes in the most of its sizes, then what is picked for it, then the most in
+  // stock of those, then the one in the most sizes, then by name: never by the order of the rows, which the screens read differently. Every order by itself: what another one waits for changes nothing.
+  const orderWaits = new Map(), colorSizes = new Map(), best = new Map(), split = (key) => key.split("\u0001");
+  for (const w of waiting) { const [id, color, size] = split(w.general); for (const [orderId, qty] of w.byOrder) { const k = JSON.stringify([orderId, id, color]); (orderWaits.get(k) || orderWaits.set(k, []).get(k)).push({ size: colorNorm_(size), qty, now: split(w.now), started: w.started }); } }
+  const sizesInColor = (b, color) => {
+    if (!colorSizes.has(b)) { const of = new Map(); for (const z of sizesOf.get(Number(b.id)) || []) { const c = z.color || ""; const in_ = of.get(c) || of.set(c, new Map()).get(c), k = colorNorm_(z.size); in_.set(k, (in_.get(k) || 0) + Math.max(0, Number(z.quantity) || 0)); } colorSizes.set(b, of); }
+    return colorSizes.get(b).get(color || "");
+  };
+  const worth = (orderId, id, color, b, itsColor) => {
+    const k = JSON.stringify([orderId, id, color, Number(b.id), itsColor || ""]);
+    if (!best.has(k)) {
+      const comesIn = sizesInColor(b, itsColor), waits = orderWaits.get(JSON.stringify([orderId, id, color])) || [], fits = waits.filter(x => comesIn.has(x.size)), onIt = waits.filter(x => Number(x.now[0]) === Number(b.id) && x.now[1] === (itsColor || ""));
+      best.set(k, [onIt.filter(x => x.started).length, new Set(fits.map(x => x.size)).size, onIt.length, fits.reduce((n, x) => n + Math.min(x.qty, comesIn.get(x.size)), 0), comesIn.size]);
+    }
+    return best.get(k);
+  };
+  const byText = (a, b) => { const x = String(a || ""), y = String(b || ""); return x < y ? -1 : x > y ? 1 : 0; };
+  return (orderId, id, color, b, fit) => fit.length < 2 ? fit[0] : fit.map(z => [worth(orderId, String(id), color || "", b, z.color), z]).sort(([x, p], [y, q]) => { const k = x.findIndex((v, n) => v !== y[n]); return k >= 0 ? y[k] - x[k] : byText(p.color, q.color) || byText(p.size, q.size); })[0][1];
 }
 // What the order optimizer (admin.js) works from: the waiting pieces whose product's blank has stand-ins, and every
-// garment that could fill them, in stock or not. `waiting` is [{general, now, started, qty, orders}] (keys blankId\u0001color\u0001size).
+// garment that could fill them, in stock or not. `waiting` is [{general, now, started, byOrder: Map orderId → pieces}] (keys blankId\u0001color\u0001size).
 // Returns { lines: [{ general, now, started, qty, orders, fills: [{ blankId, key | null (doesn't come in that color and size) }] }],
 // stock: { key: a Blanks to order row } } — `fills` starts with the general blank itself. null when nothing has a stand-in.
 function standInChoices_(waiting, blanks, sizes, blankAt, sizeAt, rows, inbound, newRow) {
@@ -13885,15 +14003,21 @@ function standInChoices_(waiting, blanks, sizes, blankAt, sizeAt, rows, inbound,
     stock[key] = { blankId: r.blankId, blank: r.blank, brand: r.brand, sku: r.sku, vendor: r.vendor, color: r.color, size: r.size, needed: r.needed, reserved: r.reserved, onHand: r.onHand,
       restockOnOrder: r.restockOnOrder || 0, ...(r.reorderPoint != null ? { reorderPoint: r.reorderPoint } : {}), price: r.price, vendorPrice: r.vendorPrice, archived: !!blank.archivedAt };
   };
+  const pick = standInPicker_(sizesOf, waiting), split = (key) => key.split("\u0001");
   for (const w of waiting) {
-    const [id, color, size] = w.general.split("\u0001"), standIns = of.get(Number(id)) || [];
+    const [id, color, size] = split(w.general), standIns = of.get(Number(id)) || [];
     if (!standIns.length || !blankAt.has(Number(id))) continue;
-    const fills = [{ blankId: Number(id), key: w.general }].concat(standIns.map(b => {
-      const z = standInSizes_(sizesOf, b, color, size)[0];
-      return { blankId: Number(b.id), name: b.name || "", key: z ? [Number(z.blankId), z.color || "", z.size || ""].join("\u0001") : null };
-    }));
-    for (const k of new Set([w.now, ...fills.map(f => f.key)])) if (k) keep(k);
-    lines.push({ general: w.general, now: w.now, started: w.started, qty: w.qty, orders: w.orders, fills });
+    const fits = standIns.map(b => standInSizes_(sizesOf, id, b, color, size)), groups = new Map();   // orders that get the same garments stay one line
+    for (const [orderId, qty] of w.byOrder) {
+      const picks = fits.map((fit, i) => pick(orderId, id, color, standIns[i], fit));
+      const k = JSON.stringify(picks.map(z => z ? z.color || "" : null)), g = groups.get(k) || groups.set(k, { picks, qty: 0, orders: [] }).get(k);
+      g.qty += qty; g.orders.push(orderId);
+    }
+    for (const g of groups.values()) {
+      const fills = [{ blankId: Number(id), key: w.general }].concat(standIns.map((b, i) => ({ blankId: Number(b.id), name: b.name || "", key: g.picks[i] ? [Number(g.picks[i].blankId), g.picks[i].color || "", g.picks[i].size || ""].join("\u0001") : null })));
+      for (const k of new Set([w.now, ...fills.map(f => f.key)])) if (k) keep(k);
+      lines.push({ general: w.general, now: w.now, started: w.started, qty: g.qty, orders: g.orders, fills });
+    }
   }
   return lines.length ? { lines, stock } : null;
 }
@@ -14520,23 +14644,45 @@ const lineLink_ = (db, line) => db.prepare(
   "SELECT blankId, blankColor, blankSize FROM product_blank_links WHERE orgId = ? AND productId = ? AND productColor = ? AND productSize = ?"
 ).bind(line.orgId, line.productId, itemColor_(line), line.size || "").first();
 
+// What the line's order waits for on the same general blank (`link`: the line's own), as standInChoices_ has it: the line itself
+// and the others whose blanks aren't ordered or in, without those that take none, as getBlanksToOrder leaves them out.
+async function orderWaiting_(db, line, link) {
+  const at = (l) => [Number(l.blankId), l.blankColor || "", l.blankSize || ""].join("\u0001");
+  const nb = await noBlankLine_(db);
+  const [{ results: items }, { results: links }] = await db.batch([
+    db.prepare(`SELECT oi.*, COALESCE(oi.blankOrderedAt, o.blankOrderedAt, oi.blankReceivedAt, o.blankReceivedAt) AS gotAt FROM order_items oi JOIN orders o ON o.orderId = oi.orderId WHERE oi.orderId = ? AND oi.cancelDate IS NULL AND NOT ${nb("oi")}`).bind(line.orderId),
+    db.prepare(`SELECT l.* FROM (SELECT DISTINCT orgId, productId FROM order_items WHERE orderId = ?) p CROSS JOIN product_blank_links l ON l.orgId = p.orgId AND l.productId = p.productId`).bind(line.orderId),
+  ]);
+  const key = (...k) => k.map(x => x || "").join("\u0001"), linkAt = new Map(links.map(l => [key(l.orgId, l.productId, l.productColor, l.productSize), l])), out = new Map();
+  for (const x of items) {
+    const own = Number(x.id) === Number(line.id) ? link : linkAt.get(key(x.orgId, x.productId, itemColor_(x), x.size)), left = (Number(x.qty) || 0) - (Number(x.manufacturedQty) || 0);
+    if (!own || Number(own.blankId) !== Number(link.blankId) || (Number(x.id) !== Number(line.id) && (x.gotAt || left <= 0))) continue;
+    const general = at(own), now = at(lineBlank_(x, own)), started = Number(x.manufacturedQty) > 0, k = [general, now, started].join("\u0002");
+    const w = out.get(k) || out.set(k, { general, now, started, byOrder: new Map([[line.orderId, 0]]) }).get(k);
+    w.byOrder.set(line.orderId, w.byOrder.get(line.orderId) + Math.max(1, left));
+  }
+  return [...out.values()];
+}
+
 // What can be picked for a line: {name, size, qty, made, general, current, choices: [{blankId, name, brand, standIn,
-// sizes: [{color, size, free}]}]} — the general (linked) blank's stand-ins first, most free first, then every other
+// sizes: [{color, size, free}], match: which of them is the line's color and size (standInPicker_, as the order optimizer picks), or -1}]} — the general (linked) blank's stand-ins first, most free first, then every other
 // blank in use.
 export async function getLineBlankChoices(db, orderId, itemId) {
   const line = await lineBlankRow_(db, orderId, itemId);
   const [link, { results: blanks }, { results: sizes }, reserved] = await Promise.all([
     lineLink_(db, line),
-    generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks WHERE archivedAt IS NULL ORDER BY name`).all()),
+    generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks WHERE archivedAt IS NULL ORDER BY name, id`).all()),
     db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes ORDER BY color, id").all(),
     getBlankReservations(db),
   ]);
   const generalId = link ? Number(link.blankId) : null;
-  const choices = blanks.filter(b => Number(b.id) !== generalId).map(b => ({
-    blankId: Number(b.id), name: b.name || "", brand: b.brand || "", standIn: generalId != null && generalIds_(b).includes(generalId),
-    sizes: sizes.filter(z => Number(z.blankId) === Number(b.id)).map(z => ({ color: z.color || "", size: z.size || "",
-      free: Math.max(0, (Number(z.quantity) || 0) - (reserved[[z.blankId, z.color || "", z.size || ""].join("|")] || 0)) })),
-  })).filter(c => c.sizes.length);
+  const sizesOf = sizesByBlank_(sizes), freeOf = (z) => Math.max(0, (Number(z.quantity) || 0) - (reserved[[z.blankId, z.color || "", z.size || ""].join("|")] || 0));
+  const pick = !link ? null : standInPicker_(sizesOf, await orderWaiting_(db, line, link));
+  const choices = blanks.filter(b => Number(b.id) !== generalId).map(b => {
+    const own = sizesOf.get(Number(b.id)) || [], fit = link ? pick(line.orderId, generalId, link.blankColor, b, standInSizes_(sizesOf, generalId, b, link.blankColor, link.blankSize)) : null;
+    return { blankId: Number(b.id), name: b.name || "", brand: b.brand || "", standIn: generalId != null && generalIds_(b).includes(generalId),
+      sizes: own.map(z => ({ color: z.color || "", size: z.size || "", free: freeOf(z) })), match: fit ? own.indexOf(fit) : -1 };
+  }).filter(c => c.sizes.length);
   const free = (c) => c.sizes.reduce((n, z) => n + z.free, 0);
   choices.sort((a, b) => (b.standIn - a.standIn) || (a.standIn ? free(b) - free(a) : 0) || a.name.localeCompare(b.name));
   const general = generalId == null ? null : blanks.find(b => Number(b.id) === generalId);

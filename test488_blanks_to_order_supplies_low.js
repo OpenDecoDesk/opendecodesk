@@ -194,8 +194,8 @@ process.on("exit", () => { if (!finished) { console.log("the test ran to its end
 
   console.log("\n=== Choose garment: stock is said only for the color and size chosen ===");
   w.__choices488 = { name: "Dress Shirt", size: "M", qty: 2, general: { blankId: 1, name: "Black dress shirt", color: "Black", size: "M" }, current: null,
-    choices: [{ blankId: 2, name: "Example maker shirt", standIn: true, sizes: [{ color: "Black", size: "M", free: 0 }, { color: "Black", size: "L", free: 6 }] },
-      { blankId: 3, name: "Other shirt", standIn: false, sizes: [{ color: "White", size: "XS", free: 4 }] }] };
+    choices: [{ blankId: 2, name: "Example maker shirt", standIn: true, match: 0, sizes: [{ color: "Black", size: "M", free: 0 }, { color: "Black", size: "L", free: 6 }] },
+      { blankId: 3, name: "Other shirt", standIn: false, match: -1, sizes: [{ color: "White", size: "XS", free: 4 }] }] };
   await w.showChooseGarment_("club", "O-1", "1");
   await wait(() => !!d.getElementById("cgBlank"));
   const pickIn = (id, v) => { const el = d.getElementById(id); el.value = v; el.dispatchEvent(new w.Event("change")); };

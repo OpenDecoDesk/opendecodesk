@@ -76,7 +76,7 @@ import {
   getBoxPresets, setBoxPresets,
   addShippingPaidAmount, setShippingPaidAmount,
   getAllInventory, createInventoryItem, updateInventoryItem, deleteInventoryItem,
-  getAllBlanks, createBlank, updateBlank, deleteBlank, mergeBlanks, getBlanksToOrder, getFreeShippingCandidates, getBlankLowStock, getVendorShipping, vendorShippingFor, vendorPickupFor, listVendors, saveVendor, deleteVendor, resolveVendorName, ensureVendor, recordRestockOrder, listRestockOrders, cancelRestockOrder, importBlanksCsv, importProductsCsv, IMPORT_MAX_ROWS, importOrdersCsv,
+  getAllBlanks, commonStandInSizes, createBlank, updateBlank, deleteBlank, mergeBlanks, getBlanksToOrder, getFreeShippingCandidates, getBlankLowStock, getVendorShipping, vendorShippingFor, vendorPickupFor, listVendors, saveVendor, deleteVendor, resolveVendorName, ensureVendor, recordRestockOrder, listRestockOrders, cancelRestockOrder, importBlanksCsv, importProductsCsv, IMPORT_MAX_ROWS, importOrdersCsv,
   listThreads, createThread, updateThread, deleteThread, importThreadChart,
   listSpoolSizes, saveSpoolSize, deleteSpoolSize, saveThreadInventory, deleteThreadInventory,
   listNeedleSizes, saveNeedleSize, deleteNeedleSize, listNeedleTypes, saveNeedleType, deleteNeedleType, needleTypeExists,
@@ -911,7 +911,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "saveGlobalSettingsAll",   // Global settings → Save: every section above in one request, all or nothing
   "getBoxPresets", "setBoxPresets",
   "getInventory", "createInventoryItem", "updateInventoryItem", "deleteInventoryItem",
-  "getBlanks", "getBlanksInStock", "getBlank", "getBlankStockCount", "createBlank", "updateBlank", "deleteBlank", "mergeBlanks", "markBlankPricesChecked", "setBlankArchived", "getBlankVendorPriceHistory", "recomputeBlankAverageCosts", "confirmProductPrices",
+  "getBlanks", "getBlanksInStock", "getBlank", "getBlankStockCount", "getCommonStandInSizes", "createBlank", "updateBlank", "deleteBlank", "mergeBlanks", "markBlankPricesChecked", "setBlankArchived", "getBlankVendorPriceHistory", "recomputeBlankAverageCosts", "confirmProductPrices",
   "previewVendorBlanks", "applyVendorBlanks", "copyVendorImage", "getPricingSettings", "updatePricingSettings", "getRushSettings", "updateRushSettings", "analyzePricing", "previewProductHoopings", "removeBlankImages", "findOrphanImages", "deleteOrphanImages", "suggestColorGroups",
   "vendorDirectorySearch", "vendorDirectoryEndpoints", "listVendorConnections", "saveVendorConnection", "deleteVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks", "fetchVendorProducts",
   "previewSupplierOrder", "placeSupplierOrder", "confirmSupplierOrder", "listSupplierOrders", "checkSupplierOrderShipments", "cancelSupplierOrder", "listVendorApiLog", "getVendorApiLogEntry",
@@ -1252,7 +1252,7 @@ const NO_MONTH_ACTIONS = new Set([
   // Inventory set-up (stock received, counted or written off is dated, and in periodGuard)
   "createInventoryItem", "updateInventoryItem", "createBlank", "updateBlank", "addBlankSizes", "readInvoiceWithAi", "markBlankPricesChecked", "setBlankArchived", "setBlankLink",
   "saveBlankLinks", "deleteBlankLink", "applyBlankCatchUp", "importBlanks", "applyVendorBlanks", "copyVendorImage", "removeBlankImages", "deleteInventoryItem",
-  "deleteBlank", "mergeBlanks", "recomputeBlankAverageCosts", "recordRestockOrder", "cancelRestockOrder", "saveVendor", "deleteVendor", "previewSupplierOrder",
+  "deleteBlank", "mergeBlanks", "recomputeBlankAverageCosts", "recordRestockOrder", "cancelRestockOrder", "saveVendor", "deleteVendor", "previewSupplierOrder", "getCommonStandInSizes",
   "placeSupplierOrder", "confirmSupplierOrder", "cancelSupplierOrder", "saveTransfer", "applyTransferCatchUp", "deleteTransfer",
   // Finance set-up, statements, and the periods themselves (listAccounts and listExpenseCategories only read: they
   // are here because the Receive forms' pickers ask for them at Edit)
@@ -9941,6 +9941,10 @@ async function handleOrdersPost_(context, listBefore = null) {
       const r = await copyVendorImage(env, body.url);
       return r.ok ? jsonResponse({ status: "ok", url: r.url, id: r.id }) : jsonResponse({ status: "error", message: r.message }, 400);
     }
+
+    // The blank form: the colors and sizes all the stand-ins ticked there come in (migrations/0160). For whoever may change
+    // blanks, who sees their prices.
+    if (body.action === "getCommonStandInSizes") return jsonResponse({ status: "ok", ...await commonStandInSizes(env.DB, body.standInIds, { mine: body.colors, out: body.removed }) });
 
     if (body.action === "getBlankVendorPriceHistory") {
       return jsonResponse({ status: "ok", history: stripCosts_(await getBlankVendorPriceHistory(env.DB, Number(body.blankId)), "inventory.blanks", "blankPrices") });

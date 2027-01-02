@@ -383,5 +383,57 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   ok("…and on again when it isn't", usable("blkStandsIn") && !seen("blkPricesUpBox"));
   m = await press();
   ok("…nothing about the box is sent then", !("pricesFromStandIns" in m) && m.standInIds.length === 0);
+
+  console.log("\n=== The colors and sizes its stand-ins share ===");
+  // Two polos from two makers, and a general one with nothing on it yet.
+  const polo = (v, oz, map) => ({ vendorPrice: v, weightOz: oz, ...(map ? { mapPrice: map } : {}) });
+  const p1 = await blank("Polo one", { Black: { XL: polo(8, 6), S: polo(8, 7), "2XL": polo(9, 8) }, "True Navy": { S: polo(8, 7) }, White: { S: polo(8, 7), XL: polo(8, 6.5) } });
+  const p2 = await blank("Polo two", { white: { xl: polo(7, 7, 20), S: polo(7.5, 6) }, BLACK: { S: polo(8.5, 6), XL: polo(7, 7), "6XL": polo(13, 11) }, "Dark Navy": { S: polo(7, 6) } });
+  const p3 = await blank("One color polo", { Any: { S: polo(50, 50) } }), asked = async (ids, role) => (await call({ action: "getCommonStandInSizes", standInIds: ids }, role));
+  const sums = (b) => b.sizes.map(q => [q.color, q.size, q.vendorPrice, q.mapPrice, q.weightOz].join(" ")).join("; ");
+  r = await asked([p1, p2]);
+  ok("those in both, by name, at the highest price and MAP and the heaviest weight: " + sums(r.body), sums(r.body) === "Black XL 8  7; Black S 8.5  7; White S 8  7; White XL 8 20 7" && r.body.otherColors === 2);
+  ok("one in a single color isn't every color here", (await asked([p1, p2, p3])).body.sizes.length === 0);
+  ok("of one stand-in, all it has; of none, nothing", (await asked([p1])).body.sizes.length === 6 && (await asked([])).body.sizes.length === 0);
+  await lib.setBlankArchived(d1, p3, true);
+  ok("an archived one doesn't count", (await asked([p1, p2, p3])).body.sizes.length === 4);
+  ok("not for a role that can only look at blanks", (await asked([p1, p2], "viewer")).status === 403);
+  // The form.
+  const shown = () => [...d.querySelectorAll("[data-color-card]")].map(c => c.querySelector('[data-cfield="color"]').value + ": " + [...c.querySelectorAll('[data-sf="size"]')].map(i => i.value).join(" ")).join("; ");
+  const says = () => d.getElementById("blkCommonSays").textContent, settled = async (re) => until(() => re.test(says())), box = (on) => { const b = d.getElementById("blkPricesUp"); b.checked = on; b.dispatchEvent(new w.Event("change", { bubbles: true })); };
+  await open(null);
+  d.getElementById("blkName").value = "General polo";
+  tick("blkStandIns", p1, true);
+  ok("nothing is put in before the box is ticked", shown() === ": ");
+  box(true); await settled(/Put in below: 6 sizes in 3 colors/);
+  ok("a new blank, one stand-in and the box ticked: all it comes in", shown() === "Black: S XL 2XL; True Navy: S; White: S XL");
+  tick("blkStandIns", p2, true); await settled(/4 sizes in 2 colors.*2 other colors aren't in all of them/);
+  ok("a second one ticked: what both come in, in size order", shown() === "Black: S XL; White: S XL");
+  d.querySelector('[data-color-rm="1"]').click();
+  ok("one taken out", shown() === "Black: S XL");
+  tick("blkStandIns", p2, false); await settled(/2XL|4 sizes in 2 colors/); tick("blkStandIns", p2, true); await settled(/2 sizes in 1 color/);
+  ok("…stays out when the stand-ins change", shown() === "Black: S XL");
+  d.getElementById("blkCommonAgain").click(); await settled(/Put in below: 4 sizes/);
+  ok("…until asked for again", shown() === "Black: S XL; White: S XL");
+  d.querySelector('[data-sf="vendorPrice"]').value = "9.25";
+  box(false); await until(() => shown() === "Black: S");
+  ok("the box unticked: they go, but for the one changed by hand", shown() === "Black: S" && !seen("blkCommon"));
+  box(true); await settled(/3 sizes in 2 colors/);
+  m = await press();
+  const made = d1.q("SELECT id FROM blanks WHERE name = 'General polo'")[0].id, on = (id) => d1.q(`SELECT color || ' ' || size || ' ' || vendorPriceCents || ' ' || COALESCE(mapPriceCents, '-') || ' ' || CAST(weightOz AS INTEGER) || ' ' || quantity AS q FROM blank_sizes WHERE blankId = ${id} ORDER BY id`).map(q => q.q).join("; ");
+  ok("saved as shown: " + on(made), on(made) === "Black S 925 - 7 0; Black XL 800 - 7 0; White S 800 - 7 0; White XL 800 2000 7 0" && below().length === 0);
+  // Saved with the box and no sizes (as it could be before): they are there when it is opened.
+  const empty = await blank("Empty general", {}, { standInIds: [p1, p2], pricesFromStandIns: true });
+  await open(empty); await settled(/Put in below: 4 sizes/);
+  d.getElementById("blkSaveBtn").click(); await until(() => !d.getElementById("blkSaveBtn"));
+  ok("a general blank with none yet: put in on opening it", on(empty).split("; ").length === 4);
+  await save(empty, { colors: [{ color: "Black", sizes: [{ size: "S", quantity: 0, baseQuantity: 0 }] }] });
+  await open(empty); await new Promise(res => setTimeout(res, 60));
+  ok("…one that has some is left as it is, with the button there", shown() === "Black: S" && seen("blkCommon") && says() === "");
+  // Save pressed before the answer is back waits for it.
+  const late = await blank("Late general", { Black: { S: 1 } });
+  await open(late); tick("blkStandIns", p1, true); box(true);
+  m = await press(); await until(() => !d.getElementById("blkSaveBtn"));
+  ok("Save waits for them", on(late).split("; ").length === 6 && price(late, "S") === 800);
   process.exit(process.exitCode || 0);
 })().catch(e => { console.error(e); console.log("test803 crashed: false"); process.exit(1); });

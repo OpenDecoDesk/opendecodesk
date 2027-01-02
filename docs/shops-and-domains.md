@@ -617,11 +617,20 @@ garment with any blank.
 - The garment can't be changed once a piece of the line has been made.
 - One level only: a stand-in can't have stand-ins of its own.
 
-**Prices and weights from its stand-ins** is a box on the general blank's Edit window, there while it has stand-ins. With
-it ticked, each color and size of the general blank is kept at or above its stand-ins:
+**Colors, sizes, prices and weights from its stand-ins** is a box on the general blank's window, there while it has
+stand-ins. Ticking it puts the colors and sizes all of them come in on the general blank, each at the highest vendor price
+and MAP and the heaviest weight of theirs. They are only in the window until you save: take out any you don't want.
+
+- A color counts when every stand-in in use has it under the same name (capitals and spaces don't matter). “True Navy” and
+  “Dark Navy” are two colors: add the general blank's own color by hand, or give the stand-ins the same name for it.
+- They are worked out again when you tick or untick a stand-in, and when you open a general blank that has none yet.
+  Otherwise a color you took out stays out, and one a stand-in gets later isn't added: **Put in their shared colors and
+  sizes** does that.
+
+While it is ticked, each color and size of the general blank is kept at or above its stand-ins:
 
 - The vendor price and MAP are at least the highest stand-in's, and the weight (used for shipping) at least the heaviest
-  one's. One stand-in with that color and size is enough to count; sizes no stand-in has are left alone, and no size is added.
+  one's. One stand-in with that color and size is enough to count; sizes no stand-in has are left alone.
 - Colors and sizes match as they do on the order pages: capitals and spaces don't matter, and a stand-in with one color of
   a size fills every color. A stand-in with no vendor price counts at its average cost. Archived ones don't count.
 - It is checked when you tick the box, when a stand-in is added, and whenever a price, weight, size or color of either

@@ -8138,7 +8138,32 @@ async function raiseGeneralPrices_(db, blankIds, { actor = "", raised: into = nu
   if (into) into.push(...raised.values());
   return [...raised.values()];
 }
-// The same after stock moved (a receipt, a void, a cost worked out again): the average cost is the price of a size with no
+// What the blank form puts on a general blank from the stand-ins ticked there: the colors and sizes every one of them in use
+// comes in, by name (capitals and spaces don't matter), each at the highest price and MAP and the heaviest weight of theirs,
+// as raiseGeneralPrices_ would have it. Unlike there, a stand-in with one color doesn't count for every color: its name is
+// not the others'. Returns { sizes: [{ color, size, vendorPrice, mapPrice, weightOz }], otherColors: how many aren't in all }.
+export async function commonStandInSizes(db, blankIds) {
+  const list = JSON.stringify(idList_(blankIds).slice(0, 200));
+  const [{ results: blanks }, { results: rows }] = await db.batch([
+    db.prepare("SELECT b.id FROM json_each(?) k CROSS JOIN blanks b ON b.id = k.value WHERE b.archivedAt IS NULL").bind(list),
+    db.prepare(`SELECT z.blankId, z.color, z.size, z.vendorPriceCents, z.purchasePriceCents, z.mapPriceCents, z.weightOz FROM json_each(?) k CROSS JOIN blanks b ON b.id = k.value CROSS JOIN blank_sizes z ON z.blankId = b.id
+      LEFT JOIN blank_colors c ON c.blankId = z.blankId AND c.color = z.color WHERE b.archivedAt IS NULL ORDER BY k.key, c.sortOrder, z.id`).bind(list),
+  ]);
+  const norm = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, ""), at = new Map(), colors = new Set(), shared = new Map();
+  for (const z of rows) {
+    if (!norm(z.size)) continue;
+    const key = norm(z.color) + "\u0001" + norm(z.size), x = at.get(key) || at.set(key, { color: z.color || "", size: z.size, of: new Set(), price: 0, map: 0, weight: 0 }).get(key);
+    colors.add(norm(z.color)); x.of.add(Number(z.blankId));
+    x.price = Math.max(x.price, z.vendorPriceCents != null ? Number(z.vendorPriceCents) : Number(z.purchasePriceCents) || 0);
+    x.map = Math.max(x.map, Number(z.mapPriceCents) || 0); x.weight = Math.max(x.weight, Number(z.weightOz) || 0);
+  }
+  const sizes = [...at.values()].filter(x => x.of.size === blanks.length).map(x => {
+    const color = shared.get(norm(x.color)) ?? shared.set(norm(x.color), x.color).get(norm(x.color));   // one spelling for all its sizes
+    return { color, size: x.size, vendorPrice: x.price ? fromCents(x.price) : null, mapPrice: x.map ? fromCents(x.map) : null, weightOz: x.weight || null };
+  });
+  return { sizes, otherColors: colors.size - shared.size };
+}
+// raiseGeneralPrices_ after stock moved (a receipt, a void, a cost worked out again): the average cost is the price of a size with no
 // vendor price. The stock is in the books by then, so a failure here is logged and must not pass for the move having failed;
 // the next change to either blank puts it right.
 const raiseAfterStock_ = (db, blankIds, opts) => raiseGeneralPrices_(db, blankIds, opts).catch((e) => { console.error("Keeping a general blank's prices up with its stand-ins failed:", e); return []; });

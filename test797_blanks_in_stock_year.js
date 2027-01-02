@@ -184,7 +184,13 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   w.fetch = async (u, i) => { const b = i && i.body ? JSON.parse(i.body) : {}; if (b.action === "getBlanksInStock") throw new Error("offline"); return real(u, i); };
   await w.refreshBlanks_($("app")); await settled();
   ok("the same list can't be read again: that is said, and nothing about a list that isn't there", /Couldn't reach the server/.test(panel()) && note() === "" && $("blankShowHidden").hidden);
-  w.fetch = real; await w.refreshBlanks_($("app")); await settled(); ok("…until it can", !!row(tee) && /in 2026 are listed/.test(note()));
+  w.fetch = real; await tick("blankInStock", true); await w.refreshBlanks_($("app")); await settled();
+  w.fetch = async (u, i) => { const b = i && i.body ? JSON.parse(i.body) : {}; if (b.action === "getBlanks") throw new Error("offline"); return real(u, i); };
+  $("blankInStock").checked = false; await w.refreshBlanks_($("app")); await settled();
+  ok("something was changed and the other list can't be read: the old one isn't shown as if it were current", /Couldn't reach the server/.test(panel()) && note() === "");
+  w.fetch = real; await tick("blankInStock", false); await w.everyBlank_(); const app = $("app"), kept = [...app.childNodes]; app.replaceChildren(); d1._raw.run("UPDATE blanks SET sku = 'NEW' WHERE id = ?", [tee]); await w.refreshBlanks_(app);
+  ok("a change answered after the screen was left: what needs every blank reads them again", (await w.everyBlank_()).find(b => b.id === tee).sku === "NEW"); app.replaceChildren(...kept);
+  w.fetch = real; await tick("blankInStock", true); await w.refreshBlanks_($("app")); await settled(); ok("…until it can", !!row(tee) && /in 2026 are listed/.test(note()));
 
   console.log("=== What goes through every blank ===");
   w.eval("window.ResizeObserver = window.ResizeObserver || class { observe(){} disconnect(){} }; photoFingerprint_ = async () => ({ sha: '', look: null });");

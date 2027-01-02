@@ -29217,6 +29217,7 @@ async function withBlank_(id, open, app) {
 async function refreshBlanks_(app, made) {
   for (const x of [].concat(made || [])) { const id = Number(x && typeof x === "object" ? x.blankId : x); if (Number.isInteger(id) && id > 0) blanksView_().touched.add(id); }
   const before = new Map(shownBlanks_().map(b => [b.id, JSON.stringify(b)]));
+  blanksOld_ = true;
   await keepView_(() => loadBlanksPanel(app));
   const changed = shownBlanks_().filter(b => before.get(b.id) !== JSON.stringify(b)).map(b => b.id);
   flashRows_(changed.map(id => `[data-blank-row="${id}"]`));
@@ -29227,17 +29228,17 @@ function relistBlanks_(app) { drawBlanks_(app); return loadBlanksPanel(app); }
 function showAllBlanks_(app) { document.getElementById("blankInStock").checked = false; return relistBlanks_(app); }
 
 // Of two lists on their way the one asked for last counts.
-let blanksTurn_ = 0, blanksLoading_ = null;
+let blanksTurn_ = 0, blanksLoading_ = null, blanksOld_ = false;   // blanksOld_: something was changed since the list on the screen was read
 function loadBlanksPanel(app) { return blanksLoading_ = loadBlanks_(app, ++blanksTurn_); }
 async function loadBlanks_(app, turn) {
   const panel = document.getElementById("blanksPanel");
-  if (!panel) return;
+  if (!panel) { window._blanksAll = null; return; }   // a change answered after the screen was left
   const view = readBlanksView_(), year = view.inStock ? view.year : null, other = panel.dataset.listed === "1" && year !== blanksShown_.year;
   // The list on the screen stays when another one can't be had, and the boxes go back to what it is.
   const failed = (message) => {
     if (turn !== blanksTurn_) return blanksLoading_;
-    if (!other || !document.getElementById("blankInStock")) {
-      // The same list again: what was on the screen is out of date, so neither it nor anything said about it stays.
+    if (!other || blanksOld_ || !document.getElementById("blankInStock")) {
+      // The same list again, or something was changed: what was on the screen is out of date, so neither it nor anything said about it stays.
       panel.innerHTML = `<div class="admin-empty">${escapeHtml(message)}</div>`; panel.dataset.listed = ""; window._blanksAll = null;
       if (document.getElementById("blankHidden")) { document.getElementById("blankHidden").textContent = ""; document.getElementById("blankShowHidden").hidden = true; }
       return;
@@ -29262,7 +29263,7 @@ async function loadBlanks_(app, turn) {
     window._blanksReserved = data.reserved || {};   // "<blankId>|<color>|<size>" → pieces set aside for orders
     window._blankProducts = data.products || {};   // blankId → the products that use it (none = not linked)
     window._blanksLow = data.lowStock || {};   // "<blankId>|<color>|<size>" → {keep, free, onOrder}: below its reorder point (migrations/0074)
-    panel.dataset.listed = "1";
+    panel.dataset.listed = "1"; blanksOld_ = false;
     drawBlanks_(app);
   } catch(e) {
     return failed("Couldn't reach the server.");
@@ -29491,7 +29492,7 @@ function renderBlanksTable(panel, app, blanks, query, only = {}) {
       const d = await r.json();
       if (!r.ok || d.status === "error") { showToast("Couldn't delete it: " + ((d && d.message)||"Unknown"), true); return; }
       showToast("Blank deleted.");
-      await keepView_(() => loadBlanksPanel(app));
+      await refreshBlanks_(app);
     } catch(e) { showToast("Network error.", true); }
   };
 }

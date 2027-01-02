@@ -13613,7 +13613,11 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0,
   const linkAt = new Map((low ? await lineLinks_(db, lines) : links).map(l => [[l.orgId, l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
   const blankAt = new Map(blanks.map(b => [Number(b.id), b]));
   const sizeAt = new Map(sizes.map(s => [[s.blankId, s.color || "", s.size || ""].join("\u0001"), s]));
-  const rows = new Map(), unlinked = [], heldBy = new Map();
+  const rows = new Map(), unlinked = [], heldBy = new Map(), fillable = new Map();
+  const newRow = (blank, sz, color, size) => ({ blankId: Number(blank.id), vendor: blank.vendor || "", blank: blank.name || "", brand: blank.brand || "", sku: blank.sku || "", productType: blank.productType || "",
+    color, size, needed: 0, reserved: 0, onHand: sz ? Number(sz.quantity) || 0 : 0, price: sz ? fromCents(sz.purchasePriceCents) : 0,
+    vendorPrice: sz && sz.vendorPriceCents != null ? fromCents(sz.vendorPriceCents) : null,
+    vendorConnectionId: blank.vendorConnectionId != null ? Number(blank.vendorConnectionId) : null, orders: [], items: [] });
   let onOrderPieces = 0, unpaidPieces = 0, unpaidOrders = new Set();
   for (const ln of lines) {
     const left = (Number(ln.qty) || 0) - (Number(ln.made) || 0);
@@ -13623,7 +13627,7 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0,
     if (state === "received" ? !Number(ln.holds) : state === "need" && Number(ln.givenBack)) continue;   // refunded in full: buys and holds nothing
     if (state === "need" && !ln.paid && !includeUnpaid) { unpaidPieces += left; unpaidOrders.add(ln.orderId); continue; }
     const color = itemColor_(ln);
-    const link = lineBlank_(ln, ln.productId ? linkAt.get([ln.orgId, ln.productId, color, ln.size || ""].join("\u0001")) : null);
+    const own = ln.productId ? linkAt.get([ln.orgId, ln.productId, color, ln.size || ""].join("\u0001")) : null, link = lineBlank_(ln, own);
     const blank = link ? blankAt.get(Number(link.blankId)) : null;
     if (!blank) {
       if (state === "need") unlinked.push({ orderId: ln.orderId, orgId: ln.orgId, customerName: ln.customerName || "", name: ln.name || "", color, size: ln.size || "", qty: left,
@@ -13633,16 +13637,17 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0,
     const key = [blank.id, link.blankColor || "", link.blankSize || ""].join("\u0001");
     let row = rows.get(key);
     if (!row) {
-      const sz = sizeAt.get(key);
-      row = { blankId: Number(blank.id), vendor: blank.vendor || "", blank: blank.name || "", brand: blank.brand || "", sku: blank.sku || "", productType: blank.productType || "",
-        color: link.blankColor || "", size: link.blankSize || "", needed: 0, reserved: 0,
-        onHand: sz ? Number(sz.quantity) || 0 : 0, price: sz ? fromCents(sz.purchasePriceCents) : 0,
-        vendorPrice: sz && sz.vendorPriceCents != null ? fromCents(sz.vendorPriceCents) : null,
-        vendorConnectionId: blank.vendorConnectionId != null ? Number(blank.vendorConnectionId) : null, orders: [], items: [] };
+      row = newRow(blank, sizeAt.get(key), link.blankColor || "", link.blankSize || "");
       rows.set(key, row);
     }
     if (state === "received") { row.reserved += left; holdFor_(heldBy, key, ln, left); }
     else { row.needed += left; if (!row.orders.includes(ln.orderId)) row.orders.push(ln.orderId); row.items.push(Number(ln.id)); (row.itemQtys = row.itemQtys || []).push(left); (row.productKeys = row.productKeys || new Set()).add(ln.orgId + "|" + ln.productId); }
+    // For the order optimizer: what waits on the product's own blank, and what has been picked for it so far.
+    if (state === "need" && own && !low) {
+      const g = [Number(own.blankId), own.blankColor || "", own.blankSize || ""].join("\u0001"), started = Number(ln.made) > 0, k = [g, key, started].join("\u0002");   // started: its garment can't be changed any more (setLineBlank)
+      const f = fillable.get(k) || fillable.set(k, { general: g, now: key, started, qty: 0, orders: [] }).get(k);
+      f.qty += left; if (!f.orders.includes(ln.orderId)) f.orders.push(ln.orderId);
+    }
   }
   // Sizes with fewer on hand than are set aside, and the orders that hold them (as getBlankShortfalls, from what is read here).
   const shortfalls = [...rows].map(([key, r]) => ({ blankId: r.blankId, blank: r.blank, color: r.color, size: r.size, onHand: r.onHand, setAside: r.reserved,
@@ -13659,15 +13664,13 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0,
     if (!blank) continue;
     let row = rows.get(key);
     if (!row) {
-      row = { blankId: Number(blank.id), vendor: blank.vendor || "", blank: blank.name || "", brand: blank.brand || "", sku: blank.sku || "", productType: blank.productType || "",
-        color: sz.color || "", size: sz.size || "", needed: 0, reserved: 0, onHand: Number(sz.quantity) || 0, price: fromCents(sz.purchasePriceCents),
-        vendorPrice: sz.vendorPriceCents != null ? fromCents(sz.vendorPriceCents) : null,
-        vendorConnectionId: blank.vendorConnectionId != null ? Number(blank.vendorConnectionId) : null, orders: [], items: [] };
+      row = newRow(blank, sz, sz.color || "", sz.size || "");
       rows.set(key, row);
     }
     row.reorderPoint = Number(sz.reorderPoint);
     row.restockOnOrder = inbound.get(key) || 0;
   }
+  const standInChoices = low ? null : standInChoices_([...fillable.values()], blanks, sizes, blankAt, sizeAt, rows, inbound, newRow);
   // Stand-ins (migrations/0134): what's free of the same size among the blanks that stand in for a row's blank — shown
   // on the row, never counted by itself (the garment is picked on the order line).
   const standIns = low ? () => [] : standInFree_(blanks, sizes, await getBlankReservations(db));
@@ -13694,27 +13697,64 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0,
   }
   const suppliers = [...bySupplier].map(([vendor, list]) => ({ vendor, rows: list }))
     .sort((a, b) => (a.vendor === "") - (b.vendor === "") || a.vendor.localeCompare(b.vendor));
-  return { suppliers, unlinked, shortfalls, onOrderPieces, unpaidPieces, unpaidOrders: unpaidOrders.size, includeUnpaid: !!includeUnpaid, generatedAt: new Date().toISOString() };
+  return { suppliers, unlinked, shortfalls, ...(standInChoices ? { standInChoices } : {}), onOrderPieces, unpaidPieces, unpaidOrders: unpaidOrders.size, includeUnpaid: !!includeUnpaid, generatedAt: new Date().toISOString() };
 }
 
 // For a general blank's color + size: the blanks standing in for it (migrations/0134) with pieces of that size free —
 // [{blankId, name, color, size, free}]. Sizes match ignoring case and spaces; so do colors, except that a stand-in with
 // one color of that size matches whatever the general one calls it.
 function standInFree_(blanks, sizes, reserved) {
-  const norm = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, "");
-  const of = new Map();
-  for (const b of blanks) if (!b.archivedAt) for (const g of generalIds_(b)) (of.get(g) || of.set(g, []).get(g)).push(b);
+  const of = standInsOf_(blanks), sizesOf = sizesByBlank_(sizes);
   return (blankId, color, size) => {
     const out = [];
-    for (const b of of.get(Number(blankId)) || []) {
-      const same = sizes.filter(z => Number(z.blankId) === Number(b.id) && norm(z.size) === norm(size));
-      for (const z of same.length === 1 ? same : same.filter(z => norm(z.color) === norm(color))) {
-        const free = (Number(z.quantity) || 0) - (reserved[[z.blankId, z.color || "", z.size || ""].join("|")] || 0);
-        if (free > 0) out.push({ blankId: Number(b.id), name: b.name || "", color: z.color || "", size: z.size || "", free });
-      }
+    for (const b of of.get(Number(blankId)) || []) for (const z of standInSizes_(sizesOf, b, color, size)) {
+      const free = (Number(z.quantity) || 0) - (reserved[[z.blankId, z.color || "", z.size || ""].join("|")] || 0);
+      if (free > 0) out.push({ blankId: Number(b.id), name: b.name || "", color: z.color || "", size: z.size || "", free });
     }
     return out;
   };
+}
+// Map general blank id → the blanks in use that stand in for it.
+function standInsOf_(blanks) {
+  const of = new Map();
+  for (const b of blanks) if (!b.archivedAt) for (const g of generalIds_(b)) (of.get(g) || of.set(g, []).get(g)).push(b);
+  return of;
+}
+function sizesByBlank_(sizes) {
+  const of = new Map();
+  for (const z of sizes) { const id = Number(z.blankId); (of.get(id) || of.set(id, []).get(id)).push(z); }
+  return of;
+}
+// The size rows of stand-in `b` that fill a general blank's color + size (sizesOf: sizesByBlank_).
+function standInSizes_(sizesOf, b, color, size) {
+  const norm = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, "");
+  const same = (sizesOf.get(Number(b.id)) || []).filter(z => norm(z.size) === norm(size));
+  return same.length === 1 ? same : same.filter(z => norm(z.color) === norm(color));
+}
+// What the order optimizer (admin.js) works from: the waiting pieces whose product's blank has stand-ins, and every
+// garment that could fill them, in stock or not. `waiting` is [{general, now, started, qty, orders}] (keys blankId\u0001color\u0001size).
+// Returns { lines: [{ general, now, started, qty, orders, fills: [{ blankId, key | null (doesn't come in that color and size) }] }],
+// stock: { key: a Blanks to order row } } — `fills` starts with the general blank itself. null when nothing has a stand-in.
+function standInChoices_(waiting, blanks, sizes, blankAt, sizeAt, rows, inbound, newRow) {
+  const of = standInsOf_(blanks), sizesOf = sizesByBlank_(sizes), stock = {}, lines = [];
+  const keep = (key) => {
+    if (stock[key]) return;
+    const [id, color, size] = key.split("\u0001"), sz = sizeAt.get(key), blank = blankAt.get(Number(id));
+    const r = rows.get(key) || { ...newRow(blank, sz, color, size), restockOnOrder: inbound.get(key) || 0, ...(sz && sz.reorderPoint != null ? { reorderPoint: Number(sz.reorderPoint) } : {}) };
+    stock[key] = { blankId: r.blankId, blank: r.blank, brand: r.brand, sku: r.sku, vendor: r.vendor, color: r.color, size: r.size, needed: r.needed, reserved: r.reserved, onHand: r.onHand,
+      restockOnOrder: r.restockOnOrder || 0, ...(r.reorderPoint != null ? { reorderPoint: r.reorderPoint } : {}), price: r.price, vendorPrice: r.vendorPrice, archived: !!blank.archivedAt };
+  };
+  for (const w of waiting) {
+    const [id, color, size] = w.general.split("\u0001"), standIns = of.get(Number(id)) || [];
+    if (!standIns.length || !blankAt.has(Number(id))) continue;
+    const fills = [{ blankId: Number(id), key: w.general }].concat(standIns.map(b => {
+      const z = standInSizes_(sizesOf, b, color, size)[0];
+      return { blankId: Number(b.id), name: b.name || "", key: z ? [Number(z.blankId), z.color || "", z.size || ""].join("\u0001") : null };
+    }));
+    for (const k of new Set([w.now, ...fills.map(f => f.key)])) if (k) keep(k);
+    lines.push({ general: w.general, now: w.now, started: w.started, qty: w.qty, orders: w.orders, fills });
+  }
+  return lines.length ? { lines, stock } : null;
 }
 
 // How far a Blanks to order row is below its reorder point once its waiting orders are filled from stock: keep −
@@ -13960,11 +14000,11 @@ export async function saveVendor(db, input = {}) {
   const pickup = input.pickup;
   let pickupLabel = "", pickupCents = null;
   if (pickup != null) {
-    pickupLabel = String(pickup.label || "").trim().replace(/\s+/g, " ") || "Local pickup";
-    if (pickupLabel.length > 80) throw vendorErr_("Use at most 80 characters for the pickup name.");
+    pickupLabel = String(pickup.label || "").trim().replace(/\s+/g, " ") || "Flat rate";
+    if (pickupLabel.length > 80) throw vendorErr_("Use at most 80 characters for the flat rate's name.");
     if (!["string","number"].includes(typeof pickup.price) || !/^\d+(?:\.\d{1,2})?$/.test(String(pickup.price).trim()))
-      throw vendorErr_("Enter a local pickup price with up to two decimal places.");
-    pickupCents = toCents(blankOr(pickup.price, 100000, "Local pickup price ($)", 0));
+      throw vendorErr_("Enter a flat rate with up to two decimal places.");
+    pickupCents = toCents(blankOr(pickup.price, 100000, "Flat rate ($)", 0));
   }
   const noFree = !!input.noFreeShipping;
   const id = Number(input.id) || 0;

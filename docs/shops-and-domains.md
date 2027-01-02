@@ -631,7 +631,7 @@ it ticked, each color and size of the general blank is kept at or above its stan
 - Products, orders and quotes keep their prices. Products using the general blank are flagged to price again, as after
   any vendor price change. One that is now below the blank's MAP can't be saved until its price is raised.
 - Each raised price is in the blank's price history, and the Audit log has each raise, MAP and weights included.
-- The box stays ticked if the last stand-in is taken off, for the next one added.
+- The box stays ticked if the last stand-in is taken off, for the next one added, unless you untick it first.
 
 **Order optimizer** (Inventory → Blanks to order, for roles that see its prices) works out which garments fill the open
 orders for the lowest landed price: the whole list at the vendors' prices, plus each vendor's shipping, before tax.

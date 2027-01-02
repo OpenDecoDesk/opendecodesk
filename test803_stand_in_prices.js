@@ -292,6 +292,12 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   await lib.setBlankLink(f2, "club", "p-cost", "", "M", ga, "Black", "M");
   r = await call({ action: "updateBlank", id: ga, name: "Priced at cost", productType: "shirt", standInIds: [await blank("Dearer", { Black: { M: 25 } }, {}, f2)] }, "admin", f2);
   ok("raised from its average cost: its product is flagged to price again, and its average cost stays", r.body.repricing.map(q => q.productId).join() === "p-cost" && raw(`SELECT vendorPriceCents AS v, purchasePriceCents AS c FROM blank_sizes WHERE blankId = ${ga}`).every(q => q.v === 2500 && q.c === 1000));
+  // …and one with no cost at all: 0 is what its products were priced on.
+  const gz = await blank("No cost yet", { Black: { M: null } }, { pricesFromStandIns: true }, f2);
+  await lib.createProduct(f2, "club", { productId: "p-zero", type: "shirt", name: "Zero shirt", pricingMode: "sized", sizePricing: { M: 30 }, visible: true, noDesignNeeded: true });
+  await lib.setBlankLink(f2, "club", "p-zero", "", "M", gz, "Black", "M");
+  r = await call({ action: "updateBlank", id: gz, name: "No cost yet", productType: "shirt", standInIds: [await blank("Dearer too", { Black: { M: 25 } }, {}, f2)] }, "admin", f2);
+  ok("raised from no price at all: flagged too", r.body.repricing.map(q => q.productId).join() === "p-zero" && (await lib.getBlankVendorPriceHistory(f2, gz)).map(h => h.price + " " + h.note).join("; ") === "25 Raised to its stand-ins' price; 0 No price until then");
 
   console.log("\n=== What it reads ===");
   // Matching looks at each stand-in's sizes once, not once for every size of the general blank.
@@ -352,6 +358,17 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   d.getElementById("blkPricesUp").checked = true;
   m = await press();
   ok("…and then it is", m.pricesFromStandIns === true && d1.q(`SELECT pricesFromStandIns AS p FROM blanks WHERE id = ${general}`)[0].p === 1);
+  // Unticked and its last stand-in taken off in one save: a dearer one added later from its own window raises nothing.
+  const solo = await blank("Solo general", { Black: { M: 10 } }), soloLow = await blank("Solo cheap", { Black: { M: 5 } }), soloHigh = await blank("Solo dear", { Black: { M: 90 } });
+  await save(solo, { standInIds: [soloLow], pricesFromStandIns: true });
+  await open(solo);
+  d.getElementById("blkPricesUp").checked = false; tick("blkStandIns", soloLow, false);
+  m = await press();
+  ok("the box unticked along with the last stand-in is saved as unticked", m.pricesFromStandIns === false && m.standInIds.length === 0 && d1.q(`SELECT pricesFromStandIns AS p FROM blanks WHERE id = ${solo}`)[0].p === 0);
+  await open(soloHigh); tick("blkStandsIn", solo, true); await press();
+  ok("…so one added later from its own window leaves the price", ins(solo) === String(soloHigh) && price(solo, "M") === 1000);
+  await open(solo); tick("blkStandIns", soloHigh, false); m = await press();
+  ok("…and a box not touched is still not sent", !("pricesFromStandIns" in m));
   await open(y);
   ok("the garment's own window shows the same pair, and no stand-ins of its own", usable("blkStandsIn") && off("blkStandIns") && !seen("blkPricesUpBox") && d.querySelector(`#blkStandsIn input[value="${general}"]`).checked);
   const input = [...d.querySelectorAll('[data-sf="vendorPrice"]')][0]; input.value = "77";

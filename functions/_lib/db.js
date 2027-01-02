@@ -8124,9 +8124,9 @@ async function raiseGeneralPrices_(db, blankIds, { actor = "", raised: into = nu
     for (let i = 0; i < up.length; i += 4000) {   // (a bound value has a size limit)
       const rows = JSON.stringify(up.slice(i, i + 4000));
       // Each compares again with the row as it is now: never down, whatever was saved since it was read. A size that had no
-      // vendor price was priced at its average cost: that goes in first, so its products are seen to be priced on less.
+      // vendor price was priced at its average cost (0 when it has none): that goes in first, so its products are seen to be priced on less.
       stmts.push(db.prepare(`INSERT INTO blank_vendor_prices (blankId, color, size, priceCents, previousCents, enteredAt, actor, note)
-          SELECT z.blankId, z.color, z.size, z.purchasePriceCents, NULL, ?, '', 'Average cost, its price until then' FROM json_each(?) j CROSS JOIN blank_sizes z ON ${at} WHERE z.vendorPriceCents IS NULL AND z.purchasePriceCents > 0 AND ${col(3)} > ${below} ORDER BY j.key`).bind(now, rows),
+          SELECT z.blankId, z.color, z.size, z.purchasePriceCents, NULL, ?, '', CASE WHEN z.purchasePriceCents > 0 THEN 'Average cost, its price until then' ELSE 'No price until then' END FROM json_each(?) j CROSS JOIN blank_sizes z ON ${at} WHERE z.vendorPriceCents IS NULL AND ${col(3)} > ${below} ORDER BY j.key`).bind(now, rows),
         db.prepare(`INSERT INTO blank_vendor_prices (blankId, color, size, priceCents, previousCents, enteredAt, actor, note)
           SELECT z.blankId, z.color, z.size, ${col(3)}, z.vendorPriceCents, ?, ?, 'Raised to its stand-ins'' price' FROM json_each(?) j CROSS JOIN blank_sizes z ON ${at} WHERE ${col(3)} > ${below} ORDER BY j.key`).bind(now, String(actor || "").slice(0, 120), rows),
         db.prepare(`UPDATE blank_sizes AS z SET vendorPriceCents = ${col(3)}, vendorPriceAt = ? FROM json_each(?) j WHERE ${at} AND ${col(3)} > ${below}`).bind(now, rows),

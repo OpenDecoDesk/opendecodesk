@@ -66,7 +66,7 @@ LEAGUE-MUG,Mugs,A mug,,,10,,,,,,,,,,TRUE
   ok("size summary: short lists spelled out, long runs as a range", w.csvSizeSummary_(["S", "M"]) === "S, M" && w.csvSizeSummary_(["XS", "S", "M", "L", "6XL"]) === "XS–6XL (5)");
 
   console.log("\n=== Blanks → Import CSV ===");
-  ok("the Blanks page has an Import CSV button", /id="blankImportCsvBtn"/.test(adminJs) && /showBlankCsvImportModal_\(file, refresh\)/.test(adminJs));
+  ok("the Blanks page has an Import CSV button", /id="blankImportCsvBtn"/.test(adminJs) && /showBlankCsvImportModal_\(file, \(r\) => refresh\(/.test(adminJs));
   let done = null;
   w.showBlankCsvImportModal_(file(BLANKS_CSV, "blanks.csv"), (r) => { done = r; });
   await until(() => d.querySelector("#csvImpGo"));

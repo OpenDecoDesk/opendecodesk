@@ -255,7 +255,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   // Past orders took some of two transfers, the first of them not listed: the page tells of both, one after the other.
   await tick("scInStock", true); type([tr.Crest], 3); ok("(a transfer that isn't listed)", !row(tr["Voided"]) && tr.Voided > 0);
   d1._raw.run("UPDATE transfers SET quantity = quantity - 1 WHERE id IN (?, ?)", [tr.Voided, tr.Crest]);
-  for (const id of [tr.Voided, tr.Crest]) w._stockCountMoved("transfers", String(id), -1, w.eval("stockCountSteps_"));
+  const mark = w.eval("stockCountSteps_"); for (const id of [tr.Voided, tr.Crest]) w._stockCountMoved("transfers", String(id), -1, mark);
   ok("…leaves the count of the listed one as it was typed, against its new number", box(tr.Crest).value === "3" && /^4$/.test(row(tr.Crest).querySelector(".sc-sys").textContent));
   await settled(); ok("…also once the list is in, with the other one in it", box(tr.Crest).value === "3" && !/again/.test(text(tr.Crest)) && box(tr.Voided).value === "-1" && /1 differ/.test(sum()));
   await close();

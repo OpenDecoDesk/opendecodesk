@@ -22686,6 +22686,7 @@ const wholeNumber_ = (v) => /^\s*\d+\s*$/.test(String(v)) ? Number(v) : NaN;
 // the shelf, so they count. Below zero is a mistake to put right in a count, so it is shown (and marked), never hidden.
 const inStock_ = (onHand) => (Number(onHand) || 0) !== 0;
 const countOf_ = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+const SC_LOADING_ = `<div style="padding:12px;color:#6b6b6b;font-size:13px;">Loading…</div>`;
 const STILL_SAVING_ = "Still saving. Try again when it is done.";
 // After a save that failed: whether it may have been recorded all the same, with only the answer lost (no answer, one cut
 // off halfway, or the server's own error). A refusal, and a sign-in that wasn't given, recorded nothing.
@@ -22807,7 +22808,7 @@ function showStockCount_(kind, onDone){
       <span id="scHidden" role="status"></span>
       <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="scShowHidden" style="margin-bottom:8px;" hidden>Show all ${unit}s</button>
     </div>
-    <div id="scTable" data-keep-scroll="stockcount" style="max-height:55vh;overflow:auto;border:1px solid #ddd;border-radius:6px;"><div style="padding:12px;color:#6b6b6b;font-size:13px;">Loading…</div></div>
+    <div id="scTable" data-keep-scroll="stockcount" style="max-height:55vh;overflow:auto;border:1px solid #ddd;border-radius:6px;">${SC_LOADING_}</div>
     <div id="scErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;white-space:pre-line;"></div>
     <div style="display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap;margin-top:6px;">
       <span id="scSum" style="font-size:13px;color:#555;"></span>
@@ -22852,8 +22853,11 @@ function showStockCount_(kind, onDone){
       if (c && !c.gone && c.base === was) c.base = r.onHand;
       showRow(r); summary();
     }
-    if (!same || reading || !r) reload();   // a row that isn't listed may belong in the list now
+    // A row that isn't listed may belong in the list now. Past orders tells of several transfers in a row: the list is read
+    // once they have all moved.
+    if ((!same || reading || !r) && !soon) { soon = true; queueMicrotask(() => { soon = false; if (!closed) reload(); }); }
   };
+  let soon = false;
   let later = false;   // asked for during a save: once it is done
   const reload = () => { if (saving) later = true; else load(); };
   window._stockCountAgain = reload;
@@ -22879,8 +22883,12 @@ function showStockCount_(kind, onDone){
   // settle(whether the list was read) runs just before it is drawn. Answers with what went wrong, if anything: a list that can't
   // be read again stays on the page with everything typed in it.
   async function read(settle){ reading++; try { return await readList(settle); } finally { reading--; } }
+  const NOT_READ_ = "The list couldn't be read again";
+  // The boxes say what is listed again, when what they ask for can't be had. Not while another try is to come.
+  const boxesBack = () => { if (!loaded || later) return; only.checked = listed !== null; if (listed !== null) yearBox.value = listed; nameBoxes(); };
   async function readList(settle){
     stockCountSteps_++;
+    if (!loaded) ov.querySelector("#scTable").innerHTML = SC_LOADING_;
     const ask = ++stockCountAsks_, was = rows, year = wanted();   // a slower answer to an earlier one is dropped
     const asked = new Set();
     let next = [], back = new Set();
@@ -22895,24 +22903,25 @@ function showStockCount_(kind, onDone){
           onHand: Number(t.onHand) || 0, held: 0, find: [t.name, t.description].join(" ").toLowerCase() }));
         back = new Set(next.map(r => r.key));
         // Typed in while the list was on its way, in a row that isn't in it: asked for again, with that row.
-      } while (year !== null && was.some(r => !back.has(r.key) && !asked.has(r.key) && inHand().includes(r.key)));
+      } while (year !== null && inHand().some(k => !back.has(k) && !asked.has(k) && was.some(r => r.key === k)));
       rows = next; listed = year; loaded = true;
     } catch (e) {
       if (ask !== stockCountAsks_) return "";
       if (settle) settle(false);
       if (loaded) {
-        only.checked = listed !== null; if (listed !== null) yearBox.value = listed;   // the boxes say what is listed
-        nameBoxes();
-        await keepView_(async () => draw(true)); return `The list couldn't be read again (${e.message}), so the numbers in the system may be out of date.`;
+        boxesBack();
+        await keepView_(async () => draw(true)); return `${NOT_READ_} (${e.message}), so the numbers in the system may be out of date.`;
       }
       ov.querySelector("#scTable").innerHTML = `<div style="padding:12px;color:#b03a2e;font-size:13px;">${escapeHtml(e.message)}</div>`;
       return "";
     }
     if (settle) settle(true);
+    if (err.textContent.includes(NOT_READ_)) err.textContent = err.textContent.split("\n").filter(x => !x.startsWith(NOT_READ_)).join("\n");   // now it was
     // In hand, and not on file any more.
     const gone = [];
     for (const r of was) if (!back.has(r.key)) {
-      if (counts.has(r.key)) gone.push(`The ${counts.get(r.key).n} typed for ${nameOf(r)} isn't saved: it isn't on file any more.`);
+      const typed = counts.has(r.key) ? counts.get(r.key).n : slips.get(r.key);
+      if (typed != null && typed !== "") gone.push(`The ${typed} typed for ${nameOf(r)} isn't saved: it isn't on file any more.`);
       for (const m of [counts, slips, failedMsg, since, kept]) m.delete(r.key);
     }
     await keepView_(async () => draw(true));
@@ -23093,7 +23102,7 @@ function showStockCount_(kind, onDone){
     if (!counts.size && !slips.size) markClean();
     const free = (fresh) => { settle(fresh); saving = null; progress = ""; };
     let trouble = "";
-    if (signIn) { free(false); await keepView_(async () => draw(true)); } else trouble = await read(free);
+    if (signIn) { free(false); boxesBack(); await keepView_(async () => draw(true)); } else trouble = await read(free);
     const text = [...says(), trouble].filter(Boolean).join("\n");
     if (!counts.size && !slips.size) markClean();
     if (ov.isConnected) err.textContent = text; else if (text) showToast(text, true);
@@ -28941,7 +28950,7 @@ async function renderAdminBlanks(app) {
   document.getElementById("blankVendorApiNewBtn").onclick = () => showVendorStyleLookup_(refresh);
   document.getElementById("blankImportCsvFile").onchange = async (e) => {
     const file = e.target.files[0]; e.target.value = "";
-    if (file) await showBlankCsvImportModal_(file, refresh);
+    if (file) await showBlankCsvImportModal_(file, (r) => refresh(r.results.filter(x => x.action !== "skip").map(x => x.id)));
   };
   showBlankVendorMenu_();
   await loadBlanksPanel(app);

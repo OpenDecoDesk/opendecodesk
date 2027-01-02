@@ -114,6 +114,8 @@ test("Count stock: 120 differing rows are all corrected by Correct all remaining
   await openAdmin(page, "inventory");
   await page.getByRole("button", { name: "Count stock…" }).click();
   const cd = page.getByRole("dialog", { name: "Count stock — blanks" });
+  // They were never in stock, so they aren't in the list the window opens with.
+  await cd.getByRole("button", { name: "Show all sizes" }).click();
   // Only this test's rows (other tests have blanks of their own in the list): both blanks' names start the same.
   await cd.getByRole("searchbox", { name: "Search" }).fill(mark);
   await expect(cd.getByRole("spinbutton", { name: "Counted" })).toHaveCount(120);

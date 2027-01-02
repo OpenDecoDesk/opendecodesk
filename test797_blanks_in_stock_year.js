@@ -171,9 +171,11 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("what other screens are sent is as it was: every blank, whole", all.blanks.length === 7 && all.blanks.reduce((n, b) => n + b.sizes.length, 0) === d1.q("SELECT count(*) n FROM blank_sizes")[0].n && ["reserved", "needsPriceCheck", "products", "lowStock"].every(k => k in all));
   ok("the price reminder's link opens the screen on all of them", /data-admin-action="openAllBlanks_"/.test(w.priceReminderHtml_({ blanks: [{ id: 1, name: "x" }], products: [] })));
 
+  await w.refreshBlanks_($("app"), [{ blankId: lastYear }]); await settled();
+  ok("what a file added or changed is listed whole too", cells(lastYear).split(",").length === 2);
   console.log("=== The server ===");
   const ask = (b) => act({ action: "getBlanksInStock", ...b });
-  for (const bad of [{}, { year: "soon" }, { year: 20 }, { year: 2026, ids: ["x"] }]) ok(`refused: ${JSON.stringify(bad)}`, (await ask(bad)).status === 400);
+  for (const bad of [{}, { year: "soon" }, { year: 20 }, { year: 2026, ids: ["x"] }, { year: 2026, ids: [{ valueOf: 1 }] }]) ok(`refused: ${JSON.stringify(bad)}`, (await ask(bad)).status === 400);
   ok("one blank that isn't on file: said, not an empty one to edit", (await act({ action: "getBlank", id: 99999 })).status === 404);
   await act({ action: "countBlankStock", noList: true, rows: [{ blankId: tee, color: "Navy", size: "S", counted: 4, onHand: 5 }] });
   const cold = await ask({ year: 2026 }), reads = cold.log.map(x => x.replace(/^\d+: /, ""));

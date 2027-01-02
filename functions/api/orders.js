@@ -9353,7 +9353,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     // with part of its sizes, so never under getBlanks' name or version: nothing that needs every blank can take it for that.
     // `ids`: the blanks added or edited since the screen was opened, whole. And one blank whole, to edit it from that list.
     if (body.action === "getBlanksInStock") {
-      const year = Number(body.year), ids = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+      const year = Number(body.year), ids = Array.isArray(body.ids) ? body.ids.map(x => typeof x === "string" || typeof x === "number" ? Number(x) : NaN) : [];
       if (!(Number.isInteger(year) && year >= 2000 && year <= 2100)) return jsonResponse({ status: "error", message: "Choose a year." }, 400);
       if (ids.some(id => !Number.isInteger(id))) return jsonResponse({ status: "error", message: "Those blanks aren't valid." }, 400);
       const { blanks, ...rest } = await getBlanksInStockSince(env.DB, { since: stockYearStart_(year, await bizZone_()), ids });
@@ -10205,7 +10205,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "getBlankStockCount" || body.action === "getTransferStockCount") {
       const year = body.year == null ? null : Number(body.year), keys = Array.isArray(body.keys) ? body.keys : [], isB = body.action === "getBlankStockCount";
       if (year !== null && !(Number.isInteger(year) && year >= 2000 && year <= 2100)) return jsonResponse({ status: "error", message: "Choose a year." }, 400);
-      if (keys.some(k => isB ? !Array.isArray(k) || k.length !== 3 || !Number.isInteger(Number(k[0])) : !Number.isInteger(Number(k)))) return jsonResponse({ status: "error", message: "Those rows aren't valid." }, 400);
+      const plain = (x) => typeof x === "string" || typeof x === "number", id = (x) => plain(x) && Number.isInteger(Number(x));
+      if (keys.some(k => isB ? !Array.isArray(k) || k.length !== 3 || !id(k[0]) || !plain(k[1]) || !plain(k[2]) : !id(k))) return jsonResponse({ status: "error", message: "Those rows aren't valid." }, 400);
       const ask = { since: year === null ? null : stockYearStart_(year, await bizZone_()), keys };
       return jsonResponse({ status: "ok", ...await (isB ? getBlankStockCount : getTransferStockCount)(env.DB, ask) });
     }

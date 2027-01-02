@@ -52,14 +52,14 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("a shop ahead of UTC: the year starts at its own midnight", !before.includes("never") && names(await list({ year: 2026 })).includes("never"));
   await db.setLocaleSettings(d1, { timeZone: "America/Denver" });
   d1._raw.exec("DELETE FROM inventory_movements WHERE size = 'never'");
-  for (const bad of [{ year: "soon" }, { year: 20 }, { year: 2026, keys: [["x", 1, 2]] }, { year: 2026, keys: [5] }]) ok(`refused: ${JSON.stringify(bad)}`, (await list(bad)).status === 400);
+  for (const bad of [{ year: 2026, keys: [[1, { toString: 1, valueOf: 1 }, "S"]] }, { year: 2026, keys: [[[1], "a", "S"]] }, { year: "soon" }, { year: 20 }, { year: 2026, keys: [["x", 1, 2]] }, { year: 2026, keys: [5] }]) ok(`refused: ${JSON.stringify(bad)}`, (await list(bad)).status === 400);
   const asked = await list({ year: 2027, keys: [[a, "Navy", "never"], [a, "Navy", "deleted"]] });
   ok("a row the window has in hand comes back whatever its stock; one that isn't on file doesn't", names(asked).includes("Navy never") && !names(asked).includes("deleted"));
   ok("no costs are in the answer", !/cost|price/i.test(JSON.stringify(asked.body)));
   // A color renamed after it sold out: its history has the old name.
   const ren = await blank("Renamed tee", { "Forest green": ["S", "M"], Red: ["S", "XL"] });
   move(ren, "Forest", "S", 5, "2026-05-02T12:00:00.000Z"); move(ren, "Forest", "S", -5, "2026-05-03T12:00:00.000Z");
-  ok("a size whose color was renamed is listed, with that blank's other colors in that size", (await list({ year: 2026 })).body.rows.filter(r => r.blankId === ren).map(r => r.color + r.size).sort().join() === "Forest greenS,RedS");
+  ok("a size whose color was renamed is listed, with all of that blank's sizes: which one it is now nobody can tell", (await list({ year: 2026 })).body.rows.filter(r => r.blankId === ren).map(r => r.color + r.size).sort().join() === "Forest greenM,Forest greenS,RedS,RedXL");
   d1._raw.run("DELETE FROM blanks WHERE id = ?", [ren]);
 
   console.log("=== What it reads ===");
@@ -180,6 +180,19 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   w._stockCountAgain(); await settled();
   ok("a counted size that left the list elsewhere stays, and asks to be counted again", /It's 0 now: count this one again/.test(text(...k("backdated"))) && /1 to count again/.test(sum()));
   type(k("backdated"), 5);
+  // (w.fetch has been wrapped again above, so a request held back counts once for each.)
+  // A choice made while a save is on its way, and the list read after that save fails: what was chosen is read next.
+  hold = (b) => b.action === "countBlankStock"; type(k("carried over"), 1); row(...k("carried over")).querySelector('[data-sc-act="correct"]').click(); await settled(2);
+  $("scInStock").checked = false; fire($("scInStock"), "change"); let lost = 1; fail = (b) => isList(b) && lost-- > 0 ? "never" : false; await go(); fail = null;
+  ok("a choice made during a save holds though the first list after it fails, and the message about that goes", !$("scInStock").checked && n() === Z.length && note() === "" && err() === "");
+  await tick("scInStock", true);
+  // The session ends with a new list on its way, and nobody signs in again.
+  const login = w.adminLogin; w.adminLogin = async () => ""; type(k("carried over"), 2);
+  let out = false; const signedIn = w.fetch; w.fetch = async (url, init) => out && JSON.parse(init.body).action === "countBlankStock" ? { ok: false, status: 401, json: async () => ({ status: "error", message: "Unauthorized" }) } : signedIn(url, init);
+  hold = isList; $("scInStock").checked = false; fire($("scInStock"), "change"); await settled(3); out = true;
+  row(...k("carried over")).querySelector('[data-sc-act="correct"]').click(); await settled(3); await go();
+  ok("the session ended with a list on its way: the boxes say what is listed, not Loading, and the count is kept", $("scInStock").checked && /in 2027 is listed/.test(note()) && box(...k("carried over")).value === "2" && /session/i.test(err()));
+  w.adminLogin = login; w.fetch = signedIn; w.eval('adminKey = "cookie";'); await correct(...k("carried over"));
   // A change made in a window opened from this one, in a size that isn't listed.
   ok("(a size that isn't listed)", !row(...k("first minute")));
   await act({ action: "countBlankStock", rows: [{ blankId: a, color: "Navy", size: "first minute", counted: 8, onHand: 0 }] });
@@ -189,17 +202,20 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   d1._raw.run("DELETE FROM blank_sizes WHERE blankId = ? AND size = 'backdated'", [a]);
   w._stockCountAgain(); await settled();
   ok("a counted size that was deleted is said to be gone, by name and number, once", /The 5 typed for Alpha tee · Navy · backdated isn't saved: it isn't on file any more/.test(err()) && !row(...k("backdated")));
+  const plum = await blank("Plum tee", { Plum: ["S"] }); setStock(plum, "Plum", "S", 1); w._stockCountAgain(); await settled();
+  type([plum, "Plum", "S"], "2.5"); d1._raw.run("DELETE FROM blanks WHERE id = ?", [plum]); w._stockCountAgain(); await settled();
+  ok("…so is a 2.5 typed in one", /The 2\.5 typed for Plum tee · Plum · S isn't saved/.test(err()));
   w._stockCountAgain(); await settled();
   await close();
   ok("…and then nothing is left unsaved", !$("scTable"));
 
   console.log("=== Set aside, History, nothing at all ===");
-  const cap = await blank("Beta cap", { Green: ["OSFA", "XL"] });
-  await db.setBlankLink(d1, "club", "p1", "", "OSFA", cap, "Green", "OSFA");
+  const cap = await blank("Beta cap", { "Green|White": ["OSFA", "XL"] });   // a | in a color, which also stands between it and the size in a key
+  await db.setBlankLink(d1, "club", "p1", "", "OSFA", cap, "Green|White", "OSFA");
   await db.insertOrder(d1, { orderId: "S-0", orgId: "club", customerName: "Pat Example", contact: "", paymentMethod: "Check", placedAt: "2026-11-02T12:00:00Z" }, [{ productId: "p1", name: "Cap", type: "cap", size: "OSFA", qty: 4, unitPrice: 20, lineTotal: 80 }]);
   d1._raw.exec("UPDATE order_items SET blankOrderedAt = '2026-11-03', blankReceivedAt = '2026-11-04' WHERE orderId = 'S-0'");
   await open();
-  ok("a size the system has none of, but orders hold pieces of, is listed", /4 set aside/.test(text(cap, "Green", "OSFA")) && !row(cap, "Green", "XL"));
+  ok("a size the system has none of, but orders hold pieces of, is listed", /4 set aside/.test(text(cap, "Green|White", "OSFA")) && !row(cap, "Green|White", "XL"));
   row(...k("carried over")).querySelector('[data-sc-act="history"]').click(); await settled();
   ok("History opens from a listed row, under its blank's name", /Stock history — Alpha tee/.test(d.body.textContent));
   [...d.querySelectorAll(".admin-modal")].at(-1).querySelector('button[aria-label="Close"], .modal-close, [data-close]')?.click(); await settled();
@@ -236,6 +252,12 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   $("scAll").click(); await settled();
   ok("…and is counted, nothing else", d1.q("SELECT name, quantity q FROM transfers WHERE name NOT LIKE 'Sheet%' ORDER BY name").map(t => t.name + t.q).join() === "Badge0,Crest5,Mascot-2,Old logo2,Unused0,Voided0" && !sent.some(x => x.action === "listTransfers"));
   ok("…in order, with the rest when asked", (await act({ action: "getTransferStockCount" })).body.rows.map(t => t.name).join() === (await act({ action: "listTransfers" })).body.transfers.map(t => t.name).join());
+  // Past orders took some of two transfers, the first of them not listed: the page tells of both, one after the other.
+  await tick("scInStock", true); type([tr.Crest], 3); ok("(a transfer that isn't listed)", !row(tr["Voided"]) && tr.Voided > 0);
+  d1._raw.run("UPDATE transfers SET quantity = quantity - 1 WHERE id IN (?, ?)", [tr.Voided, tr.Crest]);
+  for (const id of [tr.Voided, tr.Crest]) w._stockCountMoved("transfers", String(id), -1, w.eval("stockCountSteps_"));
+  ok("…leaves the count of the listed one as it was typed, against its new number", box(tr.Crest).value === "3" && /^4$/.test(row(tr.Crest).querySelector(".sc-sys").textContent));
+  await settled(); ok("…also once the list is in, with the other one in it", box(tr.Crest).value === "3" && !/again/.test(text(tr.Crest)) && box(tr.Voided).value === "-1" && /1 differ/.test(sum()));
   await close();
 
   ended = true;

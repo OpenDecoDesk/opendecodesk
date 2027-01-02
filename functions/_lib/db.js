@@ -12022,15 +12022,19 @@ async function sizesInStockSince_(db, since, keys, cols = "z.blankId, z.color, z
   const more = [...new Set([...moves, ...keys].map(k => keyOf(...k)))].filter(k => !out.has(k));
   if (more.length) for (const z of (await db.prepare(`SELECT ${cols} FROM json_each(?) k CROSS JOIN blank_sizes z
       ON z.blankId = json_extract(k.value, '$[0]') AND z.color = json_extract(k.value, '$[1]') AND z.size = json_extract(k.value, '$[2]')`).bind(`[${more.join(",")}]`).all()).results) out.set(keyOf(z.blankId, z.color, z.size), z);
-  // Moved under a name that isn't on file any more: a color or a size was renamed, and its history keeps the old name. Which
-  // one it is now nobody can tell, so that blank's sizes with the same color or the same size are listed.
+  // Moved under a name that isn't on file any more: a color or a size was renamed (or both), and its history keeps the old
+  // name. Which one it is now nobody can tell, so all of that blank's sizes are listed.
   const renamed = moves.filter(k => !out.has(keyOf(...k)));
   if (renamed.length) for (const z of (await db.prepare(`SELECT ${cols} FROM blank_sizes z WHERE z.blankId IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...new Set(renamed.map(k => Number(k[0])))])).all()).results)
-    if (renamed.some(([b, c, s]) => Number(b) === Number(z.blankId) && (c === z.color || s === z.size))) out.set(keyOf(z.blankId, z.color, z.size), z);
+    out.set(keyOf(z.blankId, z.color, z.size), z);
   return out;
 }
-// getBlankReservations' (and getBlankLowStock's) "<blankId>|<color>|<size>" as [blankId, color, size].
-const setAsideKeys_ = (byKey) => Object.keys(byKey).map(k => { const [id, color, ...size] = k.split("|"); return [id, color, size.join("|")]; });
+// getBlankReservations' (and getBlankLowStock's) "<blankId>|<color>|<size>" as [blankId, color, size]. A color or size may have
+// a | in it, so every way to take it apart is given: one that isn't a size on file finds nothing.
+const setAsideKeys_ = (byKey) => Object.keys(byKey).flatMap(k => {
+  const [id, ...rest] = k.split("|");
+  return rest.slice(1).map((_, i) => [id, rest.slice(0, i + 1).join("|"), rest.slice(i + 1).join("|")]);
+});
 // The Blanks screen with "Only items in stock at some point in <year>": the blanks that had any, each with only those sizes
 // (and their colors). Also listed, so that the option hides nothing anyone has to act on: every size set aside for an order or
 // below its reorder point, every blank added since then (without sizes if it never had stock), and the blanks in `ids`, whole:
@@ -12054,9 +12058,9 @@ export async function getBlanksInStockSince(db, { since, ids = [] } = {}) {
   const held = await peekCachedList_("blanks", await listCacheVersions_(db).catch(() => null)).catch(() => null);
   if (held) {
     const moves = await sizesMovedSince_(db, since), want = new Set([...moves, ...keys].map(k => sizeKey_(...k))), have = new Set(held.flatMap(b => b.sizes.map(z => sizeKey_(b.id, z.color, z.size))));
-    const renamed = moves.filter(k => !have.has(sizeKey_(...k)));
+    const renamed = new Set(moves.filter(k => !have.has(sizeKey_(...k))).map(k => Number(k[0])));
     const part = (b) => {
-      const fits = (z) => z.quantity !== 0 || want.has(sizeKey_(b.id, z.color, z.size)) || renamed.some(([id, c, s]) => Number(id) === b.id && (c === z.color || s === z.size));
+      const fits = (z) => z.quantity !== 0 || want.has(sizeKey_(b.id, z.color, z.size)) || renamed.has(b.id);
       return { ...b, sizes: b.sizes.filter(fits), colors: b.colors.map(c => ({ ...c, sizes: c.sizes.filter(fits) })).filter(c => c.sizes.length) };
     };
     return answer(held.map(b => whole.has(b.id) ? b : part(b)).filter(b => b.sizes.length || whole.has(b.id) || b.createdAt >= since), held);

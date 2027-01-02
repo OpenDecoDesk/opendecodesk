@@ -257,7 +257,7 @@ const BY_FN = {
     read: ["getCapacityPlan", "listCapacityResources", "getCapacitySettings"],
     edit: ["saveCapacityResource", "deleteCapacityResource", "setCapacityException"] },
   "inventory.blanks": {
-    read: ["getInventory", "getBlanks", "getBlankMovements", "getBlankVendorPriceHistory", "getBlankLinks", "getReadyToShip", "getFinishedGoodsMovements",
+    read: ["getInventory", "getBlanks", "getBlankStockCount", "getBlankMovements", "getBlankVendorPriceHistory", "getBlankLinks", "getReadyToShip", "getFinishedGoodsMovements",
       "previewBlankCatchUp", "previewVendorBlanks", "suggestColorGroups", "listVendorConnections", "fetchVendorProducts"],
     // Setting a product's blank links is Edit; removing one is a deletion, so Full (saveBlankLinks asks for Full when
     // its save removes any). Merging deletes blanks: Full. Counts and average cost are Full's too: the blank form
@@ -270,7 +270,7 @@ const BY_FN = {
   "inventory.blankorder": { read: ["getBlanksToOrder", "freeShippingSuggestions", "listVendors"], edit: ["recordRestockOrder"], full: ["cancelRestockOrder", "saveVendor", "deleteVendor"] },
   "inventory.supplierOrders": { read: ["listSupplierOrders", "checkSupplierOrderShipments", "listVendorApiLog", "getVendorApiLogEntry"], edit: ["previewSupplierOrder", "placeSupplierOrder", "confirmSupplierOrder"], full: ["cancelSupplierOrder"] },
   "inventory.transfers": {
-    read: ["listTransfers", "getTransferSheet", "getTransferMovements", "previewTransferCatchUp"],
+    read: ["listTransfers", "getTransferStockCount", "getTransferSheet", "getTransferMovements", "previewTransferCatchUp"],
     edit: ["saveTransfer", "receiveTransferSheet", "applyTransferCatchUp", "restoreTransferMovement"],
     full: ["deleteTransfer", "writeOffTransfers", "countTransferStock", "voidTransferMovement", "editTransferSheet"] },
   // Supplies stock (phase 9): counted and received on the floor, so Edit does all of it (no money is booked: supplies

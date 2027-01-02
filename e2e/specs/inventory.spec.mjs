@@ -110,7 +110,7 @@ test("Count stock settles a difference with a correction", async ({ page }) => {
   await expect(blankRow(page)).toContainText("M: 6");
 });
 
-test("In stock only hides the sizes with none, on Blanks and in Count stock, with the keyboard alone", async ({ page }) => {
+test("In stock only hides the sizes with none on Blanks; Count stock lists what was in stock in the year, and the rest when asked, with the keyboard alone", async ({ page }) => {
   await openBlanks(page);
   const only = page.getByRole("checkbox", { name: "In stock only" });
   await only.focus();
@@ -118,23 +118,37 @@ test("In stock only hides the sizes with none, on Blanks and in Count stock, wit
   await expect(blankRow(page)).toContainText("M: 6");
   await expect(blankRow(page)).not.toContainText("L: 0");
   await expect(page.getByRole("status").filter({ hasText: "Hidden, with 0 on hand: 1 size." })).toBeVisible();
-  // The same in the count window: a count typed is there before, during and after, and nothing is recorded.
+  // The count window opens on what was in stock at some point in the year: L never was. A count typed is there before,
+  // during and after the list changes, and nothing is recorded.
   await page.getByRole("button", { name: "Count stock…" }).click();
   const dlg = page.getByRole("dialog", { name: "Count stock — blanks" });
   await dlg.getByRole("searchbox", { name: "Search" }).fill(BLANK);
   const m = dlg.getByRole("row", { name: /^Navy · M 6/ }), l = dlg.getByRole("row", { name: /^Navy · L 0/ });
-  await expect(l).toBeVisible();
+  const only2 = dlg.getByRole("checkbox", { name: /^Only items in stock at some point in 20\d\d$/ });
+  await expect(only2).toBeChecked();
+  await expect(m).toBeVisible();
+  await expect(l).toHaveCount(0);
+  await expect(dlg.getByRole("status").filter({ hasText: "This isn't every size" })).toBeVisible();
   await m.getByRole("spinbutton", { name: "Counted" }).fill("0");
-  await dlg.getByRole("checkbox", { name: "In stock only" }).focus();
+  // The other year in the list, and back: picked in the box beside it.
+  const year = dlg.getByRole("combobox", { name: "Year" }), first = await year.inputValue();
+  for (const i of [0, 1]) { await year.selectOption({ index: i }); await expect(dlg.getByRole("status").filter({ hasText: `in ${await year.inputValue()} is listed` })).toBeVisible(); }
+  await year.selectOption(first);
+  await expect(m.getByRole("spinbutton", { name: "Counted" })).toHaveValue("0");
+  // A search for the size that isn't listed offers the rest.
+  await dlg.getByRole("searchbox", { name: "Search" }).fill(BLANK + " navy l");
+  await dlg.getByRole("button", { name: "Search all sizes" }).click();
+  await expect(l).toBeVisible();
+  await only2.focus();
   await page.keyboard.press("Space");
   await expect(l).toHaveCount(0);
-  await expect(m.getByRole("spinbutton", { name: "Counted" })).toHaveValue("0");
-  const show = dlg.getByRole("button", { name: "Show hidden sizes" });
+  await dlg.getByRole("searchbox", { name: "Search" }).fill(BLANK);
+  const show = dlg.getByRole("button", { name: "Show all sizes" });
   await show.focus();
   await page.keyboard.press("Enter");
   await expect(l).toBeVisible();
   await expect(m.getByRole("spinbutton", { name: "Counted" })).toHaveValue("0");
-  await expect(dlg.getByRole("checkbox", { name: "In stock only" })).toBeFocused();
+  await expect(only2).toBeFocused();
   await m.getByRole("spinbutton", { name: "Counted" }).fill("6");
   await dlg.getByRole("button", { name: "Close" }).last().click();
   await page.getByRole("dialog", { name: /Discard/ }).getByRole("button", { name: /Discard/ }).click();

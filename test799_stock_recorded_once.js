@@ -426,7 +426,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   console.log("=== Count stock: its own Write off… ===");
   for (const [kind, action, now, key] of [["blanks", "writeOffBlanks", stock.blanks, `${cap}|Navy|M`], ["transfers", "writeOffTransfers", stock.transfers, String(crest)]]) {
     clear();
-    const at = now(), lists = () => sent.filter(x => x.action === "getBlanks" || x.action === "listTransfers").length;
+    const at = now(), lists = () => sent.filter(x => /^getBlanks$|^listTransfers$|^get(Blank|Transfer)StockCount$/.test(x.action)).length;
     w.showStockCount_(kind, () => {}); await wait(() => d.querySelector("#scTable tr[data-sc]"));
     const row = () => [...d.querySelectorAll("#scTable tr[data-sc]")].find(t => t.dataset.sc === key);
     const off = async (fresh = true) => { const n = lists(); row().querySelector('[data-sc-act="writeoff"]').click(); await wait(() => $("scwOk")); $("scwOk").click(); await wait(() => fresh ? lists() > n : /Failed to fetch/.test($("scErr").textContent)); await rest(); };

@@ -22673,7 +22673,7 @@ let stockCountSteps_ = 0;  // and this one each time its list comes in, too
 const HISTORY_MAX_ = 500;
 const historyCut_ = (list) => (list || []).length >= HISTORY_MAX_ ? `<div style="margin-top:8px;font-size:12px;color:#555;">Only the newest ${HISTORY_MAX_} entries are shown. Older ones still count toward stock and cost.</div>` : "";
 const wholeNumber_ = (v) => /^\s*\d+\s*$/.test(String(v)) ? Number(v) : NaN;
-// "In stock only" (Blanks, and the Count stock window): anything but 0 on hand. Pieces set aside for orders are still on
+// "In stock only" (Blanks): anything but 0 on hand. Pieces set aside for orders are still on
 // the shelf, so they count. Below zero is a mistake to put right in a count, so it is shown (and marked), never hidden.
 const inStock_ = (onHand) => (Number(onHand) || 0) !== 0;
 const countOf_ = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
@@ -22770,7 +22770,9 @@ function drawAround_(root, html, at, twin){
   return true;
 }
 function showStockCount_(kind, onDone){
-  const isB = kind === "blanks", perm = isB ? "inventory.blanks" : "inventory.transfers", noun = isB ? "blank" : "transfer";
+  const isB = kind === "blanks", perm = isB ? "inventory.blanks" : "inventory.transfers", noun = isB ? "blank" : "transfer", unit = isB ? "size" : "transfer";
+  // The years to choose from, on the shop's clock. In January the year that just ended is the one being counted for.
+  const today = localToday_(), thisYear = Number(today.slice(0, 4)), firstYear = today.slice(5, 7) === "01" ? thisYear - 1 : thisYear;
   const { ov, dismiss, markClean } = inventoryModal_(isB ? "Count stock — blanks" : "Count stock — transfers", `
     <div style="font-size:13px;color:#555;margin-bottom:6px;line-height:1.5;">Type what you counted in <b>Counted</b>. A row that's off shows how to settle it:
       <b>Past orders…</b> takes out stock that made orders used but never recorded (try it first when you're short),
@@ -22780,11 +22782,12 @@ function showStockCount_(kind, onDone){
     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:2px 0 10px;">
       <input type="search" id="scSearch" data-no-dirty placeholder="Search ${isB ? "blanks, colors, sizes" : "transfers"}…" aria-label="Search" style="font-size:13px;padding:6px 10px;border:1px solid #ccc;border-radius:4px;min-width:220px;">
       <label style="font-size:13px;cursor:pointer;"><input type="checkbox" id="scDiffOnly" data-no-dirty> Only rows with a difference</label>
-      <label style="font-size:13px;cursor:pointer;" title="Hides the ${isB ? "sizes" : "transfers"} with 0 in the system. What is hidden isn't counted or changed."><input type="checkbox" id="scInStock" data-no-dirty> In stock only</label>
+      <span style="font-size:13px;"><label style="cursor:pointer;" title="The ${unit}s that had any in the system at some point in the year, also if there are none now. The others aren't counted or changed."><input type="checkbox" id="scInStock" data-no-dirty checked> Only items in stock at some point in</label>
+        <select id="scYear" data-no-dirty aria-label="Year" style="font-size:13px;padding:3px 4px;border:1px solid #ccc;border-radius:4px;">${[thisYear, thisYear - 1].map(y => `<option value="${y}"${y === firstYear ? " selected" : ""}>${y}</option>`).join("")}</select></span>
     </div>
     <div style="display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;font-size:13px;color:#555;line-height:1.5;">
       <span id="scHidden" role="status"></span>
-      <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="scShowHidden" style="margin-bottom:8px;" hidden>Show hidden ${isB ? "sizes" : "transfers"}</button>
+      <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="scShowHidden" style="margin-bottom:8px;" hidden>Show all ${unit}s</button>
     </div>
     <div id="scTable" data-keep-scroll="stockcount" style="max-height:55vh;overflow:auto;border:1px solid #ddd;border-radius:6px;"><div style="padding:12px;color:#6b6b6b;font-size:13px;">Loading…</div></div>
     <div id="scErr" role="alert" style="color:#b03a2e;font-size:13px;min-height:18px;margin-top:8px;white-space:pre-line;"></div>
@@ -22800,8 +22803,19 @@ function showStockCount_(kind, onDone){
   // now (an order made, a sheet received), the count doesn't say anything about it any more: the row is marked, left out of
   // every correction, and counted again. A change made from this window moves the base along (moved).
   const counts = new Map(), failedMsg = new Map();
-  // In stock only: the rows it keeps listed although they have 0 now — in stock when it was ticked, or typed in since.
+  // The rows something was typed or saved in since the list was chosen: they stay listed, whatever year and stock it is for.
   let kept = new Set();
+  // The list is only part of what is on file, unless everything is asked for. wanted: what the boxes say (a year, or null for
+  // everything). listed: what the rows here were read for. They differ until the new list is in.
+  const only = ov.querySelector("#scInStock"), yearBox = ov.querySelector("#scYear");
+  const wanted = () => only.checked ? Number(yearBox.value) : null;
+  let listed;
+  const nameBoxes = () => { yearBox.disabled = !only.checked; only.setAttribute("aria-label", `Only items in stock at some point in ${yearBox.value}`); };
+  nameBoxes();
+  // The rows the window has in hand: what was typed, refused or is being saved in them mustn't be lost, so each list is asked
+  // to have them too. One that was asked for and doesn't come back isn't on file any more; one that wasn't asked for and
+  // doesn't come back may just not belong in the list, so nothing is concluded from that.
+  const inHand = () => { const at = typingIn(); return [...kept, ...counts.keys(), ...slips.keys(), ...failedMsg.keys(), ...since.keys(), ...(saving ? saving.keys() : []), ...(at ? [at.dataset.key] : [])]; };
   const slips = new Map();   // key → what was typed that isn't a count (2.5), so a redraw shows it again beside its message
   const since = new Map();   // key → what was saved while another number was typed in its row ("4 was saved.")
   // What is being recorded right now: key → { key, n: the number that was confirmed, base: the stock it was counted against, says }.
@@ -22820,7 +22834,7 @@ function showStockCount_(kind, onDone){
       if (c && !c.gone && c.base === was) c.base = r.onHand;
       showRow(r); summary();
     }
-    if (!same || reading) reload();
+    if (!same || reading || !r) reload();   // a row that isn't listed may belong in the list now
   };
   let later = false;   // asked for during a save: once it is done
   const reload = () => { if (saving) later = true; else load(); };
@@ -22849,47 +22863,57 @@ function showStockCount_(kind, onDone){
   async function read(settle){ reading++; try { return await readList(settle); } finally { reading--; } }
   async function readList(settle){
     stockCountSteps_++;
-    const ask = ++stockCountAsks_, was = rows;   // a slower answer to an earlier one is dropped
+    const ask = ++stockCountAsks_, was = rows, year = wanted();   // a slower answer to an earlier one is dropped
+    const asked = new Set();
+    let next = [], back = new Set();
     try {
-      if (isB) {
-        const d = await hoopApi_({ action: "getBlanks" });
+      do {
+        for (const k of inHand()) asked.add(k);
+        const keys = was.filter(r => asked.has(r.key)).map(r => isB ? [r.blankId, r.color, r.size] : r.transferId);
+        const d = await hoopApi_({ action: isB ? "getBlankStockCount" : "getTransferStockCount", ...(year === null ? {} : { year, keys }) });
         if (ask !== stockCountAsks_) return "";
         stockCountSteps_++;
-        blanks = d.blanks || [];
-        const held = d.reserved || {};
-        rows = [];
-        const rank = (z) => { const i = SIZE_ORDER_ALL.indexOf(String(z || "").toUpperCase()); return i === -1 ? SIZE_ORDER_ALL.length : i; };
-        const byName = (x, y) => String(x.name || "").localeCompare(String(y.name || ""));
-        for (const b of blanks.slice().sort(byName)) {
-          const name = b.name || [b.brand, b.color].filter(Boolean).join(" ") || "Blank " + b.id;
-          const sizes = (b.sizes || []).slice().sort((x, y) => String(x.color || "").localeCompare(String(y.color || "")) || rank(x.size) - rank(y.size) || String(x.size || "").localeCompare(String(y.size || "")));
-          for (const z of sizes) {
-            const key = [b.id, z.color || "", z.size || ""].join("|");
-            rows.push({ key, blankId: b.id, color: z.color || "", size: z.size || "", group: name, label: [z.color, z.size].filter(Boolean).join(" · ") || "—",
-              onHand: Number(z.quantity) || 0, held: Number(held[key]) || 0, find: [name, b.brand, b.sku, z.color, z.size].join(" ").toLowerCase() });
-          }
-        }
-      } else {
-        const d = await hoopApi_({ action: "listTransfers" });
-        if (ask !== stockCountAsks_) return "";
-        stockCountSteps_++;
-        rows = (d.transfers || []).map(t => ({ key: String(t.id), transferId: t.id, group: "", label: t.name || "Transfer " + t.id, sub: t.description || "",
-          onHand: Number(t.quantity) || 0, held: 0, find: [t.name, t.description].join(" ").toLowerCase() }));
-      }
-      loaded = true;
+        next = isB ? blankRows(d) : (d.rows || []).map(t => ({ key: String(t.transferId), transferId: t.transferId, group: "", label: t.name || "Transfer " + t.transferId, sub: t.description || "",
+          onHand: Number(t.onHand) || 0, held: 0, find: [t.name, t.description].join(" ").toLowerCase() }));
+        back = new Set(next.map(r => r.key));
+        // Typed in while the list was on its way, in a row that isn't in it: asked for again, with that row.
+      } while (year !== null && was.some(r => !back.has(r.key) && !asked.has(r.key) && inHand().includes(r.key)));
+      rows = next; listed = year; loaded = true;
     } catch (e) {
       if (ask !== stockCountAsks_) return "";
       if (settle) settle(false);
-      if (loaded) { await keepView_(async () => draw(true)); return `The list couldn't be read again (${e.message}), so the numbers in the system may be out of date.`; }
+      if (loaded) {
+        only.checked = listed !== null; if (listed !== null) yearBox.value = listed;   // the boxes say what is listed
+        nameBoxes();
+        await keepView_(async () => draw(true)); return `The list couldn't be read again (${e.message}), so the numbers in the system may be out of date.`;
+      }
       ov.querySelector("#scTable").innerHTML = `<div style="padding:12px;color:#b03a2e;font-size:13px;">${escapeHtml(e.message)}</div>`;
       return "";
     }
     if (settle) settle(true);
-    for (const r of rows) if (inStock_(r.onHand)) kept.add(r.key);
-    // Typed in a row that isn't there any more.
-    const gone = was.filter(r => counts.has(r.key) && !rows.some(x => x.key === r.key)).map(r => { const n = counts.get(r.key).n; counts.delete(r.key); return `The ${n} typed for ${nameOf(r)} isn't saved: it isn't on file any more.`; });
+    // In hand, and not on file any more.
+    const gone = [];
+    for (const r of was) if (!back.has(r.key)) {
+      if (counts.has(r.key)) gone.push(`The ${counts.get(r.key).n} typed for ${nameOf(r)} isn't saved: it isn't on file any more.`);
+      for (const m of [counts, slips, failedMsg, since, kept]) m.delete(r.key);
+    }
     await keepView_(async () => draw(true));
     return gone.join("\n");
+  }
+  // The sizes as the Blanks screen lists them: by blank, color and size.
+  function blankRows(d){
+    blanks = d.blanks || [];
+    const held = d.reserved || {}, of = new Map(), rank = (z) => { const i = SIZE_ORDER_ALL.indexOf(String(z || "").toUpperCase()); return i === -1 ? SIZE_ORDER_ALL.length : i; };
+    for (const z of d.rows || []) of.set(z.blankId, [...(of.get(z.blankId) || []), z]);
+    const byName = (x, y) => String(x.name || "").localeCompare(String(y.name || "")) || x.id - y.id;
+    return blanks.slice().sort(byName).flatMap(b => {
+      const name = b.name || [b.brand, b.color].filter(Boolean).join(" ") || "Blank " + b.id;
+      return (of.get(b.id) || []).sort((x, y) => x.color.localeCompare(y.color) || rank(x.size) - rank(y.size) || x.size.localeCompare(y.size)).map(z => {
+        const key = [b.id, z.color, z.size].join("|");
+        return { key, blankId: b.id, color: z.color, size: z.size, group: name, label: [z.color, z.size].filter(Boolean).join(" · ") || "—",
+          onHand: Number(z.onHand) || 0, held: Number(held[key]) || 0, find: [name, b.brand, b.sku, z.color, z.size].join(" ").toLowerCase() };
+      });
+    });
   }
 
   const td = "padding:5px 8px;border-bottom:1px solid #eee;font-size:13px;vertical-align:middle;";
@@ -22916,39 +22940,32 @@ function showStockCount_(kind, onDone){
   function rowHtml(r){
     return `<tr data-sc="${escapeHtml(r.key)}">
       <td style="${td}${isB ? "padding-left:20px;" : ""}"><div style="font-weight:${isB ? 400 : 600};">${escapeHtml(r.label)}</div>${r.sub ? `<div style="font-size:11px;color:#6b6b6b;">${escapeHtml(r.sub)}</div>` : ""}<div class="sc-note" style="font-size:11px;">${noteHtml(r)}</div></td>
-      <td style="${td}text-align:right;"><span class="sc-sys">${r.onHand}</span>${r.onHand < 0 && inStockOnly() ? `<div class="sc-below" style="font-size:11px;color:#b03a2e;">Below 0: count it</div>` : ""}${r.held ? `<div style="font-size:11px;color:#6b6b6b;">${r.held} set aside</div>` : ""}</td>
+      <td style="${td}text-align:right;"><span class="sc-sys">${r.onHand}</span>${r.onHand < 0 && listed !== null ? `<div class="sc-below" style="font-size:11px;color:#b03a2e;">Below 0: count it</div>` : ""}${r.held ? `<div style="font-size:11px;color:#6b6b6b;">${r.held} set aside</div>` : ""}</td>
       <td style="${td}text-align:right;"><input type="number" min="0" step="1" class="sc-count" id="sc_${escapeHtml(r.key.replace(/[^A-Za-z0-9_-]/g, "_"))}" data-key="${escapeHtml(r.key)}" value="${slips.has(r.key) ? escapeHtml(slips.get(r.key)) : stale(r) ? "" : counted(r)}" aria-label="Counted" style="width:72px;font-size:13px;padding:4px 6px;border:1px solid #ccc;border-radius:4px;text-align:right;"></td>
       <td class="sc-diff" style="${td}text-align:right;">${diffHtml(r)}</td>
       <td class="sc-act" style="${td}text-align:right;">${actHtml(r)}</td></tr>`;
   }
-  const inStockOnly = () => ov.querySelector("#scInStock").checked;
-  const hides = (r) => !inStock_(r.onHand) && !counts.has(r.key) && !failedMsg.has(r.key) && !kept.has(r.key) && inStockOnly();
   const searched = () => (ov.querySelector("#scSearch").value || "").toLowerCase().trim();
   const typingIn = () => { const a = document.activeElement; return a && a.classList.contains("sc-count") && ov.contains(a) ? a : null; };
   function shownRows(at){
-    const q = searched(), only = ov.querySelector("#scDiffOnly").checked;
-    return rows.filter(r => (!q || r.find.includes(q)) && (!only || diffOf(r) !== 0 || stale(r) || (at && at.dataset.key === r.key)) && !hides(r));
+    const q = searched(), off = ov.querySelector("#scDiffOnly").checked;
+    return rows.filter(r => (!q || r.find.includes(q)) && (!off || diffOf(r) !== 0 || stale(r) || (at && at.dataset.key === r.key)));
   }
-  const unit = isB ? "size" : "transfer";
-  // What In stock only leaves out, said above the list whatever else narrows it.
-  function hiddenNote(){
-    const q = searched(), found = rows.filter(r => !q || r.find.includes(q)), out = found.filter(hides), n = out.length;
-    const below = found.filter(r => r.onHand < 0).length, held = out.filter(r => r.held).length;
-    const text = !inStockOnly() || !rows.length ? "" : [
-      n ? `${countOf_(n, unit)}${q ? " in this search" : ""} with 0 in the system ${n === 1 ? "is" : "are"} hidden and not counted. Pieces on the shelf that are recorded as 0 won't show here, so look at the hidden ones too before you finish.`
-        : `In stock only hides nothing${q ? " in this search" : ""}.`,
-      held ? `${held} of them ${held === 1 ? "has" : "have"} pieces set aside for orders, though the system has none.` : "",
+  // That the list isn't everything, said above it whatever else narrows it. How many it leaves out isn't known: counting them
+  // would take reading them all, which the list is there to spare.
+  function listNote(){
+    const below = rows.filter(r => r.onHand < 0).length, year = wanted();
+    const text = !loaded ? "" : year !== listed ? (writing ? "The list changes when the save is done." : "Loading…") : listed === null ? "" : [
+      `This isn't every ${unit}: only what was in stock at some point in ${listed} is listed, and what you typed in. The others aren't counted or changed. If you find pieces on the shelf that aren't listed, search all ${unit}s.`,
       below ? `${countOf_(below, unit)} ${below === 1 ? "is" : "are"} below 0, which is a mistake to put right: count ${below === 1 ? "it" : "them"}.` : "",
     ].filter(Boolean).join(" ");
     const box = ov.querySelector("#scHidden");
     if (box.textContent !== text) box.textContent = text;   // a screen reader says it only when it changes
-    ov.querySelector("#scShowHidden").hidden = !n || !inStockOnly();
-    return n;
+    ov.querySelector("#scShowHidden").hidden = !loaded || year === null;
   }
   function summary(){
     const off = rows.filter(r => diffOf(r) !== 0), net = off.reduce((t, r) => t + diffOf(r), 0), again = rows.filter(stale).length;
-    const hid = rows.filter(hides).length;
-    ov.querySelector("#scSum").textContent = progress || `${rows.length} ${isB ? "sizes" : "transfers"}${hid ? ` (${hid} hidden)` : ""} · ${off.length} differ${off.length ? ` · net ${signed(net)}` : ""}${again ? ` · ${again} to count again (the stock changed)` : ""}`;
+    ov.querySelector("#scSum").textContent = progress || `${countOf_(rows.length, unit)}${listed === null ? "" : " listed"} · ${off.length} differ${off.length ? ` · net ${signed(net)}` : ""}${again ? ` · ${again} to count again (the stock changed)` : ""}`;
     const all = ov.querySelector("#scAll");
     all.style.visibility = off.length ? "" : "hidden";
     if (saving) all.setAttribute("aria-disabled", "true"); else all.removeAttribute("aria-disabled");
@@ -22958,9 +22975,15 @@ function showStockCount_(kind, onDone){
   function draw(again){
     if (!loaded) return;   // Loading…, or why it couldn't, stays until there is a list
     const at = again === true ? typingIn() : null;
-    const list = shownRows(at), box = ov.querySelector("#scTable"), hid = hiddenNote();
-    if (!rows.length) { box.innerHTML = `<div style="padding:12px;color:#6b6b6b;font-size:13px;">No ${noun}s on file yet.</div>`; summary(); return; }
-    if (!list.length) { box.innerHTML = `<div style="padding:12px;color:#6b6b6b;font-size:13px;">${hid ? "Nothing in stock matches." : "Nothing matches."}</div>`; summary(); return; }
+    const list = shownRows(at), box = ov.querySelector("#scTable"), q = searched();
+    listNote();
+    if (!list.length) {
+      // Somebody may be holding a box the system says was never in stock, so a search that finds nothing here can go on in the rest.
+      const part = listed !== null, all = part && wanted() === listed && (!rows.length || (q && !rows.some(r => r.find.includes(q))));
+      box.innerHTML = `<div style="padding:12px;color:#555;font-size:13px;">${part && wanted() !== listed ? "Loading…" : !rows.length ? (part ? `No ${unit} was in stock at some point in ${listed}.` : `No ${noun}s on file yet.`)
+        : all ? `No ${unit} in this list matches. It may be one that wasn't in stock in ${listed}.` : "Nothing matches."}${all ? ` <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="scSearchAll" style="margin-left:6px;">${q ? "Search" : "Show"} all ${unit}s</button>` : ""}</div>`;
+      summary(); return;
+    }
     let body = "", group = null;
     for (const r of list) {
       if (isB && r.group !== group) { group = r.group; body += `<tr><td colspan="5" style="${td}background:#fafafa;font-weight:700;">${escapeHtml(group)}</td></tr>`; }
@@ -22983,7 +23006,7 @@ function showStockCount_(kind, onDone){
     const v = inp.value.trim();
     const n = wholeNumber_(v);
     if (Number.isNaN(n)) counts.delete(r.key); else counts.set(r.key, { n, base: r.onHand });
-    kept.add(r.key);   // emptied to type again: still not a row to hide
+    kept.add(r.key);   // emptied to type again: still not a row to leave out
     // Something typed that isn't a count (2.5, or a number still being typed) is said, never rounded.
     if (Number.isNaN(n) && (v !== "" || (inp.validity && inp.validity.badInput))) { failedMsg.set(r.key, "Type a whole number, 0 or more."); slips.set(r.key, v); } else { failedMsg.delete(r.key); slips.delete(r.key); }
     showRow(r);
@@ -23003,8 +23026,18 @@ function showStockCount_(kind, onDone){
   }
   ov.querySelector("#scSearch").addEventListener("input", () => draw());
   ov.querySelector("#scDiffOnly").addEventListener("change", () => draw());
-  ov.querySelector("#scInStock").addEventListener("change", () => { kept = new Set(rows.filter(r => inStock_(r.onHand)).map(r => r.key)); draw(); });
-  ov.querySelector("#scShowHidden").onclick = () => { const c = ov.querySelector("#scInStock"); c.checked = ov.querySelector("#scDiffOnly").checked = false; draw(); c.focus(); };   // a hidden row has no difference, so that box would go on hiding it
+  // Another list: rows with something typed or refused in them come along, the rest is as the new list has it.
+  function relist(){
+    nameBoxes();
+    kept = new Set([...counts.keys(), ...slips.keys(), ...failedMsg.keys(), ...since.keys()]);
+    err.textContent = "";
+    reload(); draw();
+  }
+  // Everything, with what was searched for. A row that isn't listed has no difference, so that box would go on hiding it.
+  const showAll = (then) => { only.checked = ov.querySelector("#scDiffOnly").checked = false; relist(); then.focus(); };
+  only.addEventListener("change", relist);
+  yearBox.addEventListener("change", relist);
+  ov.querySelector("#scShowHidden").onclick = () => showAll(only);
 
   // A save begins: the buttons wait (typing doesn't), the rows in it say so, and a list asked for before it is not used.
   function begin(list, text){
@@ -23070,7 +23103,7 @@ function showStockCount_(kind, onDone){
       let d = {};
       for (const a of part) turn.add(a.key);
       if (part.length) try {
-        d = await hoopApi_({ action: isB ? "countBlankStock" : "countTransferStock", at, rows: part.map(a => ({
+        d = await hoopApi_({ action: isB ? "countBlankStock" : "countTransferStock", noList: true, at, rows: part.map(a => ({
           ...(isB ? { blankId: a.r.blankId, color: a.r.color, size: a.r.size } : { transferId: a.r.transferId }), counted: a.n, onHand: a.base })) });
       } catch (e) { stopped = e.message || "unknown error"; signIn = noSignIn_(e); if (maybeSaved_(e)) unsure = part; break; }
       const refused = new Set();
@@ -23132,8 +23165,8 @@ function showStockCount_(kind, onDone){
     let d = null, failed = null;
     const done = () => recorded(a, -got.qty, `${got.qty} ${got.qty === 1 ? "was" : "were"} written off.`);
     try {
-      d = isB ? await recordOnce_("Write off…", ["writeOffBlanks", r.blankId, r.color, r.size, got.qty], { action: "writeOffBlanks", blankId: r.blankId, color: r.color, size: r.size, qty: got.qty, note: got.note, reason: got.reason, occurredAt: localDay_(at) })
-        : await recordOnce_("Write off…", ["writeOffTransfers", r.transferId, got.qty], { action: "writeOffTransfers", transferId: r.transferId, qty: got.qty, note: got.note, occurredAt: at });
+      d = isB ? await recordOnce_("Write off…", ["writeOffBlanks", r.blankId, r.color, r.size, got.qty], { action: "writeOffBlanks", noList: true, blankId: r.blankId, color: r.color, size: r.size, qty: got.qty, note: got.note, reason: got.reason, occurredAt: localDay_(at) })
+        : await recordOnce_("Write off…", ["writeOffTransfers", r.transferId, got.qty], { action: "writeOffTransfers", noList: true, transferId: r.transferId, qty: got.qty, note: got.note, occurredAt: at });
       if (!d.already) { shift(a.key, -got.qty); done(); showToast("Written off."); }
     } catch (e) { failed = e; }
     let says = failed ? failed.message : [d.already && d.said, d.shortMessage].filter(Boolean).join(" ");
@@ -23148,6 +23181,7 @@ function showStockCount_(kind, onDone){
   }
 
   ov.querySelector("#scTable").addEventListener("click", async (e) => {
+    if (e.target.closest("#scSearchAll")) { showAll(ov.querySelector("#scSearch")); return; }
     const b = e.target.closest("[data-sc-act]"); if (!b) return;
     const r = rows.find(x => x.key === b.dataset.key); if (!r || busy()) return;
     const act = b.dataset.scAct;
@@ -23167,8 +23201,8 @@ function showStockCount_(kind, onDone){
     if (busy()) return;
     const off = rows.filter(r => diffOf(r) !== 0), list = off.map(countAs);
     if (!off.length) return;
-    const lines = off.slice(0, 15).map(r => `${nameOf(r)}: ${r.onHand} → ${counted(r)} (${signed(diffOf(r))})`).join("\n"), hid = rows.filter(hides).length;
-    if (!await askConfirm_(`Record corrections for ${off.length} ${off.length === 1 ? "row" : "rows"}?\n\n${lines}${off.length > 15 ? `\n…and ${off.length - 15} more` : ""}${hid ? `\n\n${countOf_(hid, unit)} hidden by In stock only ${hid === 1 ? "isn't" : "aren't"} counted and ${hid === 1 ? "stays" : "stay"} at 0.` : ""}\n\nShort stock that orders used is better taken out with Past orders…, and damaged or lost stock with Write off…, so the reports show why.`)) return;
+    const lines = off.slice(0, 15).map(r => `${nameOf(r)}: ${r.onHand} → ${counted(r)} (${signed(diffOf(r))})`).join("\n");
+    if (!await askConfirm_(`Record corrections for ${off.length} ${off.length === 1 ? "row" : "rows"}?\n\n${lines}${off.length > 15 ? `\n…and ${off.length - 15} more` : ""}${listed === null ? "" : `\n\nOnly these are changed. The ${unit}s that aren't in the list aren't counted and stay as they are.`}\n\nShort stock that orders used is better taken out with Past orders…, and damaged or lost stock with Write off…, so the reports show why.`)) return;
     await correct(list);
   };
 

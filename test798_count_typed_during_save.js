@@ -49,7 +49,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
     };
     return h;
   };
-  const lists = () => sent.filter(x => x.action === "getBlanks" || x.action === "listTransfers").length;
+  const lists = () => sent.filter(x => /^get(Blank|Transfer)StockCount$/.test(x.action)).length;
   const row = (k) => [...d.querySelectorAll("#scTable tr[data-sc]")].find(t => t.dataset.sc === (/^\d+$/.test(k) ? String(k) : `${cap}|Navy|${k}`));
   const box = (k) => row(k).querySelector(".sc-count"), text = (k) => row(k).textContent.replace(/\s+/g, " ");
   const diff = (k) => row(k).querySelector(".sc-diff").textContent;
@@ -227,7 +227,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("typed back to the number that was saved: settled, and it no longer says anything isn't saved", diff("L") === "0" && !/isn't saved/.test(text("L")));
   // The save is done and the list never comes back: the window can still be closed.
   type("L", 8);
-  const hung = hold("getBlanks", "slow");
+  const hung = hold("getBlankStockCount", "slow");
   press("L"); await wait(() => hung.there);
   ok("recorded, and the list doesn't answer", qty("L") === 8 && !!$("scTable"));
   await shut();
@@ -294,7 +294,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   const away = async () => { top().querySelector("[data-modal-close]").click(); await settled(); };
   let e1 = await plus2();
   await open(); ht(7); await history(e1);
-  w.fetch = async (url, init) => init && /"getBlanks"/.test(init.body) ? offline() : real(url, init);
+  w.fetch = async (url, init) => init && /"getBlankStockCount"/.test(init.body) ? offline() : real(url, init);
   d.querySelector(`[data-mid="${e1}"]`).click(); await settled(); await away();
   ok("voided in History, and the list can't be read again: the row shows the 10 there are, and the 7 is a difference of −3 from it", qty("S", hat) === 10 && hsee() === "10,−3" && hb().value === "7" && !/count this one again/.test(hr().textContent));
   w.fetch = real;
@@ -344,7 +344,7 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   const shutHistory = async () => { top().querySelector("[data-modal-close]").click(); await settled(1); };
   let seen = "";
   ok("a void moves the box nobody typed in with its row, before the list is read again", await voided("late", async (h) => {
-    const list = hold("getBlanks", "slow"); h.go(); await wait(() => list.there); await settled(1);
+    const list = hold("getBlankStockCount", "slow"); h.go(); await wait(() => list.there); await settled(1);
     seen = [hr().children[1].textContent, hb().value].join();
     list.go();
   }) && seen === `${qty("S", hat)},${qty("S", hat)}`);
@@ -354,9 +354,9 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   ok("a void answered while another row is saved: the list is read again once that is done", await voided("slow", async (h) => {
     await shutHistory();
     type("S", qty("S") + 1);
-    const before = await (await real("/api/orders", { method: "POST", body: JSON.stringify({ action: "getBlanks", key: "x" }) })).json();
+    const before = await (await real("/api/orders", { method: "POST", body: JSON.stringify({ action: "getBlankStockCount", key: "x" }) })).json();
     let there = false, go2; const gate = new Promise(r => go2 = r);
-    w.fetch = async (url, init) => { if (!init || JSON.parse(init.body).action !== "getBlanks") return real(url, init); w.fetch = real; there = true; await gate; return { ok: true, status: 200, json: async () => before }; };
+    w.fetch = async (url, init) => { if (!init || JSON.parse(init.body).action !== "getBlankStockCount") return real(url, init); w.fetch = real; there = true; await gate; return { ok: true, status: 200, json: async () => before }; };
     press("S"); await wait(() => there); h.go(); await settled(1); go2();
   }));
   // Every change the window leads to, from its own button: the count typed before it stands, against the new number.

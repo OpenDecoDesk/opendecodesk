@@ -11975,6 +11975,70 @@ export async function setTransferCounts(db, rows, { note, at } = {}) {
   return out;
 }
 
+// ---- What the Count stock window lists --------------------------------------------------------------------------------
+// The start of a calendar year where the business is, as the stored times are compared with it. A plain day ("2026-01-01")
+// sorts before any time on it, so in a zone behind UTC the last hours of the year before are let in rather than that day
+// left out: a row too many does no harm in a count, one missing does.
+export function stockYearStart_(year, tz) {
+  const before = localDayEndInstant(`${year - 1}-12-31`, tz), start = before ? new Date(Date.parse(before) + 1).toISOString() : "", day = `${year}-01-01`;
+  return start && start < day ? start : day;
+}
+// The sizes that were in stock at some point since `since` (stockYearStart_): what isn't at 0 now, below 0 too, and what a
+// movement that isn't voided came in or went out of since. What was there before and hasn't moved is still there, so that is
+// all of them. Also every size in `keys` ([[blankId, color, size]]: what the window has in hand) and every one set aside for
+// an order, whatever its stock; one of `keys` that doesn't come back isn't on file any more. since null: every size on file.
+// Reads far less than every size or every movement, which is the point (docs/architecture.md): the sizes not at 0 come from an
+// index, and the movements are stepped through one size at a time, straight to the next size, never entry by entry. A plain
+// "moved since" reads the whole history, and a look for each size on file reads every size.
+// { rows: [{ blankId, color, size, onHand }], blanks: [{ id, name, brand, sku, color }], reserved }
+export async function getBlankStockCount(db, { since = null, keys = [] } = {}) {
+  const row = (z) => ({ blankId: Number(z.blankId), color: z.color || "", size: z.size || "", onHand: Number(z.quantity) || 0 });
+  const reserving = getBlankReservations(db).catch((e) => { console.error("getBlankReservations failed:", e); return {}; });
+  if (since === null) {
+    // The copy kept for the Blanks screen, when it is current; it isn't built for this.
+    const held = await peekCachedList_("blanks", await listCacheVersions_(db).catch(() => null)).catch(() => null);
+    if (held) return { rows: held.flatMap(b => (b.sizes || []).map(z => row({ ...z, blankId: b.id }))), blanks: held.map(b => ({ id: b.id, name: b.name, brand: b.brand, sku: b.sku, color: b.color })), reserved: await reserving };
+    const [sizes, blanks] = await db.batch([db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes"), db.prepare("SELECT id, name, brand, sku, color FROM blanks")]);
+    return { rows: sizes.results.map(row), blanks: blanks.results, reserved: await reserving };
+  }
+  const at = (n) => `json_extract(k.j, '$[${n}]')`;
+  const [stocked, moved] = await db.batch([
+    db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes WHERE quantity <> 0"),
+    // '~' sorts after every date: the step lands on the next size's first entry. The order is idx_movements_blank_color's.
+    db.prepare(`WITH RECURSIVE k(j) AS (
+        SELECT (SELECT json_array(blankId, color, size) FROM inventory_movements ORDER BY blankId, color, size, occurredAt LIMIT 1)
+        UNION ALL SELECT (SELECT json_array(n.blankId, n.color, n.size) FROM inventory_movements n
+          WHERE (n.blankId, n.color, n.size, n.occurredAt) > (${at(0)}, ${at(1)}, ${at(2)}, '~') ORDER BY n.blankId, n.color, n.size, n.occurredAt LIMIT 1)
+        FROM k WHERE k.j IS NOT NULL)
+      SELECT k.j FROM k WHERE k.j IS NOT NULL AND EXISTS (SELECT 1 FROM inventory_movements m
+        WHERE m.blankId = ${at(0)} AND m.color = ${at(1)} AND m.size = ${at(2)} AND m.occurredAt >= ? AND m.voidedAt IS NULL)`).bind(since),
+  ]);
+  const reserved = await reserving, keyOf = (b, c, s) => JSON.stringify([Number(b), String(c ?? ""), String(s ?? "")]);
+  const out = new Map(stocked.results.map(z => [keyOf(z.blankId, z.color, z.size), row(z)]));
+  const moves = moved.results.map(r => JSON.parse(r.j)), aside = Object.keys(reserved).map(k => { const [id, color, ...size] = k.split("|"); return [id, color, size.join("|")]; });
+  const more = [...new Set([...moves, ...aside, ...keys].map(k => keyOf(...k)))].filter(k => !out.has(k));
+  if (more.length) for (const z of (await db.prepare(`SELECT z.blankId, z.color, z.size, z.quantity FROM json_each(?) k CROSS JOIN blank_sizes z
+      ON z.blankId = json_extract(k.value, '$[0]') AND z.color = json_extract(k.value, '$[1]') AND z.size = json_extract(k.value, '$[2]')`).bind(`[${more.join(",")}]`).all()).results) out.set(keyOf(z.blankId, z.color, z.size), row(z));
+  // Moved under a name that isn't on file any more: a color or a size was renamed, and its history keeps the old name. Which
+  // one it is now nobody can tell, so that blank's sizes with the same color or the same size are listed.
+  const renamed = moves.filter(k => !out.has(keyOf(...k)));
+  if (renamed.length) for (const z of (await db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes WHERE blankId IN (SELECT value FROM json_each(?))").bind(JSON.stringify([...new Set(renamed.map(k => Number(k[0])))])).all()).results)
+    if (renamed.some(([b, c, s]) => Number(b) === Number(z.blankId) && (c === z.color || s === z.size))) out.set(keyOf(z.blankId, z.color, z.size), row(z));
+  const rows = [...out.values()], ids = JSON.stringify([...new Set(rows.map(r => r.blankId))]);
+  return { rows, blanks: (await db.prepare("SELECT id, name, brand, sku, color FROM blanks WHERE id IN (SELECT value FROM json_each(?))").bind(ids).all()).results, reserved };
+}
+// The same for transfers; `keys`: their ids. Every transfer is read, which is fewer rows than looking through the history (a
+// shop has few more transfers than it has ever received), and only one at 0 is looked up in its own history.
+export async function getTransferStockCount(db, { since = null, keys = [] } = {}) {
+  const cols = "SELECT t.id, t.name, t.description, t.quantity, t.sortOrder FROM transfers t";
+  const { results } = since === null ? await db.prepare(cols).all()
+    : await db.prepare(`${cols} WHERE t.quantity <> 0 OR t.id IN (SELECT value FROM json_each(?1))
+        OR EXISTS (SELECT 1 FROM transfer_movements m WHERE m.transferId = t.id AND m.occurredAt >= ?2 AND m.voidedAt IS NULL)`).bind(JSON.stringify(keys.map(Number)), since).all();
+  // listTransfers' order, worked out here: ORDER BY makes D1 count every row twice.
+  const order = (a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0) || (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id);
+  return { rows: results.sort(order).map(t => ({ transferId: Number(t.id), name: t.name || "", description: t.description || "", onHand: Number(t.quantity) || 0 })) };
+}
+
 export async function getTransferMovements(db, transferId) {
   const { results } = await db.prepare(
     `SELECT m.*, o.orgId AS orderOrgId FROM transfer_movements m LEFT JOIN orders o ON o.orderId = m.orderId

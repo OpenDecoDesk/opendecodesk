@@ -1,6 +1,5 @@
-// "In stock only" on Blanks and in the Count stock window: it lists just what has something other than 0 on hand. Hiding
-// never counts, changes or forgets anything, and both screens say how much they leave out. Real page, API and database
-// (testlib/stock-page.js); every name is invented.
+// "In stock only" on Blanks: it lists just what has something other than 0 on hand, and says how much it leaves out. (What
+// Count stock lists is test801's.) Real page, API and database (testlib/stock-page.js); every name is invented.
 process.env.TZ = "UTC";
 const { ok } = require("./testlib/check");
 const { budgetShop } = require("./testlib/budget-shop.js");
@@ -96,119 +95,12 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   await w.refreshBlanks_($("app"));
   ok("…exactly as it was before", $("blanksPanel").innerHTML.replace(/ class="row-flash"/g, "") === before);
 
-  console.log("=== Count stock: blanks ===");
-  const row = (id, color, size) => [...d.querySelectorAll("#scTable tr[data-sc]")].find(t => t.dataset.sc === [id, color, size].join("|"));
-  const box = (...k) => row(...k).querySelector(".sc-count");
-  const type = (k, v) => { box(...k).value = String(v); fire(box(...k), "input"); };
-  const rows = () => d.querySelectorAll("#scTable tr[data-sc]").length, hid = () => $("scHidden").textContent, sum = () => $("scSum").textContent;
-  const loads = () => sent.filter(x => x.action === "getBlanks" || x.action === "listTransfers").length;
-  const reload = async (f) => { const n = loads(); await f(); await wait(() => loads() > n); await settled(); };
-  const counts = () => sent.filter(x => x.action === "countBlankStock").flatMap(x => x.rows);
-  const open = async () => { w.showStockCount_("blanks", () => {}); await wait(rows); await settled(); };
-  tick("blankInStock", true);
-  await open();
-  ok("it is off when the window opens, whatever Blanks has: all 12 sizes, archived blanks' too", !$("scInStock").checked && rows() === 12 && hid() === "" && /^12 sizes · 0 differ/.test(sum()));
-  ok("the box has its name, and the note is a status", $("scInStock").labels[0].textContent.trim() === "In stock only" && $("scHidden").getAttribute("role") === "status");
-  tick("scInStock", true);
-  ok("ticked: the 5 sizes with something on hand, and no heading for a blank with none", rows() === 5 && !/Beta tee/.test($("scTable").textContent) && !row(tee, "Navy", "M") && !!row(tee, "Navy", "S") && !!row(old, "Grey", "M"));
-  ok("…with the one below 0, marked, and the one that is all set aside", /Below 0: count it/.test(row(minus, "Red", "M").textContent) && /4 set aside/.test(row(held, "Green", "OSFA").textContent));
-  ok("it says 7 are hidden and not counted, that stock recorded as 0 is among them, and that one is below 0", /^7 sizes with 0 in the system are hidden and not counted\. Pieces on the shelf that are recorded as 0 won't show here/.test(hid()) && /1 size is below 0/.test(hid()) && /^12 sizes \(7 hidden\)/.test(sum()));
-
-  type([tee, "Navy", "S"], 0);
-  ok("typing 0 leaves the row where it is, in the same box", rows() === 5 && /−5/.test(row(tee, "Navy", "S").querySelector(".sc-diff").textContent));
-  search("scSearch", "navy"); search("scSearch", "");
-  ok("…also after the list is drawn again", box(tee, "Navy", "S").value === "0");
-  tick("scInStock", false);
-  ok("turned off, what was typed is still there", rows() === 12 && box(tee, "Navy", "S").value === "0" && /1 differ/.test(sum()));
-  type([tee, "Navy", "M"], 2); type([empty, "White", "S"], 0); type([tee, "Black", "S"], "2.5");
-  tick("scInStock", true);
-  ok("turned on, a size at 0 that was counted stays, whether 2 or 0 was typed, and so does one with a slip to fix", box(tee, "Navy", "M").value === "2" && !!row(empty, "White", "S") && /whole number/.test(row(tee, "Black", "S").textContent) && box(tee, "Black", "S").value === "2.5" && rows() === 8 && /^4 sizes/.test(hid()));
-  type([tee, "Navy", "M"], "");
-  search("scSearch", "navy");
-  ok("a box emptied to type again isn't hidden by the next redraw", !!row(tee, "Navy", "M"));
-  ok("with a search, it says how many that search has hidden", /^In stock only hides nothing in this search\./.test(hid()) && $("scShowHidden").hidden && /\(4 hidden\)/.test(sum()));
-  ok("…and doesn't mention the one below 0, which that search doesn't list", !/below 0/.test(hid()));
-  search("scSearch", "black");
-  ok("…one size", /^1 size in this search with 0 in the system is hidden/.test(hid()) && rows() === 1);
-  search("scSearch", "");
-  type([tee, "Navy", "M"], 2);
-  tick("scDiffOnly", true);
-  ok("with Only rows with a difference: both rows that differ, the one at 0 too", rows() === 2 && !!row(tee, "Navy", "M") && !!row(tee, "Navy", "S"));
-  tick("scDiffOnly", false);
-
-  // A redraw the person didn't ask for, while the box has the keyboard and the size went to 0 elsewhere.
-  box(tee, "Navy", "L").focus();
-  await act({ action: "writeOffBlanks", blankId: tee, color: "Navy", size: "L", qty: 2, note: "Lost", reason: "lost" });
-  ok("nothing has been recorded by any of this", counts().length === 0 && moves().length === 0);
-  await reload(async () => row(tee, "Navy", "S").querySelector('[data-sc-act="correct"]').click());
-  ok("Correct count records the 0, and the row stays to be seen though there are 0 now", qty(tee, "Navy", "S") === 0 && !!row(tee, "Navy", "S") && box(tee, "Navy", "S").value === "0");
-  ok("a size that went to 0 elsewhere stays too, with the keyboard still in its box", row(tee, "Navy", "L").children[1].textContent === "0" && d.activeElement === box(tee, "Navy", "L"));
-  ok("the other count is still there, and still not recorded", box(tee, "Navy", "M").value === "2" && qty(tee, "Navy", "M") === 0 && moves().length === 1);
-  type([minus, "Red", "M"], 1);
-  let asked = "";
-  const { autoConfirm } = require("./testlib/confirm.js");
-  autoConfirm(w, (m) => { asked = m; return true; });
-  const hiddenNow = Number(/\((\d+) hidden\)/.exec(sum())[1]);
-  await reload(async () => $("scAll").click());
-  ok("Correct all says how many are hidden and stay at 0", new RegExp(`${hiddenNow} sizes hidden by In stock only aren't counted and stay at 0`).test(asked));
-  ok("…and sends just the counts that differ: no hidden size, none that wasn't typed in", counts().map(r => [r.blankId, r.color, r.size, r.onHand, r.counted].join("|")).join() ===
-    [[tee, "Navy", "S", 5, 0], [tee, "Navy", "M", 0, 2], [minus, "Red", "M", -3, 1]].map(r => r.join("|")).join());
-  ok("…so the size below 0 is put right, and only those three ever changed", qty(minus, "Red", "M") === 1 && qty(tee, "Navy", "M") === 2 && moves().map(m => m.q).join() === "-5,2,4" && qty(empty, "White", "S") === 0 && qty(held, "Green", "OSFA") === 4);
-
-  // Stock that came in while the option was on, then counted away again.
-  await act({ action: "countBlankStock", rows: [{ blankId: empty, color: "White", size: "M", counted: 3, onHand: 0 }] });
-  type([minus, "Red", "M"], 2);
-  await reload(async () => row(minus, "Red", "M").querySelector('[data-sc-act="correct"]').click());
-  ok("a size that came into stock meanwhile is listed", !!row(empty, "White", "M") && box(empty, "White", "M").value === "3");
-  type([empty, "White", "M"], 0);
-  await reload(async () => row(empty, "White", "M").querySelector('[data-sc-act="correct"]').click());
-  await act({ action: "countBlankStock", rows: [{ blankId: tee, color: "Black", size: "M", counted: 1, onHand: 0 }] });
-  type([minus, "Red", "M"], 1);
-  await reload(async () => row(minus, "Red", "M").querySelector('[data-sc-act="correct"]').click());
-  await act({ action: "writeOffBlanks", blankId: tee, color: "Black", size: "M", qty: 1, note: "Lost", reason: "lost" });
-  type([minus, "Red", "M"], 2);
-  await reload(async () => row(minus, "Red", "M").querySelector('[data-sc-act="correct"]').click());
-  ok("…and stays when it goes back to 0, counted here or taken elsewhere", qty(empty, "White", "M") === 0 && !!row(empty, "White", "M") && qty(tee, "Black", "M") === 0 && !!row(tee, "Black", "M"));
-
-  tick("scInStock", false); tick("scInStock", true);
-  ok("ticked again, the size now at 0 is hidden and the ones found are listed", !row(tee, "Navy", "S") && !!row(tee, "Navy", "M"));
-  type([held, "Green", "OSFA"], 3);
-  $("scShowHidden").click();
-  ok("Show hidden sizes lists all 12 again, keeps what was typed and puts the keyboard on the box", rows() === 12 && !$("scInStock").checked && box(held, "Green", "OSFA").value === "3" && hid() === "" && d.activeElement === $("scInStock"));
-  // A count whose stock changed meanwhile asks to be counted again. Its stock went to 0, and it must not be hidden.
-  tick("scInStock", true);
-  await act({ action: "writeOffBlanks", blankId: held, color: "Green", size: "OSFA", qty: 4, note: "Lost", reason: "lost" });
-  type([minus, "Red", "M"], 3);
-  await reload(async () => row(minus, "Red", "M").querySelector('[data-sc-act="correct"]').click());
-  tick("scInStock", false); tick("scInStock", true);
-  ok("a count overtaken by other changes, at 0 now, stays listed and asks to be counted again", !!row(held, "Green", "OSFA") && /It's 0 now: count this one again/.test(row(held, "Green", "OSFA").textContent));
-  type([held, "Green", "OSFA"], 0);
-  $("scClose").click();
-
   d1._raw.exec("UPDATE blank_sizes SET quantity = 0");
   await act({ action: "countBlankStock", rows: [{ blankId: tee, color: "Navy", size: "S", counted: 1, onHand: 0 }] });
   await act({ action: "countBlankStock", rows: [{ blankId: tee, color: "Navy", size: "S", counted: 0, onHand: 1 }] });   // through the API, so the page's copy is renewed
-  await wait(() => !d.querySelector(".admin-modal"));
-  await open();
-  tick("scInStock", true);
-  ok("nothing in stock at all: it says so, with how many are hidden and the way back", /Nothing in stock matches/.test($("scTable").textContent) && /^12 sizes/.test(hid()) && !$("scShowHidden").hidden);
-  $("scClose").click();
-  await wait(() => !d.querySelector(".admin-modal"));
   await w.refreshBlanks_($("app"));
   tick("blankInStock", true);
-  ok("…and Blanks says so too", /No blanks are in stock/.test(panel()) && !$("blankShowHidden").hidden);
-
-  console.log("=== Count stock: transfers ===");
-  const others = d1.q("SELECT COUNT(*) n FROM transfers WHERE quantity <> 0")[0].n, none = d1.q("SELECT COUNT(*) n FROM transfers WHERE quantity = 0")[0].n;
-  const tr = {};
-  for (const [name, n] of [["Crest", 5], ["Old logo", 0], ["Mascot", -2]]) { tr[name] = await db.createTransfer(d1, { name }); d1._raw.run("UPDATE transfers SET quantity = ? WHERE id = ?", [n, tr[name]]); }
-  w.showStockCount_("transfers", () => {});
-  await wait(rows);
-  tick("scInStock", true);
-  ok("the same for transfers: 0 hidden, below 0 marked", rows() === others + 2 && new RegExp(`^${none + 1} transfers? with 0 in the system`).test(hid()) && /Below 0/.test($("scTable").textContent) && !/Old logo/.test($("scTable").textContent) && $("scShowHidden").textContent === "Show hidden transfers");
-
-  $("scClose").click();
-  await wait(() => !d.querySelector(".admin-modal"));
+  ok("nothing in stock at all: it says so", /No blanks are in stock/.test(panel()) && !$("blankShowHidden").hidden);
 
   console.log("=== The notes and totals in odd cases ===");
   d1._raw.exec("DELETE FROM order_items; DELETE FROM blanks");
@@ -234,34 +126,6 @@ process.on("exit", () => { if (!ended) ok("the test ran to its end", false); });
   search("blankSearch", "teal");
   ok("a blank with stock found only by a hidden color: the note says it is left out too, and nothing of a size it doesn't list", listed() === "" && /1 blank with stock is left out as well/.test(note()) && !/below 0, which/.test(note()));
   search("blankSearch", "");
-  await open();
-  tick("scInStock", true);
-  ok("Count stock says a hidden size has pieces set aside", /1 of them has pieces set aside for orders, though the system has none/.test(hid()));
-  tick("scDiffOnly", true);
-  ok("with both boxes ticked and nothing typed, nothing is listed", rows() === 0);
-  $("scShowHidden").click();
-  ok("…and Show hidden sizes really shows them", rows() === 6 && !$("scDiffOnly").checked);
-
-  // The save works, and the reload after it doesn't.
-  type([short, "Teal", "OSFA"], 2);
-  tick("scInStock", true);
-  const realFetch = w.fetch;
-  let lost = 0;
-  w.fetch = async (url, init) => init && /"getBlanks"/.test(init.body) ? (lost++, { ok: false, status: 500, json: async () => ({ status: "error", message: "The database is busy" }) }) : realFetch(url, init);
-  row(short, "Teal", "OSFA").querySelector('[data-sc-act="correct"]').click();
-  await wait(() => lost && /database is busy/.test($("scTable").textContent));
-  w.fetch = realFetch;
-  search("scSearch", "teal");
-  ok("a count saved just before the list couldn't be read again stays listed", qty(short, "Teal", "OSFA") === 2 && !!row(short, "Teal", "OSFA") && !/hidden and not counted/.test(hid()));
-  $("scClose").click();
-  await wait(() => !d.querySelector(".admin-modal"));
-
-  w.fetch = async (url, init) => init && /"getBlanks"/.test(init.body) ? { ok: false, status: 500, json: async () => ({ status: "error", message: "The database is busy" }) } : realFetch(url, init);
-  w.showStockCount_("blanks", () => {});
-  await wait(() => /database is busy/.test($("scTable").textContent));
-  tick("scInStock", true);
-  ok("ticked when the list couldn't be read: the reason stays, not \"No blanks on file\"", /database is busy/.test($("scTable").textContent));
-  w.fetch = realFetch;
 
   ended = true;
   process.exit(process.exitCode || 0);

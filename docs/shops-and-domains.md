@@ -534,13 +534,21 @@ file and asks whether this is another delivery. To correct what is on file inste
 the sheet in History; for a blank order, void the blanks in their History, delete its R&D expense and owner draw if it had
 them (voiding blanks leaves those), and receive it again.
 
-**Counting only what's in stock.** **In stock only** in the count window hides the rows with 0 in the system. It
-changes what is listed and nothing else: a hidden row is never counted or changed, and **Correct all remaining
-differences** says how many are hidden. What you typed stays when you turn it on or off, and a row you typed in, or
-that comes down to 0 while it's on, stays listed. A row below 0 is listed and marked. A line above the list says how
-many are hidden, and how many of those have pieces set aside for orders. Pieces on the shelf that the system has as 0
-are among the hidden ones, so before you finish a year-end count choose **Show hidden sizes** (or **Show hidden
-transfers**) and look at those too. It's off each time the window opens.
+**What the count window lists.** It opens with **Only items in stock at some point in** a year ticked, so you see what
+you had that year, including what is used up by now, and not every size a vendor makes. Pick the year beside it: this year
+or last year. In January it starts on last year, because that is the year you're counting for, and from February on this
+year, by your shop's clock.
+
+- An item is listed when it isn't at 0 now, or when stock came in or went out since January 1 of that year. Entries that
+  were voided don't count. Anything below 0, or set aside for orders, is always listed. So a few items too many can be
+  listed, such as one that only came in this January.
+- The others aren't counted or changed. **Correct all remaining differences** covers only what you typed in.
+- What you typed stays when you change the year, untick the box or search, also in a row the new list would leave out.
+- Found a box that isn't listed? Search for it, and choose **Search all sizes** (or **Search all transfers**) when nothing
+  matches. **Show all sizes** lists everything on file.
+
+Before you finish a year-end count, look for pieces on the shelf that aren't in the list: the system may have them as 0.
+For blanks, the shorter list also takes far less reading from the database, each time the window opens and after each save.
 
 **When less is left than orders hold.** A count, a write-off, a void or an edit that leaves fewer blanks
 than are set aside is recorded, and tells you which orders are short. **Blanks to order** lists every

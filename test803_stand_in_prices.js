@@ -457,6 +457,27 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   // Choose garment goes by the same rule as the optimizer: V-A's M is True Navy though far more Dark Navy is free, V-C's is Dark Navy.
   const matchOf = async (orderId, size) => { const item = (await lib.getOrderById(d1, orderId)).items.find(i => i.size === size), c = (await call({ action: "getLineBlankChoices", org: "club", orderId, itemId: item.id })).body.choices.find(x => x.blankId === overMaker); return c.sizes[c.match].color; };
   ok("Choose garment picks as the optimizer does", await matchOf("V-A", "M") === "True Navy" && await matchOf("V-A", "S") === "True Navy" && await matchOf("V-C", "M") === "Dark Navy" && await matchOf("V-B", "L") === "Dark Navy");
+  // Colors that score the same: one of them, whatever order the rows are in. The optimizer and Choose garment read them in different orders.
+  let tieN = 0;
+  const tied = async (label, colors, lines = [{ size: "M" }]) => {
+    const n = ++tieN, gen = await blank("Tie general " + n, { Navy: { S: 5, M: 5 } }), by = (await lib.createBlank(d1, { name: "Tie maker " + n, productType: "shirt", standsInForIds: [gen], colors: colors.map(([color, sizes]) => ({ color, sizes: Object.entries(sizes).map(([size, quantity]) => ({ size, quantity, vendorPrice: 5 })) })) })).id, id = "p-tie" + n, orderId = "T-" + n;
+    await lib.createProduct(d1, "club", { productId: id, type: "shirt", name: "Tie polo", pricingMode: "sized", sizePricing: { S: 30, M: 30 }, visible: true, noDesignNeeded: true });
+    for (const z of ["S", "M"]) await lib.setBlankLink(d1, "club", id, "", z, gen, "Navy", z);
+    await lib.insertOrder(d1, { orderId, orgId: "club", customerName: "Pat Example", contact: "pat@example.com", placedAt: "2026-12-03T12:00:00.000Z", paid: true }, lines.map(l => ({ productId: id, name: "Tie polo", type: "shirt", size: l.size, qty: 1, unitPrice: 30, lineTotal: 30 })));
+    const items = (await lib.getOrderById(d1, orderId)).items;
+    for (const [i, l] of lines.entries()) if (l.sql) d1._raw.exec(`UPDATE order_items SET ${l.sql} WHERE id = ${items[i].id}`);
+    const m = items.find(i => i.size === "M"), c = (await call({ action: "getLineBlankChoices", org: "club", orderId, itemId: m.id })).body.choices.find(x => x.blankId === by);
+    const line = (await call({ action: "getBlanksToOrder", includeUnpaid: true })).body.standInChoices.lines.find(l => l.general === [gen, "Navy", "M"].join("\u0001"));
+    return c.sizes[c.match].color + " / " + line.fills.find(f => f.blankId === by).key.split("\u0001")[1];
+  };
+  for (const [label, qty] of [["four of each", 4], ["none of either", 0]]) {
+    const one = await tied("", [["True Navy", { M: qty }], ["Dark Navy", { M: qty }]]), two = await tied("", [["Dark Navy", { M: qty }], ["True Navy", { M: qty }]]);
+    ok(`${label}: both screens take the same navy, whichever was entered first: ${one}; ${two}`, one === "Dark Navy / Dark Navy" && two === one);
+  }
+  for (const col of ["fromStock", "customerOwned"]) {
+    const got = await tied("", [["True Navy", { M: 9 }], ["Dark Navy", { S: 0, M: 0 }]], [{ size: "M" }, { size: "S", sql: col + " = 1" }]);
+    ok(`a line that takes no blank (${col}) counts on neither screen: ${got}`, got === "True Navy / True Navy");
+  }
   // More than 200 stand-ins: every one counts, as in the save.
   const lots = Array.from({ length: 201 }, (_, i) => i + 100001);
   d1._raw.exec(`INSERT INTO blanks (id, name, createdAt, updatedAt) VALUES ${lots.map(n => `(${n}, 'Many ${n}', 't', 't')`).join(",")}`);

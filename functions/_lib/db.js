@@ -13793,8 +13793,8 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0,
     low ? { results: [] } : db.prepare("SELECT orgId, productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links").all(),
     // SELECT * so a database without the later columns (vendorConnectionId 0064, vendorPriceCents 0061) still works.
     low ? db.prepare("SELECT * FROM blanks WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify([...new Set(low.map(z => Number(z.blankId)))])).all()
-      : generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks`).all()),
-    low ? { results: low } : db.prepare("SELECT * FROM blank_sizes").all(),
+      : generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks ORDER BY id`).all()),
+    low ? { results: low } : db.prepare("SELECT * FROM blank_sizes ORDER BY id").all(),
   ]);
   const linkAt = new Map((low ? await lineLinks_(db, lines) : links).map(l => [[l.orgId, l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
   const blankAt = new Map(blanks.map(b => [Number(b.id), b]));
@@ -13972,11 +13972,11 @@ function standInSizes_(sizesOf, generalId, b, color, size) {
 function standInPicker_(sizesOf, waiting) {
   // Of two of a stand-in's colors that would do, each order gets one for all its sizes when there is one: the color its pieces
   // already made are in, then the one that comes in the most of its sizes, then what is picked for it, then the most in
-  // stock of those, then the one in the most sizes. Every order by itself: what another one waits for changes nothing.
+  // stock of those, then the one in the most sizes, then by name: never by the order of the rows, which the screens read differently. Every order by itself: what another one waits for changes nothing.
   const orderWaits = new Map(), colorSizes = new Map(), best = new Map(), split = (key) => key.split("\u0001");
   for (const w of waiting) { const [id, color, size] = split(w.general); for (const [orderId, qty] of w.byOrder) { const k = JSON.stringify([orderId, id, color]); (orderWaits.get(k) || orderWaits.set(k, []).get(k)).push({ size: colorNorm_(size), qty, now: split(w.now), started: w.started }); } }
   const sizesInColor = (b, color) => {
-    if (!colorSizes.has(b)) { const of = new Map(); for (const z of sizesOf.get(Number(b.id)) || []) { const c = z.color || ""; (of.get(c) || of.set(c, new Map()).get(c)).set(colorNorm_(z.size), Math.max(0, Number(z.quantity) || 0)); } colorSizes.set(b, of); }
+    if (!colorSizes.has(b)) { const of = new Map(); for (const z of sizesOf.get(Number(b.id)) || []) { const c = z.color || ""; const in_ = of.get(c) || of.set(c, new Map()).get(c), k = colorNorm_(z.size); in_.set(k, (in_.get(k) || 0) + Math.max(0, Number(z.quantity) || 0)); } colorSizes.set(b, of); }
     return colorSizes.get(b).get(color || "");
   };
   const worth = (orderId, id, color, b, itsColor) => {
@@ -13987,7 +13987,8 @@ function standInPicker_(sizesOf, waiting) {
     }
     return best.get(k);
   };
-  return (orderId, id, color, b, fit) => fit.length < 2 ? fit[0] : fit.map(z => [worth(orderId, String(id), color || "", b, z.color), z]).sort(([x], [y]) => { const k = x.findIndex((v, n) => v !== y[n]); return k < 0 ? 0 : y[k] - x[k]; })[0][1];
+  const byText = (a, b) => { const x = String(a || ""), y = String(b || ""); return x < y ? -1 : x > y ? 1 : 0; };
+  return (orderId, id, color, b, fit) => fit.length < 2 ? fit[0] : fit.map(z => [worth(orderId, String(id), color || "", b, z.color), z]).sort(([x, p], [y, q]) => { const k = x.findIndex((v, n) => v !== y[n]); return k >= 0 ? y[k] - x[k] : byText(p.color, q.color) || byText(p.size, q.size); })[0][1];
 }
 // What the order optimizer (admin.js) works from: the waiting pieces whose product's blank has stand-ins, and every
 // garment that could fill them, in stock or not. `waiting` is [{general, now, started, byOrder: Map orderId → pieces}] (keys blankId\u0001color\u0001size).
@@ -14644,11 +14645,12 @@ const lineLink_ = (db, line) => db.prepare(
 ).bind(line.orgId, line.productId, itemColor_(line), line.size || "").first();
 
 // What the line's order waits for on the same general blank (`link`: the line's own), as standInChoices_ has it: the line itself
-// and the others whose blanks aren't ordered or in.
+// and the others whose blanks aren't ordered or in, without those that take none, as getBlanksToOrder leaves them out.
 async function orderWaiting_(db, line, link) {
   const at = (l) => [Number(l.blankId), l.blankColor || "", l.blankSize || ""].join("\u0001");
+  const nb = await noBlankLine_(db);
   const [{ results: items }, { results: links }] = await db.batch([
-    db.prepare(`SELECT oi.*, COALESCE(oi.blankOrderedAt, o.blankOrderedAt, oi.blankReceivedAt, o.blankReceivedAt) AS gotAt FROM order_items oi JOIN orders o ON o.orderId = oi.orderId WHERE oi.orderId = ? AND oi.cancelDate IS NULL`).bind(line.orderId),
+    db.prepare(`SELECT oi.*, COALESCE(oi.blankOrderedAt, o.blankOrderedAt, oi.blankReceivedAt, o.blankReceivedAt) AS gotAt FROM order_items oi JOIN orders o ON o.orderId = oi.orderId WHERE oi.orderId = ? AND oi.cancelDate IS NULL AND NOT ${nb("oi")}`).bind(line.orderId),
     db.prepare(`SELECT l.* FROM (SELECT DISTINCT orgId, productId FROM order_items WHERE orderId = ?) p CROSS JOIN product_blank_links l ON l.orgId = p.orgId AND l.productId = p.productId`).bind(line.orderId),
   ]);
   const key = (...k) => k.map(x => x || "").join("\u0001"), linkAt = new Map(links.map(l => [key(l.orgId, l.productId, l.productColor, l.productSize), l])), out = new Map();
@@ -14669,7 +14671,7 @@ export async function getLineBlankChoices(db, orderId, itemId) {
   const line = await lineBlankRow_(db, orderId, itemId);
   const [link, { results: blanks }, { results: sizes }, reserved] = await Promise.all([
     lineLink_(db, line),
-    generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks WHERE archivedAt IS NULL ORDER BY name`).all()),
+    generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks WHERE archivedAt IS NULL ORDER BY name, id`).all()),
     db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes ORDER BY color, id").all(),
     getBlankReservations(db),
   ]);

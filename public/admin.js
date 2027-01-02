@@ -30127,8 +30127,9 @@ async function showBlankModal(blank, onSave) {
         // With what the lists showed when this opened: a pair made from the other blank's window since stays.
         ...(ov.querySelector("#blkStandsIn") ? { standsInForIds: pairIds("blkStandsIn"), ...(isNew ? {} : { shownStandsInForIds: standsFor }) } : {}),
         ...(ov.querySelector("#blkStandIns") ? { standInIds: pairIds("blkStandIns"), ...(isNew ? {} : { shownStandInIds: filledBy }) } : {}),
-        // The box (migrations/0160) only when it was changed here: another window may have ticked it since.
-        ...(pairIds("blkStandIns").length && ov.querySelector("#blkPricesUp").checked !== !!f.pricesFromStandIns ? { pricesFromStandIns: ov.querySelector("#blkPricesUp").checked } : {}),
+        // The box (migrations/0160) only when it was changed here: another window may have ticked it since. Unticked counts with
+        // the last stand-in taken off too, or one added later from its own window would raise prices again.
+        ...(ov.querySelector("#blkPricesUp").checked !== !!f.pricesFromStandIns && (pairIds("blkStandIns").length || f.pricesFromStandIns) ? { pricesFromStandIns: ov.querySelector("#blkPricesUp").checked } : {}),
         description: ov.querySelector("#blkDescription").value.trim(),
         features:    ov.querySelector("#blkFeatures").value.split("\n").map(x => x.trim()).filter(Boolean),
         color:       (cleanColors[0] && cleanColors[0].color) || "",

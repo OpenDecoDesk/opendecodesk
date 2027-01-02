@@ -204,7 +204,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     new Function("adminPerms", "window", "productCategories_", "categoryPlural_", "sizesInOrder_", "escapeHtml", "thumbUrl", "blankUsesHtml_", "blankPricesCheckedLabel_",
       "adminMenuHtml_", "adminMenuItem_", "blanks",
       cut("function adminMoney_(n){", "// adminMoney_ that writes an empty amount") + cut("const ADMIN_LEVEL_RANK_", "function adminRoleName_") + cut("function blankSizePrices_(s) {", "// Vendor prices (migrations/0062)") +
-      cut("function blankColors_(b) {", "// In stock only: a copy of the blank") + cut("function renderBlanksTable(panel, app, blanks, query, only = {}) {", "  panel.innerHTML = html;") + "\n  panel.innerHTML = html;\n}\nrenderBlanksTable(arguments[12], null, blanks, '');")(
+      cut("function blankColors_(b) {", "// Above the list: that it isn't everything") + cut("function renderBlanksTable(panel, app, blanks, query, only = {}) {", "  panel.innerHTML = html;") + "\n  panel.innerHTML = html;\n}\nrenderBlanksTable(arguments[12], null, blanks, '');")(
       perms, win, () => [{ key: "tee" }], () => "Tees", (s) => s, (s) => String(s == null ? "" : s), (u) => u, () => "", () => "Vendor prices checked",
       () => "", () => "", blanks, panel);
     return panel.innerHTML;
@@ -231,7 +231,7 @@ const role = (key, fns) => ({ key, name: key, rank: 10, locked: false, builtIn: 
     const doc = dom.window.document, app = doc.getElementById("app");
     new Function("adminPerms", "document", "window", "adminSetHash", "adminTitle_", "adminPageHead_", "escapeHtml",
       cut("const ADMIN_LEVEL_RANK_", "function adminRoleName_") + cut("function adminPermOk_(spec){", "// Every screen and popup is built") +
-      cut("function adminMenuHtml_(label, itemsHtml, opts){", "function closeAdminMenus_") + cut("function blanksView_() {", "\n") +
+      cut("function adminMenuHtml_(label, itemsHtml, opts){", "function closeAdminMenus_") + "const localToday_ = () => '2026-11-15';" + cut("function stockYears_(){", "// The year is part of the box's name") + cut("function blanksView_() {", "// What the boxes say, taken") +
       cut("async function renderAdminBlanks(app) {", '  document.getElementById("blankGroup").value') + "}\nrenderAdminBlanks(arguments[7]); adminApplyPerms_(document.body);")(
       perms, doc, {}, () => {}, (t) => t, (t) => "<h1>" + t + "</h1>", (x) => String(x == null ? "" : x).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";"), app);
     const shown = (id) => { const el = doc.getElementById(id); return !!el && !el.closest("[data-perm-off]"); };

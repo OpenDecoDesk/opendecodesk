@@ -25,7 +25,7 @@ const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
           calls.push(body.action || url);
           if (body.action === "getBoxPresets") return { ok: true, status: 200, json: async () => ({ status: "ok", presets: saved || presets }) };
           if (body.action === "setBoxPresets") { saved = body.presets; return { ok: true, status: 200, json: async () => ({ status: "ok" }) }; }
-          if (body.action === "getBlanks") return { ok: true, status: 200, json: async () => ({ status: "ok", blanks: [
+          if (body.action === "getBlanks" || body.action === "getBlanksInStock") return { ok: true, status: 200, json: async () => ({ status: "ok", blanks: [
             { id: 1, name: "Gildan 5000", vendor: "S&S", brand: "Gildan", sku: "G500", color: "Black", productType: "shirt", sizes: [{ size: "L", quantity: 4, purchasePrice: 3 }, { size: "XL", quantity: 2, purchasePrice: 3.5 }] },
             { id: 2, name: "Richardson 112", vendor: "SanMar", brand: "Richardson", sku: "112", color: "Navy", productType: "cap", sizes: [{ size: "OSFA", quantity: 10, purchasePrice: 4 }] },
           ] }) };
@@ -96,6 +96,8 @@ const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
       panel.querySelector("#blankSearch").parentNode.firstElementChild.id === "blankSearch");
     const blankRows = () => Array.from(app.querySelectorAll("#blanksPanel tbody tr")).map(tr => tr.querySelector("td").childNodes[0].textContent.trim());
     console.log("both blanks listed:", JSON.stringify(blankRows()) === JSON.stringify(["Gildan 5000", "Richardson 112"]));
+    // The list of every blank (the one for a year: test797).
+    app.querySelector("#blankInStock").checked = false; app.querySelector("#blankInStock").dispatchEvent(new w.Event("change")); await new Promise(r => setTimeout(r, 60));
     const search = app.querySelector("#blankSearch");
     const type = (v) => { search.value = v; search.dispatchEvent(new w.Event("input")); };
     type("navy");

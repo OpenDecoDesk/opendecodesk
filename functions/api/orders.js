@@ -89,7 +89,7 @@ import {
   getTierPrices, setTierPrices, setOrgReorderQr, setOrgReorderQrTransfer,
   listTransfers, createTransfer, updateTransfer, deleteTransfer, receiveTransferSheetOnce, transferSheetShares, SHEET_PCT_TOLERANCE,
   getTransferSheet, editTransferSheet, transferSheetLabel,
-  writeOffTransfers, setTransferCounts, getTransferMovements, voidTransferMovement, transferMovementVoidable, restoreTransferMovement, takeWork, giveBackWork, getTransferMovementById, getTransferRestoreBlocker, transferMovementMonth, getTransferValuation, getTransferValuations, getTransferCogs,
+  writeOffTransfers, setTransferCounts, getBlankStockCount, getBlanksInStockSince, getBlankWhole, getBlankIdsNeedingPriceCheck, getTransferStockCount, stockYearStart_, getTransferMovements, voidTransferMovement, transferMovementVoidable, restoreTransferMovement, takeWork, giveBackWork, getTransferMovementById, getTransferRestoreBlocker, transferMovementMonth, getTransferValuation, getTransferValuations, getTransferCogs,
   getTransferQueue, setTransferReceived, getGangSheet, makeTransferLine, setTransfersApplied, lineHasEmbroidery, refreshOrderLinesFromCatalog,
   getRunQueue, setDecorationStarted, makeDecoratedLine, getDecorationTypes, getDecorationPricing, buildDecorationSettings,
   listDigitizingJobs, saveDigitizingJob, deleteDigitizingJob,
@@ -911,7 +911,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "saveGlobalSettingsAll",   // Global settings → Save: every section above in one request, all or nothing
   "getBoxPresets", "setBoxPresets",
   "getInventory", "createInventoryItem", "updateInventoryItem", "deleteInventoryItem",
-  "getBlanks", "createBlank", "updateBlank", "deleteBlank", "mergeBlanks", "markBlankPricesChecked", "setBlankArchived", "getBlankVendorPriceHistory", "recomputeBlankAverageCosts", "confirmProductPrices",
+  "getBlanks", "getBlanksInStock", "getBlank", "getBlankStockCount", "createBlank", "updateBlank", "deleteBlank", "mergeBlanks", "markBlankPricesChecked", "setBlankArchived", "getBlankVendorPriceHistory", "recomputeBlankAverageCosts", "confirmProductPrices",
   "previewVendorBlanks", "applyVendorBlanks", "copyVendorImage", "getPricingSettings", "updatePricingSettings", "getRushSettings", "updateRushSettings", "analyzePricing", "previewProductHoopings", "removeBlankImages", "findOrphanImages", "deleteOrphanImages", "suggestColorGroups",
   "vendorDirectorySearch", "vendorDirectoryEndpoints", "listVendorConnections", "saveVendorConnection", "deleteVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks", "fetchVendorProducts",
   "previewSupplierOrder", "placeSupplierOrder", "confirmSupplierOrder", "listSupplierOrders", "checkSupplierOrderShipments", "cancelSupplierOrder", "listVendorApiLog", "getVendorApiLogEntry",
@@ -938,7 +938,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "getBlankLinks", "setBlankLink", "saveBlankLinks", "deleteBlankLink",
   "getReadyToShip", "setReadyToShipQty", "makeForStock", "getFinishedGoodsMovements", "voidFinishedGoodsMovement",
   "listGraphics", "saveGraphic", "deleteGraphic", "setProductGraphicColorBlocked", "getTierPrices", "setTierPrices",
-  "listTransfers", "saveTransfer", "deleteTransfer", "receiveTransferSheet", "writeOffTransfers", "countTransferStock", "getTransferSheet", "editTransferSheet",
+  "listTransfers", "getTransferStockCount", "saveTransfer", "deleteTransfer", "receiveTransferSheet", "writeOffTransfers", "countTransferStock", "getTransferSheet", "editTransferSheet",
   "getTransferMovements", "voidTransferMovement", "restoreTransferMovement",
   "getTransferQueue", "setTransferReceived", "getGangSheet", "makeTransferLine", "setTransfersApplied", "refreshOrderFromCatalog",
   // Decoration types (migrations/0118): which types the shop does and what each costs; the one Run order; outside digitizing.
@@ -1546,9 +1546,11 @@ export async function onRequestPost(context) {
   // TIMEZONE variable once it has been resolved — else a new worker's first report would cut them in UTC.
   if (asked && (asked.at || asked.placedAt || asked.date || asked.receivedAt || asked.occurredAt || asked.dateFrom || asked.dateTo || action === "setOrderDates") && typeof resolveTimeZone === "function") await resolveTimeZone(env).catch(() => {});
   if (!listCacheOn_()) action = null;
+  // A page that has no use for the lists (noList, Count stock: it reads its own after each save) isn't sent them, and a count
+  // of many rows doesn't build them again after each one: the next screen to ask does, once.
   const before = action && writesLists_(action) ? await listCacheVersions_(env.DB, true).catch(() => null) : null;
   const res = await handleOrdersPost_(context, before);
-  if (before && res && res.ok && typeof context.waitUntil === "function") context.waitUntil(refreshCachedLists_(env.DB, before).catch((e) => console.error("list cache refresh failed:", e)));
+  if (before && asked.noList !== true && res && res.ok && typeof context.waitUntil === "function") context.waitUntil(refreshCachedLists_(env.DB, before).catch((e) => console.error("list cache refresh failed:", e)));
   return res;
 }
 // What a change just left short: the changed sizes ({ blankId, color, size }) with fewer on hand than are set aside for
@@ -1705,6 +1707,7 @@ async function handleOrdersPost_(context, listBefore = null) {
   // that differ go back: { blanks: [those], changedBlankIds, cacheVersions: { blanks: { from, to } } }. The page
   // patches its copy (admin.js listCacheTake_). Anything else gets the whole list, as before.
   const withList_ = async (payload, name, key, shape = (d) => d) => {
+    if (body.noList === true) return jsonResponse(payload);
     const from = name === "blanks" && listBefore && listBefore.versions ? listBefore.versions.blanks : null;
     const held = body.listHeld && typeof body.listHeld === "object" ? Number(body.listHeld[name]) : NaN;
     const old = Number.isFinite(from) && held === from && typeof peekCachedList_ === "function"
@@ -9337,13 +9340,29 @@ async function handleOrdersPost_(context, listBefore = null) {
         // Pieces set aside per "<blankId>|<color>|<size>" — still on the shelf, promised to orders.
         getBlankReservations(env.DB).catch((e) => { console.error("getBlankReservations failed:", e); return {}; }),
         // Blanks for sale on visible products whose vendor prices haven't been checked in 30 days (migrations/0062).
-        getBlanksNeedingPriceCheck(env.DB).then(list => list.map(b => b.id), () => []),
+        getBlankIdsNeedingPriceCheck(env.DB).catch(() => []),
         // The products each blank is used by (a blank not in the map isn't linked to any).
         getBlankProductUses(env.DB).catch((e) => { console.error("getBlankProductUses failed:", e); return {}; }),
         // Sizes below their reorder point (migrations/0074).
         getBlankLowStock(env.DB).catch((e) => { console.error("getBlankLowStock failed:", e); return {}; }),
       ]);
       return listAnswer_("blanks", "blanks", blankCostsFor_, { reserved, needsPriceCheck, products, lowStock }, got);
+    }
+
+    // The Blanks screen's "Only items in stock at some point in <year>" (db.js getBlanksInStockSince): part of the blanks, each
+    // with part of its sizes, so never under getBlanks' name or version: nothing that needs every blank can take it for that.
+    // `ids`: the blanks added or edited since the screen was opened, whole. And one blank whole, to edit it from that list.
+    if (body.action === "getBlanksInStock") {
+      const year = Number(body.year), ids = Array.isArray(body.ids) ? body.ids.map(x => typeof x === "string" || typeof x === "number" ? Number(x) : NaN) : [];
+      if (!(Number.isInteger(year) && year >= 2000 && year <= 2100)) return jsonResponse({ status: "error", message: "Choose a year." }, 400);
+      if (ids.some(id => !Number.isInteger(id))) return jsonResponse({ status: "error", message: "Those blanks aren't valid." }, 400);
+      const { blanks, ...rest } = await getBlanksInStockSince(env.DB, { since: stockYearStart_(year, await bizZone_()), ids });
+      return jsonResponse({ status: "ok", year, blanks: blankCostsFor_(blanks), ...rest });
+    }
+    if (body.action === "getBlank") {
+      const { blank, others } = await getBlankWhole(env.DB, body.id == null ? null : Number(body.id));
+      if (!blank && body.id != null) return jsonResponse({ status: "error", message: "That blank isn't on file any more." }, 404);
+      return jsonResponse({ status: "ok", blank: blank && blankCostsFor_([blank])[0], others });
     }
 
     // A blank's needle type must be one from Threads → Needle settings ("" / null = not set).
@@ -10180,6 +10199,18 @@ async function handleOrdersPost_(context, listBefore = null) {
       return jsonResponse({ status: "ok", ...(await getTierPrices(env.DB, body.org)) });
     }
 
+    // What the Count stock window lists (db.js getBlankStockCount): with `year`, what was in stock at some point in that
+    // calendar year where the business is, plus `keys`, the rows the window has in hand; without it, everything on file.
+    // No costs in it.
+    if (body.action === "getBlankStockCount" || body.action === "getTransferStockCount") {
+      const year = body.year == null ? null : Number(body.year), keys = Array.isArray(body.keys) ? body.keys : [], isB = body.action === "getBlankStockCount";
+      if (year !== null && !(Number.isInteger(year) && year >= 2000 && year <= 2100)) return jsonResponse({ status: "error", message: "Choose a year." }, 400);
+      const plain = (x) => typeof x === "string" || typeof x === "number", id = (x) => plain(x) && Number.isInteger(Number(x));
+      if (keys.some(k => isB ? !Array.isArray(k) || k.length !== 3 || !id(k[0]) || !plain(k[1]) || !plain(k[2]) : !id(k))) return jsonResponse({ status: "error", message: "Those rows aren't valid." }, 400);
+      const ask = { since: year === null ? null : stockYearStart_(year, await bizZone_()), keys };
+      return jsonResponse({ status: "ok", ...await (isB ? getBlankStockCount : getTransferStockCount)(env.DB, ask) });
+    }
+
     // ---- Transfer-sheet inventory (migrations/0036) ----
     if (body.action === "listTransfers") {
       return jsonResponse({ status: "ok", transfers: stripCosts_(await listTransfers(env.DB, body.org || null), "inventory.transfers", "purchases") });
@@ -10312,7 +10343,7 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
     if (body.action === "writeOffTransfers") {
       const transferId = Number(body.transferId), qty = Number(body.qty), requestKey = stockKeyOf(body, transferId, qty);
-      const answer = async (more = {}) => jsonResponse({ status: "ok", ...more, transfers: await listTransfers(env.DB, body.org || null) });
+      const answer = async (more = {}) => jsonResponse({ status: "ok", ...more, ...(body.noList === true ? {} : { transfers: await listTransfers(env.DB, body.org || null) }) });
       return recordedOnce_("transfer_movements", requestKey, { note: String(body.note || "Write-off").slice(0, 300) }, answer, async () => {
         const locked = await periodGuard(body); if (locked) return locked;
         if (!(qty > 0)) return jsonResponse({ status: "error", message: "Enter how many to write off." }, 400);
@@ -10341,7 +10372,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         if (x.error) failed.push({ ...list[i], error: x.error }); else if (x.delta) done.push({ ...list[i], delta: x.delta });
       });
       if (done.length) audit({ orgId: null, orderId: null, action: "transfer.counted", detail: { rows: done, ...(note ? { note } : {}), occurredAt: when ? when.at : null } });
-      return jsonResponse({ status: "ok", corrected: done, failed, transfers: await listTransfers(env.DB, body.org || null) });
+      return jsonResponse({ status: "ok", corrected: done, failed, ...(body.noList === true ? {} : { transfers: await listTransfers(env.DB, body.org || null) }) });
     }
     if (body.action === "getTransferMovements") {
       return jsonResponse({ status: "ok", movements: movementCostsFor_(await getTransferMovements(env.DB, Number(body.transferId)), "inventory.transfers") });

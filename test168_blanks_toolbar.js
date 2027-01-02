@@ -30,6 +30,8 @@ async function blanksPage({ connections = [], desktop = null } = {}) {
         calls.push(body.action || String(url));
         if (String(url).includes("/api/catalog")) return { ok: true, status: 200, json: async () => ({ status: "admin", features: {}, ...(desktop ? { edition: "desktop", ...(desktop.suppliers ? { desktopSuppliers: true } : {}) } : {}) }) };
         if (body.action === "getBlanks") return { ok: true, status: 200, json: async () => ({ status: "ok", blanks: BLANKS }) };
+        if (body.action === "getBlanksInStock") return { ok: true, status: 200, json: async () => ({ status: "ok", year: body.year, blanks: BLANKS, unlisted: 0 }) };
+        if (body.action === "getBlank") return { ok: true, status: 200, json: async () => ({ status: "ok", blank: BLANKS.find(b => b.id === body.id) || null, others: BLANKS.filter(b => b.id !== body.id) }) };
         if (body.action === "listVendorConnections") return { ok: true, status: 200, json: async () => ({ status: "ok", connections }) };
         return { ok: true, status: 200, json: async () => ({ status: "ok" }) };
       };

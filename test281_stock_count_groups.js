@@ -213,9 +213,9 @@ const caller = (db) => async (body) => {
     const open = async () => { w.showStockCount_("blanks", () => {}); await wait(() => d.querySelectorAll(".sc-count").length === 240);
       d.querySelectorAll(".sc-count").forEach(inp => { inp.value = String(Number(inp.value) + 1); inp.dispatchEvent(new w.Event("input", { bubbles: true })); }); };
     await open();
-    ok("240 rows are off", /240 sizes · 240 differ/.test(d.getElementById("scSum").textContent));
+    ok("240 rows are off", /240 sizes listed · 240 differ/.test(d.getElementById("scSum").textContent));
     d.getElementById("scAll").click();
-    await wait(() => W.d1.q("SELECT count(*) n FROM inventory_movements WHERE kind='adjust'")[0].n === 240 && /0 differ|240 sizes · 0/.test(d.getElementById("scSum").textContent));
+    await wait(() => W.d1.q("SELECT count(*) n FROM inventory_movements WHERE kind='adjust'")[0].n === 240 && /0 differ|240 sizes listed · 0/.test(d.getElementById("scSum").textContent));
     ok("Correct all remaining differences sends 100, 100 and 40 rows, one request after another", sent.map(x => x.n).join() === "100,100,40");
     ok("…saying how far it is while it goes", /Correcting… 0 of 240 rows done/.test(sent[0].sum) && /Correcting… 100 of 240 rows done/.test(sent[1].sum) && /Correcting… 200 of 240 rows done/.test(sent[2].sum));
     ok("…and every row ends up corrected: 240 corrections, no row still off, three audit entries", W.d1.q("SELECT count(*) n FROM inventory_movements WHERE kind='adjust'")[0].n === 240 &&
@@ -228,8 +228,8 @@ const caller = (db) => async (body) => {
     await wait(() => /It stopped after 100 of 240 rows/.test(d.getElementById("scErr").textContent));
     ok("a group that fails stops the rest, and the window says how far it got and that the others weren't corrected",
       sent.length === 2 && /It stopped after 100 of 240 rows \(The database is busy\) — the other 140 were not corrected/.test(d.getElementById("scErr").textContent));
-    await wait(() => /240 sizes · 140 differ/.test(d.getElementById("scSum").textContent));
-    ok("…the 100 that went through are settled, the other 140 still show their difference", /240 sizes · 140 differ/.test(d.getElementById("scSum").textContent) &&
+    await wait(() => /240 sizes listed · 140 differ/.test(d.getElementById("scSum").textContent));
+    ok("…the 100 that went through are settled, the other 140 still show their difference", /240 sizes listed · 140 differ/.test(d.getElementById("scSum").textContent) &&
       W.d1.q("SELECT count(*) n FROM inventory_movements WHERE kind='adjust'")[0].n === 340);
   }
 

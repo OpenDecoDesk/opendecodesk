@@ -103,8 +103,8 @@ and the tax and shipping features are built around a US business (see [Region](#
 **Inventory and money**
 - Blank garments and transfer sheets: receiving (with landed cost), stock by size and color, write-offs,
   and cost of goods sold worked out as orders are made. Blanks already on the shelf can be used for an
-  order in one click, and the Blanks screen shows what's set aside for orders. **In stock only** lists just
-  what you have, there and when counting the shelf. A transfer sheet can be
+  order in one click, and the Blanks screen shows what's set aside for orders. That screen and the
+  stock count open on what you had in stock at some point in the year, with everything else one click away. A transfer sheet can be
   reopened and corrected later (its items, counts and % of the sheet, which set each per-item price), and
   the orders that already used those transfers are re-costed to match. Orders made before stock was
   tracked, or before their product carried a transfer, can have their blanks and transfers taken out

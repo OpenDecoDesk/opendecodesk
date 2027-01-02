@@ -24189,13 +24189,13 @@ function pickupFeeCents_(pickup, fs, cents, pieces){
 function pickupEstimateHtml_(pickup, subtotalCents, fs, pieces, showTotal = true){
   if (!pickup) return "";
   const fee = pickupFeeCents_(pickup, fs, subtotalCents, pieces);
-  const total = !showTotal || subtotalCents == null ? "" : " · " + adminMoney_((subtotalCents + fee) / 100) + " with pickup";
-  const price = fee ? adminMoney_(fee / 100) + " per order" : "Free pickup";
+  const total = !showTotal || subtotalCents == null ? "" : " · " + adminMoney_((subtotalCents + fee) / 100) + " with shipping";
+  const price = fee ? adminMoney_(fee / 100) + " per order" : "Free shipping";
   return `<div style="font-size:12px;margin:4px 0;">${escapeHtml(pickup.label)} · ${price}${total}</div>`;
 }
 function freeShipHeaderHtml_(s, si){
   const pickup = s.pickup ? pickupEstimateHtml_(s.pickup, s.orderCents, s.freeShipping, s.qty, !s.noPrice) +
-    `<button type="button" class="admin-btn admin-btn-secondary bto-pickup" data-need="inventory.blankorder:edit" data-si="${si}" style="padding:3px 10px;font-size:12px;">Plan pickup</button> ` : "";
+    `<button type="button" class="admin-btn admin-btn-secondary bto-pickup" data-need="inventory.blankorder:edit" data-si="${si}" style="padding:3px 10px;font-size:12px;">Plan flat-rate order</button> ` : "";
   const fs = s.freeShipping;
   if (!fs) return pickup + `<button type="button" class="bto-fs-edit" data-need="inventory.blankorder:full" data-si="${si}" style="background:none;border:none;color:#2563eb;cursor:pointer;font-size:12px;padding:0;">${pickup ? "Edit shipping options…" : "Set free shipping…"}</button>`;
   const pr = freeShipProgress_(fs, s.orderCents, s.qty);
@@ -24509,12 +24509,12 @@ function fillToFreeShipping_(base, candidates, fs){
 // suggested again). Works for any vendor name on a blank, connected or not.
 async function showFreeShipping_(vendor, baseRows, ctx = {}){
   // Quantities changed, lines unticked or added ask before ✕ / Escape throw them away; the item search doesn't.
-  const { ov, close, markDirty } = inventoryModal_(`${escapeHtml(ctx.pickup ? "Plan local pickup" : "Get me to free shipping")} — ${escapeHtml(vendor)}`, `<div id="fsBody"><div class="admin-summary">Loading&hellip;</div></div>`, 1000, { guard: true });
+  const { ov, close, markDirty } = inventoryModal_(`${escapeHtml(ctx.pickup ? "Plan flat-rate order" : "Get me to free shipping")} — ${escapeHtml(vendor)}`, `<div id="fsBody"><div class="admin-summary">Loading&hellip;</div></div>`, 1000, { guard: true });
   const $ = (id) => ov.querySelector("#" + id);
   let data;
   try { data = await hoopApi_({ action: "freeShippingSuggestions", vendor }); }
   catch (e) { $("fsBody").innerHTML = `<div class="admin-empty">${escapeHtml(e.message || "Couldn't load the suggestions.")}</div>`; return; }
-  if (ctx.pickup && !data.pickup) { $("fsBody").textContent = "Pickup is no longer available. Refresh Blanks to order."; return; }
+  if (ctx.pickup && !data.pickup) { $("fsBody").textContent = "This vendor no longer has a flat rate. Refresh Blanks to order."; return; }
   const fs = ctx.pickup ? null : data.freeShipping, cands = data.candidates || [];
   const money = adminMoney_;
   const priceOf = (r) => Number(r.vendorPrice != null ? r.vendorPrice : r.price) || 0;
@@ -24527,7 +24527,7 @@ async function showFreeShipping_(vendor, baseRows, ctx = {}){
   const connIds = [...new Set(cands.map(c => c.vendorConnectionId).filter(Boolean))];
   const sup = ctx.supplier;
   $("fsBody").innerHTML = `
-    ${ctx.pickup ? `<p>Choose <strong>${escapeHtml(data.pickup.label)}</strong> and a pickup location when ordering directly from ${escapeHtml(vendor)}. Pickup is free when the order qualifies for free shipping. No extra items are suggested.</p>` : `
+    ${ctx.pickup ? `<p>Choose <strong>${escapeHtml(data.pickup.label)}</strong> when ordering directly from ${escapeHtml(vendor)}. The flat rate isn't charged when the order qualifies for free shipping. No extra items are suggested.</p>` : `
     <div style="font-size:13px;color:#555;margin-bottom:10px;">${fs ? `${escapeHtml(vendor)} ships free ${escapeHtml(freeShipText_(fs))}.` : `${escapeHtml(vendor)} has no free shipping set — set it on Blanks to order (Set free shipping…), or use this window to build an order list.`}
       Suggestions: sizes below their reorder point first, then your best sellers from this vendor against what's free. Change any quantity or untick a line.</div>`}
     <div id="fsLines" style="overflow-x:auto;border:1px solid #ddd;border-radius:6px;max-height:44vh;overflow-y:auto;"></div>
@@ -25304,7 +25304,7 @@ function showSupplierOrder_(vendor, rows, ctx, onDone, opts = {}){
     const pieces = on.reduce((n, l) => n + l.qty, 0);
     const pr = freeShipProgress_(fs, cents, pieces);
     const pickup = opts.pickup ? pickupEstimateHtml_(opts.pickup, cents, fs, pieces, false) +
-      '<div style="font-size:12px;">For local pickup, order directly with the vendor and choose a pickup location. This connection ships to your shop.</div>' : "";
+      '<div style="font-size:12px;">If this flat rate isn\'t one of the ship methods here, order directly with the vendor. This connection ships to your shop.</div>' : "";
     if (!fs) { el.innerHTML = pickup; return; }
     el.innerHTML = pr.met ? `<span style="color:#166534;">✓ Free shipping — ${escapeHtml(vendor)} ships free ${escapeHtml(freeShipText_(fs))}.</span>`
       : `<span style="color:#92400e;">Free shipping ${escapeHtml(freeShipText_(fs))}: ${escapeHtml(pr.label)}.</span>${opts.onFreeShipping ? ` <button type="button" class="admin-btn" id="soGetFree" style="padding:3px 10px;font-size:12px;">Get me to free shipping</button>` : ""}`;
@@ -26555,8 +26555,8 @@ function blankOrderForm_(el, opts){
               </select></label>
               <label hidden>Full order subtotal before shipping and tax ($) <input id="rccSubtotal" type="number" min="0" step="0.01" style="${inp}width:100px;"></label>
               <label hidden>Full order pieces <input id="rccPieces" type="number" min="1" step="1" style="${inp}width:86px;"></label>
-              <div class="admin-note">Free shipping applies to the whole order. Record any pickup fee on the first delivery only. Enter only the goods received today and any other costs for this delivery.</div>
-              <div id="rccRefHint" class="admin-note" hidden>Use the same invoice or order number on each delivery to prevent duplicate pickup fees. Without a matching number, choose Later delivery yourself to avoid paying twice.</div>
+              <div class="admin-note">Free shipping applies to the whole order. Record any flat rate on the first delivery only. Enter only the goods received today and any other costs for this delivery.</div>
+              <div id="rccRefHint" class="admin-note" hidden>Use the same invoice or order number on each delivery so the flat rate isn't recorded twice. Without a matching number, choose Later delivery yourself to avoid paying twice.</div>
               <div id="rccOrderError" role="alert" style="color:#b03a2e;"></div>
             </div>
           </div>
@@ -26633,7 +26633,7 @@ function blankOrderForm_(el, opts){
       (byValue && byCount ? " One total is enough if it qualifies for free shipping." : "") : "";
     const extraC = amountCents("#rccShip") + (pickup.checked ? fee : 0), rdC = amountCents("#rccRd"), persC = amountCents("#rccPers");
     if (rate) {
-      el.querySelector("#rccPickupText").textContent = rate.label + " · " + (invalid ? "Enter order details" : later ? "No additional pickup fee" : fee ? adminMoney_(fee / 100) + " per order" : "Free pickup");
+      el.querySelector("#rccPickupText").textContent = rate.label + " · " + (invalid ? "Enter order details" : later ? "No additional flat rate" : fee ? adminMoney_(fee / 100) + " per order" : "Free shipping");
     }
     const all = cents + rdC + persC + extraC, target = opts.target(), some = gs.length > 0 || rdC > 0 || persC > 0;
     const ok = some && !invalid && !unpriced.length && !odd.length && (target == null || all === target);

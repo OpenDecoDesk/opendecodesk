@@ -13913,7 +13913,7 @@ function vendorView_(r) {
   return { id: Number(r.id), name: r.name, forBlanks: !!Number(r.forBlanks), forDigitizing: !!Number(r.forDigitizing), hidden: !!Number(r.hidden), noFreeShipping: !!Number(r.noFreeShipping),
     freeShipOverCents: r.freeShipOverCents == null ? null : Number(r.freeShipOverCents), freeShipMinQty: r.freeShipMinQty == null ? null : Number(r.freeShipMinQty),
     freeShipping: vendorFreeShipping_(r),
-    pickup: r.pickupPriceCents == null ? null : { label: r.pickupLabel || "Local pickup", price: fromCents(r.pickupPriceCents) },
+    pickup: r.pickupPriceCents == null ? null : { label: r.pickupLabel || "Flat rate", price: fromCents(r.pickupPriceCents) },
     // Shipping time in business days (migrations/0131); null = the Scheduling setting's default.
     leadDays: r.leadDays == null ? null : Number(r.leadDays) };
 }

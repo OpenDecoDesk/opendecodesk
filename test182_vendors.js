@@ -188,7 +188,8 @@ const fresh = async (upTo) => {
   const pick = receipt.querySelector("#rccPickup");
   ok("the invoice amount is used until pickup is chosen", !pick.checked && form.collect().extraCost === 12);
   pick.click();
-  ok("one pickup fee for both blanks and 101 pieces", form.collect().extraCost === 9.99 && receipt.querySelector("#rccTotal").textContent.includes("$209.98"));
+  ok("one flat rate for both blanks and 101 pieces", form.collect().extraCost === 9.99 && receipt.querySelector("#rccTotal").textContent.includes("$209.98"));
+  ok("the receiving form calls it the flat rate, never pickup (past the name the shop typed)", /flat rate/.test(receipt.textContent) && !/pick(ed)?[ -]?up/i.test(receipt.textContent.replaceAll("FedEx local pickup", "")));
   receipt.querySelector("#rccShip").value = "1.10";
   ok("other costs add once", form.collect().extraCost === 11.09);
   const cost = receipt.querySelectorAll(".rcc-cost")[1];
@@ -196,7 +197,7 @@ const fresh = async (upTo) => {
     cost.value = price;
     cost.dispatchEvent(new w.Event("input"));
     ok("pickup recalculates across the threshold and preserves other costs at " + price,
-      form.collect().extraCost === expected && receipt.querySelector("#rccPickupText").textContent.includes(expected === 1.10 ? "Free pickup" : "$9.99"));
+      form.collect().extraCost === expected && receipt.querySelector("#rccPickupText").textContent.includes(expected === 1.10 ? "Free shipping" : "$9.99"));
   }
   const change = (selector, value, event = "input") => {
     const field = receipt.querySelector(selector);
@@ -237,7 +238,7 @@ const fresh = async (upTo) => {
   ok("switching back restores the invoice shipping", form.collect().extraCost === 12);
   pick.click();
   w.setVendorPick_(receipt.querySelector("#rccVendor"), "SanMar");
-  ok("selecting a different vendor drops the pickup fee", !pick.checked && receipt.querySelector("#rccPickupRow").hidden && form.collect().extraCost === 12);
+  ok("selecting a different vendor drops the flat rate", !pick.checked && receipt.querySelector("#rccPickupRow").hidden && form.collect().extraCost === 12);
   ok("changing vendor clears split details", receipt.querySelector("#rccPart").value === "whole" && !receipt.querySelector("#rccSubtotal").value);
   receipt.remove();
   const savePickup = pickup => call({action:"saveVendor",vendor:{id:saved.id,name:saved.name,forBlanks:true,noFreeShipping:true,pickup}});

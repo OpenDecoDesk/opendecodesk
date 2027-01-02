@@ -2043,9 +2043,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       draw: draws ? { date, amount: plan.personalTotal / 100, accountId, note: `Personal items — ${what}` } : null });
     if (r.earlier) return { refused: await earlierReceive_(r.earlier) };
     if (locked && !r.already) return { refused: locked };
-    // The confirmation for another delivery must never repeat an automatic pickup charge.
+    // The confirmation for another delivery must never repeat an automatic flat-rate charge.
     if (r.refused && plan.hasPickupFee) return { refused: jsonResponse({ status: "error",
-      message: "A receipt already exists for this invoice or supplier order. Choose Later delivery to skip the pickup fee, or enter shipping manually if another charge applies." }, 409) };
+      message: "A receipt already exists for this invoice or supplier order. Choose Later delivery to skip the flat rate, or enter shipping manually if another charge applies." }, 409) };
     if (r.refused) return { refused: await alreadyReceived_("inventory_movements", { vendor, vendorRef, poNumber, receiptGroup }) };
     auditEach_(plan.groups.filter((g, i) => r.groups[i].written).map(g => ({ orgId: null, orderId: null, action: "inventory.received",
       detail: { blankId: g.blankId, lines: g.lines, extraCost: g.ship / 100, vendor, vendorRef, ...(poNumber ? { supplierOrder: poNumber } : {}), ...(again ? { receivedAgain: true } : {}), ...source } })));

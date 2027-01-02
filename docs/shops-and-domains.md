@@ -618,17 +618,19 @@ garment with any blank.
 - One level only: a stand-in can't have stand-ins of its own.
 
 **Which color fills which.** A stand-in fills a size in the color of the same name; capitals and spaces don't matter.
-When it has no color of that name, a similar one counts: “True Navy”, “Dark Navy” or “Navy Blue” for “Navy”, “Jet Black”
-for “Black”, “Sport Red” for “True Red”. When it has both “Navy” and “True Navy”, “Navy” is filled by “Navy”. A word that
-makes it another color doesn't count: “Light Blue” isn't “Blue”, “Navy Heather” isn't “Navy”, “Forest Green” isn't
-“Green”, nor is “Black/White” “Black”. A stand-in with one color of a size fills every color.
+When it has no color of that name, another maker's name for the same color counts: “True Navy”, “Dark Navy” or “Navy Blue”
+for “Navy”, “Jet Black” for “Black”, “Sport Red” for “True Red”. When it has both “Navy” and “True Navy”, “Navy” is filled
+by “Navy”. Only words known to leave a color what it is are looked past (True, Jet, Sport, Team, Classic, Solid and the
+like). “Light Blue” isn't “Blue”, “Hot Pink” isn't “Pink”, “Navy Heather” and “Navy/Gold” aren't “Navy”, and “Sport Grey”
+isn't “Grey”. For two other names of one color, add the general blank's color by hand or rename one. A stand-in with one
+color of a size fills every color.
 
 **Colors, sizes, prices and weights from its stand-ins** is a box on the general blank's window, there while it has
 stand-ins. Ticking it puts the colors and sizes all of them come in on the general blank, each at the highest vendor price
 and MAP and the heaviest weight of theirs. They are only in the window until you save: take out any you don't want.
 
 - A color counts when every stand-in in use has it, under the same or a similar name (see below). Two names for one color
-  come in under the plain one, “True Navy” and “Dark Navy” as “Navy”, and the window says which it took as one.
+  come in under the plain one, “True Navy” and “Dark Navy” as “Navy”, and the window says which it took as one, and which colors aren't in all.
 - They are worked out again when you tick or untick a stand-in, and when you open a general blank that has none yet.
   Otherwise a color you took out stays out, and one a stand-in gets later isn't added: **Put in their shared colors and
   sizes** does that.

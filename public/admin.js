@@ -6617,11 +6617,11 @@ async function showChooseGarment_(orgId, orderId, itemId){
     const c = chosen();
     sizeSel.innerHTML = c ? `<option value="">Pick a color and size…</option>` + c.sizes.map((z, i) => `<option value="${i}">${escapeHtml([z.color, z.size].filter(Boolean).join(" · ") || "One size")}</option>`).join("") : "";
     if (c) {
-      const size = norm(d.general ? d.general.size : d.size);
+      const size = norm(d.size);
       let i = cur && cur.blankId === c.blankId ? c.sizes.findIndex(z => z.color === cur.color && z.size === cur.size) : -1;
-      if (i < 0) i = c.sizes.findIndex(z => norm(z.size) === size && d.general && norm(z.color) === norm(d.general.color));
-      if (i < 0) i = c.sizes.findIndex(z => norm(z.size) === size);
-      sizeSel.value = i < 0 ? "" : String(i);   // no match for the line's size: nothing is chosen for them
+      if (i < 0 && d.general) i = c.match;   // the one that is the line's color, by this or another maker's name
+      else if (i < 0 && c.sizes.filter(z => norm(z.size) === size).length === 1) i = c.sizes.findIndex(z => norm(z.size) === size);
+      sizeSel.value = i < 0 ? "" : String(i);   // not in the line's color and size: nothing is chosen for them
     }
     warn();
   };
@@ -30023,32 +30023,36 @@ async function showBlankModal(blank, onSave) {
     // change; left: what was taken out by hand in this window.
     const plain = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, ""), sizeKey = (color, size) => plain(color) + "\u0001" + plain(size);
     const asPut = (c, s) => [c.color, s.size, s.vendorPrice, s.mapPrice, s.weightOz, s.reorderPoint == null ? "" : s.reorderPoint, s.quantity].join("\u0001");
-    const left = new Set();
+    const left = new Set(), removed = new Set();
     let putting = null;
-    const leaveOut = (c, list) => { for (const s of list) for (const name of [c.color, ...(c.from || [])]) left.add(sizeKey(name, s.size)); };   // under each stand-in's name for it too
+    const leaveOut = (c, list) => { for (const name of [c.color, ...(c.from || [])]) removed.add(name); for (const s of list) for (const name of [c.color, ...(c.from || [])]) left.add(sizeKey(name, s.size)); };   // under each stand-in's name for it too
     const putCommon = (again) => {
       const ids = blankPairsTicked_(ov, "blkStandIns").map(c => Number(c.value)), on = ids.length > 0 && ov.querySelector("#blkPricesUp").checked, says = ov.querySelector("#blkCommonSays");
-      if (again) left.clear();
+      if (again) { left.clear(); removed.clear(); }
       ov.querySelector("#blkCommon").style.display = on ? "" : "none";
       const mine = putting = (async () => {
         await null;   // `mine` is set by then
-        let got = { colors: [], sizes: [], otherColors: 0 };
-        const stays = (c) => c.color.trim() && (!c.putIn || c.sizes.some(s => s.putIn !== asPut(c, s)));
+        let got = { colors: [], sizes: [], others: [] };
+        const stays = (c) => c.color.trim() && (!c.putIn || c.images.length || c.uploading || c.sizes.some(s => s.putIn !== asPut(c, s)));
         syncFromDom();
         if (on) {
           says.textContent = "Looking at its stand-ins…";
-          try { got = await hoopApi_({ action: "getCommonStandInSizes", standInIds: ids, colors: colors.filter(stays).map(c => c.color) }); }
-          catch (e) { if (putting === mine) says.textContent = "Couldn't read its stand-ins' colors and sizes: " + e.message; return; }
+          try { got = await hoopApi_({ action: "getCommonStandInSizes", standInIds: ids, colors: colors.filter(stays).map(c => c.color), removed: [...removed] }); }
+          catch (e) { if (putting === mine) says.textContent = "Couldn't read its stand-ins' colors and sizes: " + e.message; return false; }
         }
         if (putting !== mine || !ov.isConnected) return;   // ticked again meanwhile
         syncFromDom();
+        // Whoever is typing in a color or size stays in it when the cards are drawn again.
+        const at = document.activeElement, on_ = at && at.closest("#blkColors") && colors[Number(at.dataset.ci)], size = on_ && at.dataset.si != null ? on_.sizes[Number(at.dataset.si)] : null;
+        const field = on_ && (at.dataset.sf || at.dataset.cfield) ? { color: plain(on_.color), size: size && plain(size.size), sf: at.dataset.sf } : null;
+        const fieldOf = (ci, x) => { const card = ci < 0 ? null : ov.querySelector(`[data-color-card="${ci}"]`); return card && card.querySelector(x.sf ? `[data-sf="${x.sf}"][data-si="${colors[ci].sizes.findIndex(s => plain(s.size) === x.size)}"]` : "[data-cfield]"); };
         for (const c of colors) c.sizes = c.sizes.filter(s => !s.putIn || s.putIn !== asPut(c, s));
-        colors = colors.filter(c => c.sizes.length || c.images.length || !(c.putIn || !c.color.trim()));
+        colors = colors.filter(c => c.sizes.length || c.images.length || c.uploading || !(c.putIn || !c.color.trim()));
         const changed = new Set(), names = new Set();
         let n = 0;
         for (const z of got.sizes) {
-          const from = (got.colors.find(x => x.color === z.color) || { from: [] }).from;
-          if ([z.color, ...from].some(name => left.has(sizeKey(name, z.size)))) continue;
+          const { from, out } = got.colors.find(x => x.color === z.color);
+          if ([z.color, ...from, ...out].some(name => left.has(sizeKey(name, z.size)))) continue;
           let c = colors.find(x => plain(x.color) === plain(z.color));
           if (c && c.sizes.some(s => plain(s.size) === plain(z.size))) continue;
           if (!c) colors.push(c = { color: z.color, images: [], sizes: [], putIn: true });
@@ -30060,12 +30064,13 @@ async function showBlankModal(blank, onSave) {
         for (const c of changed) c.sizes.sort((a, b) => rank(a) - rank(b));
         if (!colors.length) colors.push({ color: "", images: [], sizes: [] });
         drawColors();
+        if (field) { const el = fieldOf(colors.findIndex(c => plain(c.color) === field.color), field); if (el) el.focus(); }
         const count = (k, one) => `${k} ${one}${k === 1 ? "" : "s"}`, one = ids.length === 1;
         const joined = got.colors.filter(x => new Set(x.from.concat(x.color).map(plain)).size > 1 && names.has(plain(x.color)));
         says.textContent = (n ? `Put in below: ${count(n, "size")} in ${count(names.size, "color")}. Take out any you don't want, then save.`
           : !got.sizes.length ? (one ? "Its stand-in has no colors and sizes yet." : "No color and size is in all of its stand-ins.")
           : "It has the colors and sizes its stand-ins share" + (left.size ? ", but for what you took out." : "."))
-          + (got.otherColors && !one ? ` ${count(got.otherColors, "other color")} ${got.otherColors === 1 ? "isn't" : "aren't"} in all of them under the same or a similar name.` : "")
+          + (got.others.length && !one ? ` Not in all of them: ${got.others.slice(0, 12).join(", ")}${got.others.length > 12 ? ` and ${got.others.length - 12} more` : ""}.` : "")
           + (joined.length ? ` Taken as one color: ${joined.map(x => `${x.color} (${x.from.join(", ")})`).join("; ")}.` : "");
       })();
       return mine;
@@ -30147,19 +30152,28 @@ async function showBlankModal(blank, onSave) {
       if (inputEl.dataset.imgAdd == null) return;
       const ci = Number(inputEl.dataset.imgAdd), file = inputEl.files && inputEl.files[0];
       if (!file) return;
-      const status = ov.querySelector(`[data-img-status="${ci}"]`);
-      if (status) status.textContent = "Uploading…";
-      try { syncFromDom(); const url = await uploadImage(file, "blanks"); colors[ci].images.push({ url, locationId: null }); drawColors(); }
-      catch (err) { if (status) status.textContent = (err && err.message) || "Couldn't upload it."; }
+      const c = colors[ci], say = (t) => { const el = ov.querySelector(`[data-img-status="${colors.indexOf(c)}"]`); if (el) el.textContent = t; };   // its card may move meanwhile
+      say("Uploading…");
+      c.uploading = (c.uploading || 0) + 1;
+      try { syncFromDom(); const url = await uploadImage(file, "blanks"); syncFromDom(); c.images.push({ url, locationId: null }); c.uploading--; drawColors(); }
+      catch (err) { c.uploading--; say((err && err.message) || "Couldn't upload it."); }
     });
 
     ov.querySelector("#blkCancel").onclick = () => { close(); resolve(null); };
 
-    ov.querySelector("#blkSaveBtn").onclick = async () => {
-      if (putting) await putting;   // what the stand-ins share is still on its way
-      syncFromDom();
+    ov.querySelector("#blkSaveBtn").onclick = oneAtATime_(async () => {
       const errEl = ov.querySelector("#blkErr");
       errEl.textContent = "";
+      if (putting) {   // what the stand-ins share may still be on its way, and another may be ticked meanwhile
+        const btn = ov.querySelector("#blkSaveBtn"), label = btn.textContent;
+        btn.disabled = true; btn.textContent = "Saving…";
+        let on, read;
+        do { on = putting; read = await on; } while (on !== putting);
+        if (!ov.isConnected) return;   // closed: nothing is saved
+        btn.disabled = false; btn.textContent = label;
+        if (read === false) { putting = null; errEl.textContent = "Its stand-ins' colors and sizes couldn't be read, so they aren't in. Use “Put in their shared colors and sizes” to try again, or save again to save without them."; return; }
+      }
+      syncFromDom();
       const odd = colors.flatMap(c => c.sizes.filter(s => (s.size || "").trim() && typeof s.quantity === "string").map(s => [c.color, s.size].filter(Boolean).join(" ")));
       if (odd.length) { errEl.textContent = `Enter a whole number, 0 or more, for the quantity of ${odd.slice(0, 5).join(", ")}.`; return; }
       // Per size: quantity (with what it was shown as), and the vendor price only when it was changed here.
@@ -30222,7 +30236,7 @@ async function showBlankModal(blank, onSave) {
         errEl.textContent = "Network error.";
         btn.disabled = false; btn.textContent = isNew ? "Create blank" : "Save changes";
       }
-    };
+    });
   });
 }
 

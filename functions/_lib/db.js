@@ -8139,56 +8139,57 @@ async function raiseGeneralPrices_(db, blankIds, { actor = "", raised: into = nu
   return [...raised.values()];
 }
 // What the blank form puts on a general blank from the stand-ins ticked there: the colors and sizes every one of them in use
-// comes in, similar color names counting as one (colorPairs_), each at the highest price and MAP and the heaviest weight of
-// theirs, as raiseGeneralPrices_ would have it. Unlike there, a stand-in with one color doesn't count for every color: its
-// name is not the others'. `mine`: the colors already on the form; one of those keeps its name.
-// Returns { colors: [{ color, from: the stand-ins' names for it }], sizes: [{ color, size, vendorPrice, mapPrice, weightOz }],
-// otherColors: how many of theirs aren't in all }.
-export async function commonStandInSizes(db, blankIds, mine = []) {
+// comes in, two makers' names for a color counting as one (colorPairs_), each at the highest price and MAP and the heaviest
+// weight of theirs, as raiseGeneralPrices_ would have it. Unlike there, a stand-in with one color doesn't count for every
+// color: its name is not the others'. `mine`: the colors already on the form; one of those keeps its name. `out`: the ones
+// taken off it. Returns { colors: [{ color, from: the stand-ins' names for it, out: which of `out` it is }],
+// sizes: [{ color, size, vendorPrice, mapPrice, weightOz }], others: the names of theirs that aren't in all }.
+export async function commonStandInSizes(db, blankIds, { mine = [], out = [] } = {}) {
   const list = JSON.stringify(idList_(blankIds).slice(0, 200));
   const [{ results: blanks }, { results: rows }] = await db.batch([
     db.prepare("SELECT b.id FROM json_each(?) k CROSS JOIN blanks b ON b.id = k.value WHERE b.archivedAt IS NULL ORDER BY k.key").bind(list),
     db.prepare(`SELECT z.blankId, z.color, z.size, z.vendorPriceCents, z.purchasePriceCents, z.mapPriceCents, z.weightOz FROM json_each(?) k CROSS JOIN blanks b ON b.id = k.value CROSS JOIN blank_sizes z ON z.blankId = b.id
       LEFT JOIN blank_colors c ON c.blankId = z.blankId AND c.color = z.color WHERE b.archivedAt IS NULL ORDER BY k.key, c.sortOrder, z.id`).bind(list),
   ]);
-  const sizesOf = sizesByBlank_(rows.filter(z => colorNorm_(z.size))), all = blanks.map(b => sizesOf.get(Number(b.id)) || []), colorsOf = all.map(l => [...new Map(l.map(z => [colorNorm_(z.color), z.color || ""])).values()]);
-  const kept = (Array.isArray(mine) ? mine : []).slice(0, 500).map(c => String(c ?? "").slice(0, 80)).filter(c => c.trim());
-  // The names they have in common, looked at from each stand-in's own colors: the side that finds the most is used. One name for
-  // all stays; else it is the shortest of theirs without the makers' words: "True Navy" and "Sport Dark Navy" are "Navy".
-  const bare = (c) => { const w = c.trim().split(/\s+/), b = w.filter(x => !MAKERS_WORDS.has(x.toLowerCase())); return (b.length ? b : w).join(" "); };
-  const namesFrom = (me) => {
-    const pairs = colorsOf.map((theirs, i) => i === me ? null : colorPairs_(colorsOf[me], theirs)), names = new Map();
-    for (const c of colorsOf[me]) {
-      const k = colorNorm_(c), hits = pairs.map((p, i) => p ? p.get(k) || [] : [k]);
-      if (hits.some(h => !h.length)) continue;
-      const theirs = hits.flatMap((h, i) => h.map(x => colorsOf[i].find(y => colorNorm_(y) === x)));
-      const name = theirs.every(x => colorNorm_(x) === k) ? c : theirs.map(bare).reduce((a, b) => b.length < a.length ? b : a);
-      if (!names.has(colorNorm_(name))) names.set(colorNorm_(name), name);
-    }
-    return [...names.values()];
-  };
-  let names = colorsOf.map((_, i) => namesFrom(i)).reduce((a, b) => b.length > a.length ? b : a, []);
-  const onForm = colorPairs_(names, kept);
-  names = [...new Map(names.map(n => { const name = (onForm.get(colorNorm_(n)) || []).map(k => kept.find(x => colorNorm_(x) === k)).find(x => colorsOf.every(theirs => colorPairs_([x], theirs).size)) ?? n; return [colorNorm_(name), name]; })).values()];
+  const sizesOf = sizesByBlank_(rows.filter(z => colorNorm_(z.size))), all = blanks.map(b => sizesOf.get(Number(b.id)) || []);
+  const given = (l) => (Array.isArray(l) ? l : []).slice(0, 500).map(c => String(c ?? "").slice(0, 80)).filter(c => c.trim()), kept = given(mine);
+  // Each stand-in's colors by name, and the names by plain color.
+  const colorsOf = all.map(l => new Map(l.map(z => [colorNorm_(z.color), z.color || ""])));
+  const byKey = colorsOf.map(m => { const of = new Map(); for (const c of m.values()) { const k = colorKey_(c); if (k) (of.get(k) || of.set(k, []).get(k)).push(c); } return of; });
+  // One name that all have stays; else it is the shortest of theirs without the makers' words: "True Navy" and "Sport Dark Navy" are "Navy".
+  const bare = (c) => withoutMakers_(c.trim().split(/\s+/), w => COLOR_SPELLINGS[w.toLowerCase()] || w.toLowerCase()).join(" "), inAll = (k) => colorsOf.every(m => m.has(k));
+  let names = new Map();
+  const first = [...(colorsOf[0] || new Map())], named = new Set(first.filter(([k]) => inAll(k)).map(([, c]) => colorKey_(c)));
+  for (const [k, c] of first) {
+    if (inAll(k)) { names.set(k, c); continue; }
+    const key = colorKey_(c);
+    if (!key || named.has(key) || !byKey.every(m => m.has(key))) continue;
+    named.add(key);
+    const name = byKey.flatMap(m => m.get(key)).map(bare).sort((a, b) => a.length - b.length || (a < b ? -1 : 1))[0];
+    names.set(colorNorm_(name), name);
+  }
+  const onForm = colorPairs_([...names.values()], kept), nameOf = new Map(kept.map(c => [colorNorm_(c), c])), taken = new Set();
+  names = [...names].map(([k, name]) => { const has = (onForm.get(k) || []).find(x => !taken.has(x)); if (has !== undefined) taken.add(has); return has === undefined ? name : nameOf.get(has); });
   // Read back under those names, as the general blank will be: what is put in is what its prices are checked against later.
-  const pairs = colorsOf.map(theirs => colorPairs_([...kept, ...names], theirs)), used = new Set(), colors = [], sizes = [];
+  const pairs = colorsOf.map(m => colorPairs_([...kept, ...names], [...m.values()])), gone = colorPairs_(names, given(out)), used = new Set(), colors = [], sizes = [];
+  const outNames = new Map(given(out).map(c => [colorNorm_(c), c])), bySizes = all.map(l => { const of = new Map(); for (const z of l) { const k = colorNorm_(z.color); (of.get(k) || of.set(k, []).get(k)).push(z); } return of; });
   for (const color of names) {
-    const hits = pairs.map(p => p.get(colorNorm_(color)) || []), bySize = new Map(), from = new Map();
-    if (hits.some(h => !h.length)) continue;
-    all.forEach((l, i) => { for (const z of l) {
-      if (!hits[i].includes(colorNorm_(z.color))) continue;
+    const hits = pairs.map(p => p.get(colorNorm_(color)) || []), bySize = new Map();
+    hits.forEach((h, i) => { for (const z of h.flatMap(k => bySizes[i].get(k))) {
       const k = colorNorm_(z.size), x = bySize.get(k) || bySize.set(k, { size: z.size, of: new Set(), price: 0, map: 0, weight: 0 }).get(k);
-      x.of.add(i); from.set(colorNorm_(z.color), z.color || "");
+      x.of.add(i);
       x.price = Math.max(x.price, z.vendorPriceCents != null ? Number(z.vendorPriceCents) : Number(z.purchasePriceCents) || 0);
       x.map = Math.max(x.map, Number(z.mapPriceCents) || 0); x.weight = Math.max(x.weight, Number(z.weightOz) || 0);
     } });
     const shared = [...bySize.values()].filter(x => x.of.size === all.length);
     if (!shared.length) continue;
+    const from = new Map(hits.flatMap((h, i) => h.map(k => [k, colorsOf[i].get(k)])));
     for (const k of from.keys()) used.add(k);
-    colors.push({ color, from: [...from.values()] });
+    colors.push({ color, from: [...from.values()], out: (gone.get(colorNorm_(color)) || []).map(k => outNames.get(k)) });
     for (const x of shared) sizes.push({ color, size: x.size, vendorPrice: x.price ? fromCents(x.price) : null, mapPrice: x.map ? fromCents(x.map) : null, weightOz: x.weight || null });
   }
-  return { colors, sizes, otherColors: new Set(colorsOf.flat().map(colorNorm_).filter(k => !used.has(k))).size };
+  const others = new Map(colorsOf.flatMap(m => [...m]).filter(([k]) => !used.has(k)));
+  return { colors, sizes, others: [...others.values()] };
 }
 // raiseGeneralPrices_ after stock moved (a receipt, a void, a cost worked out again): the average cost is the price of a size with no
 // vendor price. The stock is in the books by then, so a failure here is logged and must not pass for the move having failed;
@@ -13910,44 +13911,34 @@ function sizesByBlank_(sizes) {
   return of;
 }
 // ---- Which of a stand-in's colors a general blank's color is ----
-// The same name first (capitals and spaces don't matter). A color with no such partner takes a similar one: the same but for
-// the words makers put before a color ("True Red" and "Sport Red"), or else one that only adds words ("Navy" and "Dark
-// Navy", "Forest" and "Forest Green"). Not when the added word makes it another color ("Light Blue" isn't "Blue"), nor for
-// two-tone names. A color whose own name is on the other side is never taken for a similar one.
-const MAKERS_WORDS = new Set("true jet sport team classic solid basic pure standard new".split(" "));
-const COLOR_FAMILIES = new Set("black white blue green red grey purple pink brown yellow orange gold".split(" "));
-const OTHER_COLOR_WORDS = new Set(`light lt pale pastel neon safety heather heathered hthr htr camo digital stripe striped print tie dye and with
-  black white navy royal sky carolina columbia aqua teal turquoise sapphire forest kelly hunter olive lime mint army military moss sage
-  charcoal graphite ash silver maroon burgundy cardinal wine coral rose khaki sand tan natural cream`.split(/\s+/));
-// A shade named with its family is the shade: "Navy Blue" is "Navy".
-const SHADES_OF = { blue: "navy royal sky carolina columbia aqua sapphire", green: "forest kelly hunter olive lime mint moss military army sage", grey: "charcoal graphite ash silver", red: "cardinal maroon burgundy wine" };
+// The same name first (capitals and spaces don't matter). A color with no such partner takes one that is the same color under
+// another maker's name (colorKey_): "Navy", "True Navy", "Sport Dark Navy" and "Navy Blue". Only words known to leave a color
+// what it is are looked past: "Hot Pink" isn't "Pink", and a word nobody listed here makes another color.
+const MAKERS_WORDS = new Set("true jet sport team classic solid basic pure standard new athletic collegiate varsity official uniform authentic".split(" "));
+// A shade named with its family is the shade ("Navy Blue" is "Navy"), and these are dark as they are ("Dark Navy" too).
+const SHADES_OF = { blue: "navy royal sky carolina columbia sapphire", green: "forest kelly hunter olive lime mint moss military army sage", grey: "charcoal graphite ash silver heather", red: "cardinal maroon burgundy wine" };
 const SHADE_FAMILY = new Map(Object.entries(SHADES_OF).flatMap(([family, shades]) => shades.split(" ").map(x => [x, family])));
+const DARK_SHADES = new Set("navy black forest maroon burgundy royal".split(" "));
+const COLOR_WORDS = new Set([...SHADE_FAMILY.keys(), ...Object.keys(SHADES_OF), ..."black white gold purple pink brown yellow orange teal tan khaki".split(" ")]);
+const COLOR_SPELLINGS = { gray: "grey", lt: "light", dk: "dark", hthr: "heather", htr: "heather", heathered: "heather" };
 const colorNorm_ = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, "");
-function colorWords_(color) {
-  const words = (String(color || "").toLowerCase().replace(/gray/g, "grey").match(/[\p{L}\p{N}]+/gu) || []), families = new Set(words.map(w => SHADE_FAMILY.get(w))), base = words.filter(w => !MAKERS_WORDS.has(w) && !families.has(w));
-  return { norm: colorNorm_(color), words: base.length ? base : words, tones: /[\/&+|]/.test(String(color || "")) };
-}
-const sameWords_ = (a, b) => a.words.length > 0 && a.words.length === b.words.length && a.words.every(w => b.words.includes(w)) && b.words.every(w => a.words.includes(w));
-function addsWords_(a, b) {
-  const [less, more] = a.words.length < b.words.length ? [a, b] : [b, a];
-  if (!less.words.length || less.words.length === more.words.length || a.tones || b.tones || !less.words.every(w => more.words.includes(w))) return false;
-  const ofFamily = less.words.some(w => COLOR_FAMILIES.has(w));
-  return more.words.filter(w => !less.words.includes(w)).every(w => !OTHER_COLOR_WORDS.has(w) && !(ofFamily && COLOR_FAMILIES.has(w)));
+// "Sport Grey" and "Athletic Grey" are colors of their own (heathers), not a maker's grey.
+const withoutMakers_ = (words, wordOf = (w) => w) => { const rest = words.filter(w => !MAKERS_WORDS.has(wordOf(w))); return !rest.length || (rest.length === 1 && wordOf(rest[0]) === "grey" && words.some(w => /^(sport|athletic)$/.test(wordOf(w)))) ? words : rest; };
+// A color's plain name to compare by: "navy" for all of the above. Each tone of a two-tone name by itself, in its order.
+function colorKey_(color) {
+  const tones = String(color || "").toLowerCase().replace(/(\p{L}+)\s*-\s*(?=(\p{L}+))/gu, (m, a, b) => a + (COLOR_WORDS.has(a) && COLOR_WORDS.has(b) ? "/" : " ")).split(/[\/&+|,;]|\b(?:and|with|w)\b/)
+    .map(t => (t.match(/[\p{L}\p{N}]+/gu) || []).map(w => COLOR_SPELLINGS[w] || w)).filter(t => t.length);
+  return tones.map(t => {
+    const families = tones.length > 1 ? new Set() : new Set(t.map(w => SHADE_FAMILY.get(w))), dark = t.some(w => DARK_SHADES.has(w)) && !t.includes("heather");
+    return withoutMakers_(t).filter(w => !families.has(w) && !(dark && (w === "dark" || w === "deep"))).sort().join(" ");
+  }).join("/");
 }
 // Map color (colorNorm_) of `ours` → the colors (colorNorm_) of `theirs` it is; a color that is none of them is left out.
+// A color whose own name is on the other side is never taken for a similar one.
 function colorPairs_(ours, theirs) {
-  const distinct = (list) => [...new Map(list.map(c => [colorNorm_(c), c])).values()].map(colorWords_);
-  const left = new Map(distinct(ours).map(c => [c.norm, c])), of = new Map();
-  let free = distinct(theirs);
-  for (const same of [(a, b) => a.norm === b.norm, sameWords_, addsWords_]) {
-    const taken = new Set();
-    for (const [k, a] of [...left]) {
-      const hits = free.filter(b => same(a, b)).map(b => b.norm);
-      if (!hits.length) continue;
-      of.set(k, hits); left.delete(k); hits.forEach(h => taken.add(h));
-    }
-    free = free.filter(b => !taken.has(b.norm));
-  }
+  const distinct = (list) => new Map(list.map(c => [colorNorm_(c), c])), mine = distinct(ours), other = distinct(theirs), of = new Map(), byKey = new Map();
+  for (const [k, c] of other) { const key = mine.has(k) ? "" : colorKey_(c); if (key) (byKey.get(key) || byKey.set(key, []).get(key)).push(k); }
+  for (const [k, c] of mine) { const hits = other.has(k) ? [k] : byKey.get(colorKey_(c)); if (hits) of.set(k, hits); }
   return of;
 }
 // The size rows of stand-in `b` that fill a color + size of general blank `generalId` (sizesOf: sizesByBlank_, not changed
@@ -13986,7 +13977,9 @@ function standInChoices_(waiting, blanks, sizes, blankAt, sizeAt, rows, inbound,
     const [id, color, size] = w.general.split("\u0001"), standIns = of.get(Number(id)) || [];
     if (!standIns.length || !blankAt.has(Number(id))) continue;
     const fills = [{ blankId: Number(id), key: w.general }].concat(standIns.map(b => {
-      const z = standInSizes_(sizesOf, id, b, color, size)[0];
+      // Of two of its colors that would do, the one in the most sizes (then the most in stock), so an order isn't of both.
+      const fit = standInSizes_(sizesOf, id, b, color, size), worth = (z) => (sizesOf.get(Number(b.id)) || []).filter(x => x.color === z.color).reduce((n, x) => n + 1e6 + Math.max(0, Number(x.quantity) || 0), 0);
+      const z = fit.length < 2 ? fit[0] : fit.map(x => [worth(x), x]).reduce((m, x) => x[0] > m[0] ? x : m)[1];
       return { blankId: Number(b.id), name: b.name || "", key: z ? [Number(z.blankId), z.color || "", z.size || ""].join("\u0001") : null };
     }));
     for (const k of new Set([w.now, ...fills.map(f => f.key)])) if (k) keep(k);
@@ -14618,7 +14611,7 @@ const lineLink_ = (db, line) => db.prepare(
 ).bind(line.orgId, line.productId, itemColor_(line), line.size || "").first();
 
 // What can be picked for a line: {name, size, qty, made, general, current, choices: [{blankId, name, brand, standIn,
-// sizes: [{color, size, free}]}]} — the general (linked) blank's stand-ins first, most free first, then every other
+// sizes: [{color, size, free}], match: which of them is the line's color and size (standInSizes_), or -1}]} — the general (linked) blank's stand-ins first, most free first, then every other
 // blank in use.
 export async function getLineBlankChoices(db, orderId, itemId) {
   const line = await lineBlankRow_(db, orderId, itemId);
@@ -14629,11 +14622,12 @@ export async function getLineBlankChoices(db, orderId, itemId) {
     getBlankReservations(db),
   ]);
   const generalId = link ? Number(link.blankId) : null;
-  const choices = blanks.filter(b => Number(b.id) !== generalId).map(b => ({
-    blankId: Number(b.id), name: b.name || "", brand: b.brand || "", standIn: generalId != null && generalIds_(b).includes(generalId),
-    sizes: sizes.filter(z => Number(z.blankId) === Number(b.id)).map(z => ({ color: z.color || "", size: z.size || "",
-      free: Math.max(0, (Number(z.quantity) || 0) - (reserved[[z.blankId, z.color || "", z.size || ""].join("|")] || 0)) })),
-  })).filter(c => c.sizes.length);
+  const sizesOf = sizesByBlank_(sizes), freeOf = (z) => Math.max(0, (Number(z.quantity) || 0) - (reserved[[z.blankId, z.color || "", z.size || ""].join("|")] || 0));
+  const choices = blanks.filter(b => Number(b.id) !== generalId).map(b => {
+    const own = sizesOf.get(Number(b.id)) || [], fits = link ? standInSizes_(sizesOf, generalId, b, link.blankColor, link.blankSize) : [];
+    return { blankId: Number(b.id), name: b.name || "", brand: b.brand || "", standIn: generalId != null && generalIds_(b).includes(generalId),
+      sizes: own.map(z => ({ color: z.color || "", size: z.size || "", free: freeOf(z) })), match: fits.length ? own.indexOf(fits.reduce((m, z) => freeOf(z) > freeOf(m) ? z : m)) : -1 };
+  }).filter(c => c.sizes.length);
   const free = (c) => c.sizes.reduce((n, z) => n + z.free, 0);
   choices.sort((a, b) => (b.standIn - a.standIn) || (a.standIn ? free(b) - free(a) : 0) || a.name.localeCompare(b.name));
   const general = generalId == null ? null : blanks.find(b => Number(b.id) === generalId);

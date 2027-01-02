@@ -599,14 +599,15 @@ time, or a few pieces you could only buy once. Keep the product linked to one ge
 garment on the order.
 
 1. On Blanks, open the general blank's ⋯ menu and choose **Add stand-in**. It starts with the same colors and sizes
-   and nothing in stock. (Any blank can also be set as a stand-in with **Stands in for** on its Edit window, where you can tick several general
-   blanks if the garment fills more than one.)
+   and nothing in stock. For garments already on Blanks, open the general blank's Edit window and tick them under
+   **Stand-ins for this blank**, or open the garment's and tick the general blank under **Stands in for** (several, if it
+   fills more than one). Both windows show and change the same list.
 2. Receive the garments under the stand-in, as for any blank.
 3. On the order's line, choose **Choose garment** and pick it. **Change garment** swaps it or goes back to the
    product's blank. The window shows how many are free only once a color and size is chosen, for that one.
 
 The pick then counts for stock and cost, the blank's history, Blanks to order, Blanks from stock and Run order.
-Prices and the product's blank link don't change. For a one-off with no stand-in, the order's ⋯ menu offers Choose
+The product's price and blank link don't change. For a one-off with no stand-in, the order's ⋯ menu offers Choose
 garment with any blank.
 
 - Blanks to order shows "3 free in …" under a general blank when a stand-in has that size. Nothing is assigned until
@@ -615,6 +616,22 @@ garment with any blank.
 - One garment per line: to fill a quantity from two garments, put them on two lines.
 - The garment can't be changed once a piece of the line has been made.
 - One level only: a stand-in can't have stand-ins of its own.
+
+**Prices and weights from its stand-ins** is a box on the general blank's Edit window, there while it has stand-ins. With
+it ticked, each color and size of the general blank is kept at or above its stand-ins:
+
+- The vendor price and MAP are at least the highest stand-in's, and the weight (used for shipping) at least the heaviest
+  one's. One stand-in with that color and size is enough to count; sizes no stand-in has are left alone, and no size is added.
+- Colors and sizes match as they do on the order pages: capitals and spaces don't matter, and a stand-in with one color of
+  a size fills every color. A stand-in with no vendor price counts at its average cost. Archived ones don't count.
+- It is checked when you tick the box, when a stand-in is added, and whenever a price, weight, size or color of either
+  blank changes: typed, from a file or a vendor, by a receipt, or by a merge.
+- Nothing is ever lowered. When a stand-in gets cheaper or stops standing in, lower the general blank yourself, down to
+  its dearest stand-in.
+- Products, orders and quotes keep their prices. Products using the general blank are flagged to price again, as after
+  any vendor price change. One that is now below the blank's MAP can't be saved until its price is raised.
+- Each raised price is in the blank's price history, and the Audit log has each raise, MAP and weights included.
+- The box stays ticked if the last stand-in is taken off, for the next one added.
 
 **Order optimizer** (Inventory → Blanks to order, for roles that see its prices) works out which garments fill the open
 orders for the lowest landed price: the whole list at the vendors' prices, plus each vendor's shipping, before tax.

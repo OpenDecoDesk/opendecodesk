@@ -159,4 +159,5 @@ export const MIGRATIONS = [
   "0157_cancelled_line_days.sql",
   "0158_stock_recorded_once.sql",
   "0159_stock_on_hand_index.sql",
+  "0160_stand_in_prices.sql",
 ];

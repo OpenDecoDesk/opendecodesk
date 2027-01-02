@@ -188,5 +188,7 @@ const wait = async (fn, n = 300) => { for (let i = 0; i < n && !fn(); i++) await
   w.showVendorFormModal_(null, () => {});
   const box = d.getElementById("vfmPickup").closest("fieldset").textContent;
   ok("the vendor form says Flat-rate, with no pickup", /Flat-rate/.test(box) && !/pickup/i.test(box));
+  const names = [...d.getElementById("vfmPickup").closest("form, .modal-overlay, body").querySelectorAll("label")].map(l => l.textContent.trim().replace(/\s+/g, " "));
+  ok("only one field in the vendor form is called Name", names.filter(n => n === "Name").length === 1);
   process.exit(process.exitCode || 0);
 })().catch(e => { console.error(e); console.log("test802 crashed: false"); process.exit(1); });

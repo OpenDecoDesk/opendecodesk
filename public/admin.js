@@ -32353,7 +32353,7 @@ function showVendorFormModal_(vendor, onSaved){
       <legend><label class="pick-row"><input type="checkbox" id="vfmPickup"${f.pickup ? " checked" : ""}> Flat-rate</label></legend>
       <div id="vfmPickupFields" style="font-size:13px;">
         <div style="display:flex;gap:12px;flex-wrap:wrap;">
-          <label style="flex:1;min-width:150px;">Name<br><input id="vfmPickupLabel" maxlength="80" value="${escapeHtml(f.pickup?.label || "")}" placeholder="Flat rate" style="${inp}width:100%;"></label>
+          <label style="flex:1;min-width:150px;">Rate name<br><input id="vfmPickupLabel" maxlength="80" value="${escapeHtml(f.pickup?.label || "")}" placeholder="Flat rate" style="${inp}width:100%;"></label>
           <label>Price per order ($)<br><input id="vfmPickupPrice" type="number" min="0" max="100000" step="0.01" placeholder="9.99" value="${f.pickup ? f.pickup.price.toFixed(2) : ""}" style="${inp}width:110px;"></label>
         </div>
         <div class="admin-note">The flat rate applies once per order. It drops to $0 when the order meets either free-shipping threshold above.</div>

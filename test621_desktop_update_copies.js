@@ -7,6 +7,18 @@ process.env.TZ = "UTC";
 const fs = require("fs"), os = require("os"), path = require("path");
 const { DatabaseSync } = require("node:sqlite");
 const { ok } = require("./testlib/check");
+// The program is started dozens of times here, one after another: on a slow computer that came to over the five minutes a
+// file gets (run-tests.sh). So the checks are in three groups that share no folder, each a run of this file, side by side.
+if (!process.argv[2]) {
+  const groups = ["1", "2", "3"].map((n) => new Promise((done) => {
+    let out = "";
+    const run = require("child_process").spawn(process.execPath, [__filename, "group", n], { stdio: ["ignore", "pipe", "pipe"] });
+    for (const from of [run.stdout, run.stderr]) from.setEncoding("utf8").on("data", (d) => { out += d; });
+    run.on("error", (e) => { out += String(e) + "\n"; done({ out, ended: false }); }).on("close", (code) => done({ out, ended: code === 0 && /: true$/m.test(out) }));
+  }));
+  Promise.all(groups).then((all) => all.forEach(({ out, ended }, i) => { process.stdout.write(out); ok(`group ${i + 1} of ${all.length} ran to its end`, ended); }));
+  return;
+}
 const migrateFile = require("./desktop/migrate.js"), realSources = migrateFile.readSources;
 let change = (all) => all;
 migrateFile.readSources = (root) => { const s = realSources(root); return { ...s, migrations: change(s.migrations) }; };
@@ -30,6 +42,7 @@ if (process.argv[2] === "killed") {
   server().startServer({ dataDir }).then(() => process.exit(1), (e) => { console.error(e); process.exit(1); });
   return;
 }
+const inGroup = (n) => process.argv[3] === String(n), copyFiles = fs.cpSync;
 const logs = [];
 const start = (dataDir) => server.startServer({ dataDir, log: (m) => logs.push(m) });
 const why = async (dataDir) => { try { await (await start(dataDir)).stop(); return ""; } catch (e) { return String(e && e.message); } };
@@ -51,6 +64,7 @@ const shift = (ms) => new Date(Date.now() + ms).toISOString().replace(/[:.]/g, "
 const tick = () => new Promise((r) => setTimeout(r, 1100));   // the copies are named by the second
 
 (async () => {
+  if (inGroup(1)) {
   console.log("=== A. An update that keeps failing ===");
   const shop = path.join(tmp, "shop"), state = path.join(shop, "state");
   as();
@@ -112,6 +126,8 @@ const tick = () => new Promise((r) => setTimeout(r, 1100));   // the copies are 
   as(BAD); await why(loop);
   ok("…when it is certain which copies are that update's: the first and the newest stay, and all that isn't one of them", copies(loop).length === 3 && copies(loop)[0] === older1 && copies(loop)[1] === tries[0] + "-first" && fs.readdirSync(path.join(loop, "backups")).length === 5);
 
+  }
+  if (inGroup(2)) {
   // desktop.json from an earlier day put back (Time Machine keeps its date), with a copy from an update after that day.
   const early = path.join(tmp, "early"), cfgFile = path.join(early, "desktop.json");
   as(); await why(early); addShop(early, "g1");
@@ -144,6 +160,8 @@ const tick = () => new Promise((r) => setTimeout(r, 1100));   // the copies are 
   as(BAD); await why(cut);
   ok("a copy that was cut off isn't taken for one: it is made again, whole, and the part of one goes", copies(cut).length === 1 && !/2026-01-01/.test(copies(cut)[0]) && shops(path.join(cut, "backups", copies(cut)[0])) === "Shop d1");
 
+  }
+  if (inGroup(3)) {
   // Killed (a power cut, Force Quit) at any moment of it, ten times over, the version before used now and then.
   const cutOff = path.join(tmp, "killed"), others = ["before-update-" + shift(-9e8)];
   as(); await why(cutOff); addShop(cutOff, "k0"); others.forEach((n) => mark(cutOff, n));
@@ -161,7 +179,7 @@ const tick = () => new Promise((r) => setTimeout(r, 1100));   // the copies are 
   const back = path.join(tmp, "back"); fs.mkdirSync(back); fs.copyFileSync(path.join(cutOff, "desktop.json"), path.join(back, "desktop.json")); fs.cpSync(path.join(cutOff, "backups", ofIt()[0]), path.join(back, "state"), { recursive: true });
   as(); ok("…and that one opens", (await why(back)) === "" && shops(path.join(back, "state")) === "Shop k0");
   // No room for the next copy: the newest one there is stays.
-  addShop(cutOff, "k9"); const had2 = ofIt(), copyFiles = fs.cpSync; await tick(); as(BAD);
+  addShop(cutOff, "k9"); const had2 = ofIt(); await tick(); as(BAD);
   fs.cpSync = (from, to, o) => { if (/backups/.test(to)) { fs.mkdirSync(to, { recursive: true }); throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }); } return copyFiles(from, to, o); };
   const noSpace = await why(cutOff); const noSpace2 = await why(cutOff); fs.cpSync = copyFiles;
   ok("a full disk while the next is made, twice: said so, and the first and the newest are still there", /the disk is full/.test(noSpace) && /the disk is full/.test(noSpace2) && ofIt().join() === had2.join());
@@ -169,6 +187,8 @@ const tick = () => new Promise((r) => setTimeout(r, 1100));   // the copies are 
   ok("…with room again, the new one takes the newest one's place", ofIt().length === 2 && ofIt()[0] === had2[0] && ofIt()[1] !== had2[1] && /Shop k9/.test(shops(path.join(cutOff, "backups", ofIt()[1]))));
   as(FIXED); ok("…and the update goes through", (await why(cutOff)) === "" && !fs.existsSync(path.join(cutOff, "update-unfinished.json")) && copies(cutOff).length === 3 && copies(cutOff).includes(had2[0]));
 
+  }
+  if (inGroup(2)) {
   // A full disk.
   const full = path.join(tmp, "full"), write = fs.writeFileSync;
   as(); await why(full); addShop(full, "j1"); as(GOOD);
@@ -229,4 +249,5 @@ const tick = () => new Promise((r) => setTimeout(r, 1100));   // the copies are 
   const backup = server.copyState(newer, path.join(tmp, "usb", "newer"));
   const refusal = await server.restoreChecked(part, backup).then(() => "", (e) => e.message);
   ok("a backup from a newer version is refused before anything is moved", /made by a newer version/.test(refusal) && /your data is unchanged/.test(refusal) && shops(path.join(part, "state")) === "Shop f1" && !fs.existsSync(path.join(part, "state.restoring")) && !fs.existsSync(path.join(part, "restore-unfinished.json")));
+  }
 })().catch((e) => { console.error(e); process.exitCode = 1; }).finally(() => { fs.rmSync(tmp, { recursive: true, force: true }); process.exit(process.exitCode || 0); });

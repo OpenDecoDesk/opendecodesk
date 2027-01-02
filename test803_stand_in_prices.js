@@ -1,0 +1,370 @@
+// A general blank priced from its stand-ins, and the pairs set from either side (migrations/0160).
+//   * with the box ticked, no color + size of a general blank is priced below a garment in use that stands in for it,
+//     whether one stand-in has that size or all do; prices only go up, and MAP goes with them;
+//   * every way a price, a size, a color or a pair can change does it: the form, a vendor's file, both CSV imports, a receipt,
+//     a void and its undoing, costs worked out again, a merge, an unarchive, a voided finished piece;
+//   * orders, quotes and products keep the prices they have; a blank without the box is never touched;
+//   * the pairs are one list, whichever blank they are set on; a window left open doesn't undo the other side's change;
+//   * few rows are read, however big the catalog.
+// Real db.js + orders.js on sql.js with every migration; the admin page in jsdom. Invented shops, garments, vendors.
+const fs = require("fs");
+const { storefrontPage } = require("./testlib/storefront-page");
+const { ADMIN_ORIGIN } = require("./testlib/hosts.js");
+const { JSDOM, ResourceLoader } = require("jsdom");
+const { createD1 } = require("./testlib/d1-shim.js");
+const { countD1 } = require("./testlib/query-count");
+const { ok } = require("./testlib/check");
+const roles = require("./testlib/roles");
+const read = (p) => fs.readFileSync(__dirname + "/" + p, "utf8");
+const strip = (src) => src.replace(/import\s*\{[\s\S]*?\}\s*from\s*["'][^"']+["'];?\n?/g, "").replace(/^import "[^"\n]+";\n/gm, "").replace(/export (async function|function|const)/g, "$1");
+const dbSrc = strip(read("functions/_lib/db.js"));
+const lib = new Function(dbSrc + `\nreturn { createBlank, updateBlank, deleteBlank, mergeBlanks, addBlankSizes, setBlankArchived, getAllBlanks, receiveBlanks, voidInventoryMovement, restoreInventoryMovement,
+  recomputeBlankAverageCosts, importBlanksCsv, importProductsCsv, applyVendorBlanks, createProduct, setBlankLink, insertOrder, getOrderById, getBlankVendorPriceHistory, raiseGeneralPrices_, standInSizes_, sizesByBlank_ };`)();
+const api = new Function(strip(read("functions/_lib/hostConfig.js")) + "\n" + strip(read("functions/_lib/http.js")) + "\n" + strip(read("functions/_lib/catalogValidation.js")) + "\n" +
+  strip(read("functions/_lib/promostandards.js")) + "\n" + strip(read("functions/_lib/vendorCredentials.js")) + "\n" + strip(read("functions/_lib/vendorLog.js")) + "\n" + strip(read("functions/_lib/supplierOrders.js")) + "\n" +
+  strip(read("functions/_lib/permissions.js")) + "\n" +
+  "const requireAdmin = async (env, host, key, request, msg, need) => roleAllows(DEFAULT_ROLES[request.headers.get('x-role') || 'admin'] || null, need === 'staff' ? '*' : need) ? null : new Response(JSON.stringify({ status: 'error' }), { status: 403 });\n" +
+  "const adminActor = () => 'owner@test'; " + roles.adminAs({ roleFrom: "request.headers.get('x-role') || 'admin'" }) + "\n" +
+  "const rateLimited = async () => ({ blocked: false }); const rateLimitResponse = () => null; const invalidateCatalogVersionCache = () => {}; const getCatalogData = async () => ({ subdomainMap: {}, orgs: {} });\n" +
+  dbSrc + "\n" + strip(read("functions/api/orders.js")) + "\nreturn onRequestPost;")();
+const files = fs.readdirSync(__dirname + "/migrations").filter(f => /^\d{4}_/.test(f) && f >= "0006").sort();
+async function fresh(before) {
+  const d1 = await createD1();
+  d1._raw.exec(read("testlib/schema-pre-0006.sql"));
+  for (const f of files) if (!before || f < before) d1.execFile(read("migrations/" + f));
+  d1._raw.exec("INSERT INTO orgs (orgId, subdomain, name, createdAt, updatedAt, ready) VALUES ('club','club','Example Club','t','t',1);");
+  return d1;
+}
+const refused = async (fn) => { try { await fn(); return ""; } catch (e) { return e.userFacing ? e.message : "crashed: " + e.message; } };
+
+(async () => {
+  const d1 = await fresh();
+  const waiting = [];
+  const call = async (body, role = "admin", db = d1) => {
+    const res = await api({ env: { DB: db }, waitUntil: (p) => waiting.push(Promise.resolve(p).catch(() => {})),
+      request: { url: ADMIN_ORIGIN + "/api/orders", json: async () => ({ key: "x", ...body }), headers: { get: (h) => h.toLowerCase() === "x-role" ? role : null } } });
+    const out = { status: res.status, body: JSON.parse(await res.text()) };
+    await Promise.all(waiting.splice(0));
+    return out;
+  };
+  const row = (id, size, color = "Black", db = d1) => db.q(`SELECT vendorPriceCents AS v, purchasePriceCents AS avg, mapPriceCents AS map, weightOz AS oz, quantity AS q FROM blank_sizes WHERE blankId = ${id} AND color = '${color}' AND size = '${size}'`)[0];
+  const price = (id, size, color) => { const r = row(id, size, color); return r && (r.v != null ? r.v : r.avg); };
+  const blank = async (name, colors, more = {}, db = d1) => (await lib.createBlank(db, { name, productType: "shirt", ...more, colors: Object.entries(colors).map(([color, sizes]) => ({ color, sizes: Object.entries(sizes).map(([size, p]) =>
+    ({ size, quantity: 0, ...(p && typeof p === "object" ? p : p == null ? {} : { vendorPrice: p }) })) })) })).id;
+  // A save of the form: what is on file, with these changed.
+  const save = async (id, change = {}, sizes = {}, db = d1) => {
+    const b = (await lib.getAllBlanks(db, { includeArchived: true })).find(x => x.id === id);
+    return lib.updateBlank(db, id, { name: b.name, productType: b.productType, vendor: b.vendor, brand: b.brand, sku: b.sku, ...change,
+      colors: change.colors || b.colors.map(c => ({ color: c.color, sizes: c.sizes.map(z => ({ size: z.size, quantity: z.quantity, baseQuantity: z.quantity, ...(sizes[c.color + " " + z.size] || {}) })) })) }, null, { actor: "owner@test" });
+  };
+  // Every size of every general blank with the box that is below a stand-in, worked out here on its own.
+  const norm = (v) => String(v).toLowerCase().replace(/\s/g, "");
+  const below = (db = d1) => {
+    const all = db.q("SELECT * FROM blank_sizes"), eff = (z) => z.vendorPriceCents ?? z.purchasePriceCents, out = [];
+    for (const g of db.q("SELECT id FROM blanks WHERE pricesFromStandIns = 1")) for (const p of db.q(`SELECT s.blankId FROM blank_stand_ins s JOIN blanks b ON b.id = s.blankId WHERE s.generalBlankId = ${g.id} AND b.archivedAt IS NULL`))
+      for (const z of all.filter(z => z.blankId === g.id)) {
+        const same = all.filter(x => x.blankId === p.blankId && norm(x.size) === norm(z.size));
+        for (const x of same.length === 1 ? same : same.filter(x => norm(x.color) === norm(z.color))) if (eff(z) < eff(x) || (z.mapPriceCents || 0) < (x.mapPriceCents || 0) || (z.weightOz || 0) < (x.weightOz || 0)) out.push([g.id, z.color, z.size, eff(z), eff(x)]);
+      }
+    return out;
+  };
+
+  console.log("=== The price ===");
+  const general = await blank("Black dress shirt", { Black: { S: 5, M: 10, L: 10, XL: null } });
+  const one = await blank("Maker one", { black: { M: { vendorPrice: 12, mapPrice: 30 }, l: 9, XL: 14 } }, { standsInForIds: [general] });
+  const two = await blank("Maker two", { Jet: { M: 11, XL: 15 } }, { standsInForIds: [general] });
+  ok("without the box nothing changes", price(general, "M") === 1000 && row(general, "XL").v === null);
+  await save(general, { pricesFromStandIns: true });
+  ok("ticked: a size both have takes the dearest", price(general, "M") === 1200 && price(general, "XL") === 1500);
+  ok("…a size only one has counts too, and a dearer price already there stays", price(general, "L") === 1000);
+  ok("…a size no stand-in has is left alone", price(general, "S") === 500);
+  ok("…MAP goes with it", row(general, "M").map === 3000 && row(general, "L").map === null);
+  ok("…the average cost isn't touched, and the blank says the box is ticked", row(general, "M").avg === 1000 && (await lib.getAllBlanks(d1)).find(b => b.id === general).pricesFromStandIns === true);
+  const hist = (await lib.getBlankVendorPriceHistory(d1, general)).find(h => h.size === "M");
+  ok("the price history says what it was, who saved and why", hist.previous === 10 && hist.price === 12 && hist.actor === "owner@test" && /stand-ins/.test(hist.note));
+
+  console.log("\n=== A stand-in's price changes ===");
+  await save(two, {}, { "Jet M": { vendorPrice: 13 } });
+  ok("dearer: the general blank follows", price(general, "M") === 1300);
+  await save(two, {}, { "Jet M": { vendorPrice: 7 } });
+  ok("cheaper: it stays", price(general, "M") === 1300);
+  await save(general, {}, { "Black M": { vendorPrice: 12.5 } });
+  ok("lowering it by hand works down to the stand-ins", price(general, "M") === 1250);
+  await save(general, {}, { "Black M": { vendorPrice: 1 } });
+  ok("…and not below them", price(general, "M") === 1200);
+  await save(general, {}, { "Black M": { vendorPrice: "" } });
+  ok("…nor by emptying it, when that leaves less", price(general, "M") === 1200);
+  await save(one, {}, { "black M": { mapPrice: 35 } });
+  ok("a MAP alone", row(general, "M").map === 3500 && price(general, "M") === 1200);
+  await save(two, { colors: [{ color: "Jet", sizes: [{ size: "M", quantity: 0 }, { size: "XL", quantity: 0 }, { size: "S", quantity: 0, vendorPrice: 8 }] }] });
+  ok("a size added to a stand-in", price(general, "S") === 800);
+  await lib.addBlankSizes(d1, general, [{ color: "Navy", size: "M" }]);
+  ok("a color added to the general blank: a stand-in with one color of the size fills it", price(general, "M", "Navy") === 1200);
+  const multi = await blank("Two colors", { Black: { M: 2 }, Navy: { M: 20 } }, { standsInForIds: [general] });
+  ok("a new stand-in with a price counts at once, color by color", price(general, "M", "Navy") === 2000 && price(general, "M") === 1200);
+  await save(multi, { colors: [{ color: "Navy", sizes: [{ size: "M", quantity: 0 }] }] });
+  ok("a color taken off a stand-in: the one left fills every color", price(general, "M") === 2000);
+  ok("nothing is below", below().length === 0);
+
+  await save(one, {}, { "black M": { weightOz: 6.5 }, "black XL": { weightOz: 9 } });
+  await save(two, {}, { "Jet M": { weightOz: 7.25 } });
+  ok("weights, for shipping: the heaviest stand-in's, per size", row(general, "M").oz === 7.25 && row(general, "XL").oz === 9 && row(general, "L").oz === null);
+  await save(two, {}, { "Jet M": { weightOz: 3 } });
+  ok("…a lighter one later lowers nothing", row(general, "M").oz === 7.25);
+  await save(general, {}, { "Black M": { weightOz: 1 }, "Black XL": { weightOz: 12 } });
+  ok("…and one typed on the general blank stays if it is heavier, not if it is lighter", row(general, "M").oz === 6.5 && row(general, "XL").oz === 12);
+
+  console.log("\n=== Several general blanks, and one without the box ===");
+  const g2 = await blank("Work shirt", { Black: { M: 1 } }, { pricesFromStandIns: true }), g3 = await blank("No box", { Black: { M: 1 } });
+  const shared = await blank("Fills three", { Black: { M: 21 } }, { standsInForIds: [general, g2, g3] });
+  ok("each one with the box follows, the other doesn't", price(general, "M") === 2100 && price(g2, "M") === 2100 && price(g3, "M") === 100);
+  await save(shared, { standsInForIds: [g2] }, { "Black M": { vendorPrice: 22 } });
+  ok("once it isn't a stand-in any more it doesn't count, and nothing comes down", price(general, "M") === 2100 && price(g2, "M") === 2200);
+  await save(g3, { pricesFromStandIns: true });
+  ok("the box with no stand-ins does nothing", price(g3, "M") === 100);
+  await save(shared, { standsInForIds: [g2, g3] });
+  ok("…until there is one", price(g3, "M") === 2200);
+
+  console.log("\n=== The other ways a price changes ===");
+  const noPrice = await blank("No vendor price", { Black: { M: null } }, { standsInForIds: [g2] });
+  await lib.receiveBlanks(d1, { blankId: noPrice, lines: [{ color: "Black", size: "M", qty: 2, unitCost: 25 }] });
+  ok("a receipt: a size with no vendor price is worth its average cost", price(g2, "M") === 2500);
+  const mv = (await lib.receiveBlanks(d1, { blankId: noPrice, lines: [{ color: "Black", size: "M", qty: 2, unitCost: 35 }] }))[0];
+  ok("…and the next one", price(g2, "M") === 3000);
+  await lib.voidInventoryMovement(d1, mv, "typo");
+  await save(g2, {}, { "Black M": { vendorPrice: 25 } });
+  await lib.restoreInventoryMovement(d1, mv);
+  ok("an entry voided, then restored", price(g2, "M") === 3000);
+  const cheap = (await lib.receiveBlanks(d1, { blankId: noPrice, lines: [{ color: "Black", size: "M", qty: 4, unitCost: 10 }] }))[0];
+  await save(g2, {}, { "Black M": { vendorPrice: 20 } });
+  ok("(the average came down to $20; another stand-in is $22)", price(g2, "M") === 2200);
+  await lib.voidInventoryMovement(d1, cheap, "typo");
+  ok("voiding a cheap receipt takes the average up, and it follows", price(g2, "M") === 3000);
+  d1._raw.exec(`UPDATE blank_sizes SET purchasePriceCents = 100 WHERE blankId = ${noPrice}; UPDATE blank_sizes SET vendorPriceCents = 2200 WHERE blankId = ${g2}`);
+  await lib.recomputeBlankAverageCosts(d1, noPrice);
+  ok("average costs worked out again", price(g2, "M") === 3000);
+
+  const fileOne = await blank("File blank", { Black: { M: 3 } }, { sku: "F-1", vendor: "Alpha Supply", standsInForIds: [g3] });
+  d1._raw.exec("INSERT OR IGNORE INTO vendors (name, forBlanks, createdAt, updatedAt) VALUES ('Alpha Supply', 1, 't', 't')");
+  let r = await call({ action: "importBlanks", rows: [{ style: "F-1", name: "File blank", supplier: "Alpha Supply", category: "shirt", cost_M: "40.00" }] });
+  ok("Import blanks", r.status === 200 && price(g3, "M") === 4000 && r.body.raised.length === 1 && r.body.raised[0].name === "No box" && r.body.raised[0].sizes === 1);
+  r = await call({ action: "importBlanks", dryRun: true, rows: [{ style: "F-1", name: "File blank", supplier: "Alpha Supply", category: "shirt", cost_M: "90.00" }] });
+  ok("…its preview changes nothing", price(g3, "M") === 4000 && r.body.raised.length === 0);
+  const product = { vendor: "Alpha Supply", style: "F-1", name: "File blank", colors: [{ color: "Black" }], sizes: ["M"], prices: { Black: { M: 45 } }, weights: { Black: { M: 11 } } };
+  const key = (await call({ action: "previewVendorBlanks", products: [product] })).body.plans[0];
+  r = await call({ action: "applyVendorBlanks", products: [product], selections: [{ key: key.key, blankId: fileOne, colors: [], prices: true }] });
+  ok("a vendor's file or connection", key.blankId === fileOne && price(fileOne, "M") === 4500 && price(g3, "M") === 4500 && row(g3, "M").oz === 11 && r.body.raised[0].blankId === g3);
+  ok("…each is in the audit log, as raised by stand-ins", d1.q("SELECT detail FROM audit_log WHERE action = 'inventory.vendor_prices_changed'").some(a => { const x = JSON.parse(a.detail); return x.blankId === g3 && x.fromStandIns === true && x.changes[0].to === 45; }));
+  const gp = await blank("Product's blank", { Red: { M: 1 } }, { sku: "GP-1", pricesFromStandIns: true });
+  await blank("Fills it", { Any: { M: 6 } }, { standsInForIds: [gp] });
+  await lib.importProductsCsv(d1, "club", [{ sku: "p1", name: "Shirt", category: "shirt", price: "20", sizes: "M", default_colors: "Red|Blue", all_colors: "Red|Blue", blank_style: "GP-1" }]);
+  ok("Import products, which can give a blank new colors", price(gp, "M", "Blue") === 600);
+
+  const resting = await blank("Resting", { Black: { M: 60 } });
+  await lib.setBlankArchived(d1, resting, true);
+  await save(resting, { standsInForIds: [g3] });
+  ok("an archived stand-in can't be picked, so it doesn't count", price(g3, "M") === 4500);
+  await lib.setBlankArchived(d1, resting, false);
+  ok("…until it is back in use", price(g3, "M") === 6000);
+
+  const into = await blank("Merged into", { Black: { M: 2 } }), from = await blank("Merged away", { Black: { M: 2 } }, { pricesFromStandIns: true });
+  await blank("Fills the merged one", { Black: { M: 7 } }, { standsInForIds: [from] });
+  await lib.mergeBlanks(d1, { targetId: into, sourceIds: [from] });
+  ok("a merge: the stand-ins and the box go along", price(into, "M") === 700 && d1.q(`SELECT pricesFromStandIns AS p FROM blanks WHERE id = ${into}`)[0].p === 1);
+  ok("nothing is below", below().length === 0);
+
+  console.log("\n=== Chains and loops, should a database hold them ===");
+  const [a, b, c] = [await blank("A", { Black: { M: 1 } }, { pricesFromStandIns: true }), await blank("B", { Black: { M: 2 } }, { pricesFromStandIns: true }), await blank("C", { Black: { M: 3 } }, { pricesFromStandIns: true })];
+  d1._raw.exec(`INSERT INTO blank_stand_ins (blankId, generalBlankId) VALUES (${c}, ${b}), (${b}, ${a}), (${a}, ${c})`);
+  await save(c, {}, { "Black M": { vendorPrice: 9 } });
+  ok("a loop ends, with every one at the dearest", [a, b, c].every(x => price(x, "M") === 900));
+
+  console.log("\n=== What is sold keeps its price ===");
+  await lib.createProduct(d1, "club", { productId: "dress", type: "shirt", name: "Dress Shirt", pricingMode: "sized", sizePricing: { M: 30 }, visible: true, noDesignNeeded: true });
+  await lib.setBlankLink(d1, "club", "dress", "", "M", general, "Black", "M");
+  await lib.insertOrder(d1, { orderId: "ODD-803", orgId: "club", customerName: "Pat Example", contact: "pat@example.com", placedAt: "2026-05-01T12:00:00.000Z" }, [{ productId: "dress", name: "Dress Shirt", type: "shirt", size: "M", qty: 2, unitPrice: 30, lineTotal: 60 }]);
+  d1._raw.exec(`INSERT INTO customers (id, name, email, createdAt, updatedAt) SELECT 803, 'Sam Example', 'sam803@example.com', 't', 't' WHERE NOT EXISTS (SELECT 1 FROM customers WHERE id = 803);
+    INSERT INTO estimates (id, number, orgId, customerId, createdAt, updatedAt) VALUES (803, 'Q-803', 'club', 803, 't', 't')`);
+  const books = () => JSON.stringify(["orders", "order_items", "products", "estimates", "estimate_items"].map(t => d1.q(`SELECT * FROM ${t} ORDER BY rowid`)));
+  const before = books();
+  r = await call({ action: "updateBlank", id: one, name: "Maker one", productType: "shirt", colors: [{ color: "black", sizes: [{ size: "M", quantity: 0, vendorPrice: 55 }, { size: "l", quantity: 0 }, { size: "XL", quantity: 0 }] }] });
+  ok("orders, quotes and products are as they were", r.status === 200 && price(general, "M") === 5500 && books() === before);
+  ok("the answer names the blank raised, and the product to price again", r.body.raised.length === 1 && r.body.raised[0].blankId === general && r.body.repricing.some(p => p.productId === "dress"));
+  ok("…with no amounts in what it says was raised", Object.keys(r.body.raised[0]).sort().join() === "blankId,maps,name,sizes,weights");
+
+  console.log("\n=== The pairs, from either side ===");
+  const ins = (id) => d1.q(`SELECT blankId FROM blank_stand_ins WHERE generalBlankId = ${id} ORDER BY blankId`).map(x => x.blankId).join(), fills = (id) => d1.q(`SELECT generalBlankId AS g FROM blank_stand_ins WHERE blankId = ${id} ORDER BY g`).map(x => x.g).join();
+  const G = await blank("General", { Black: { M: 1 } }), G9 = await blank("Other general", { Black: { M: 1 } }), x = await blank("X", { Black: { M: 5 } }), y = await blank("Y", { Black: { M: 6 } }), z = await blank("Z", { Black: { M: 7 } });
+  const form = (id, more) => call({ action: "updateBlank", id, name: "Same", ...more });
+  r = await form(G, { standInIds: [x, y], shownStandInIds: [], pricesFromStandIns: true });
+  ok("set on the general blank: each garment says so, and prices follow", r.status === 200 && ins(G) === [x, y].join() && (await lib.getAllBlanks(d1)).find(q => q.id === x).standsInForIds.join() === String(G) && price(G, "M") === 600);
+  await form(x, { standsInForIds: [], shownStandsInForIds: [G] });
+  ok("taken off on the garment: gone on the general blank", ins(G) === String(y));
+  await form(z, { standsInForIds: [G, G9], shownStandsInForIds: [] });
+  ok("added on the garment", ins(G) === [y, z].join() && ins(G9) === String(z) && price(G, "M") === 700);
+  await form(G, { standInIds: [x, y], shownStandInIds: [y] });
+  ok("a window opened before that: its own change is made, the other side's stays", ins(G) === [x, y, z].join());
+  await form(G, { standInIds: [x], shownStandInIds: [x, y] });
+  ok("…unticking takes off only that one", ins(G) === [x, z].join() && fills(z) === [G, G9].sort((p, q) => p - q).join());
+  await form(G, { standInIds: [x, y] });
+  ok("without what was shown, the list sent is the whole list", ins(G) === [x, y].join());
+  r = await form(G, { name: "General" });
+  ok("a save that says nothing of pairs leaves them", r.status === 200 && ins(G) === [x, y].join() && d1.q(`SELECT pricesFromStandIns AS p FROM blanks WHERE id = ${G}`)[0].p === 1);
+  const no = async (id, more, re) => { const was = JSON.stringify(d1.q("SELECT * FROM blank_stand_ins")); const q = await form(id, more); return q.status === 400 && re.test(q.body.message) && JSON.stringify(d1.q("SELECT * FROM blank_stand_ins")) === was; };
+  ok("one level only: a general blank can't be picked as a stand-in", await no(G9, { standInIds: [G] }, /Other blanks stand in for (General|Same)/));
+  ok("…nor can a stand-in be given stand-ins", await no(x, { standInIds: [G9] }, /stands in for another/));
+  ok("…nor a general blank stand in for another", await no(G, { standsInForIds: [G9] }, /can't stand in for another/));
+  ok("…nor for itself, from either side", await no(G9, { standInIds: [G9] }, /itself/) && await no(G9, { standsInForIds: [G9] }, /itself/));
+  ok("…nor one that isn't on file", await no(G9, { standInIds: [99999] }, /wasn't found/));
+  ok("…nor both at once on a new blank", (await call({ action: "createBlank", name: "Both", standInIds: [x], standsInForIds: [G9] })).status === 400);
+  r = await form(G, { standInIds: [], standsInForIds: [G9], shownStandInIds: [x, y], shownStandsInForIds: [] });
+  ok("its stand-ins taken off and made one itself, in one save", r.status === 200 && ins(G) === "" && fills(G) === String(G9));
+  r = await form(G, { standInIds: [x], standsInForIds: [], shownStandInIds: [], shownStandsInForIds: [G9] });
+  ok("…and back", r.status === 200 && ins(G) === String(x) && fills(G) === "");
+  r = await call({ action: "createBlank", name: "New general", productType: "shirt", colors: [{ color: "Black", sizes: [{ size: "M", quantity: 0 }] }], standInIds: [x, y], pricesFromStandIns: true });
+  ok("on a new blank too", r.status === 200 && ins(r.body.id) === [x, y].join() && price(r.body.id, "M") === 600);
+  ok("a role that can't change blanks can't", (await call({ action: "updateBlank", id: G, standInIds: [] }, "viewer")).status === 403);
+
+  console.log("\n=== Any order of changes ===");
+  const rnd = (() => { let s = 803; return (n) => { s = (s * 1103515245 + 12345) & 0x7fffffff; return (s >>> 12) % n; }; })();   // (the low bits only alternate)
+  const f1 = await fresh(), pool = [], SIZES = ["S", "M", "L"], COLORS = ["Black", "Navy"];
+  for (let i = 0; i < 8; i++) pool.push(await blank("F" + i, Object.fromEntries(COLORS.slice(0, 1 + i % 2).map(q => [q, { S: 1 + rnd(20), M: i % 3 ? 1 + rnd(20) : null, L: 1 + rnd(20) }])), { pricesFromStandIns: i < 3 }, f1));
+  let bad = 0, fell = 0, did = 0, paired = 0, crashed = "";
+  for (let i = 0; i < 250; i++) {
+    const id = pool[rnd(pool.length)], isGeneral = pool.indexOf(id) < 3, was = new Map(f1.q("SELECT blankId, color, size, vendorPriceCents AS v FROM blank_sizes").map(q => [[q.blankId, q.color, q.size].join("|"), q.v]));
+    const what = rnd(6);
+    let typed = new Set();
+    try {
+      if (what === 0) { const q = f1.q(`SELECT color, size FROM blank_sizes WHERE blankId = ${id}`); const t = q[rnd(q.length)]; typed.add([id, t.color, t.size].join("|")); await save(id, {}, { [t.color + " " + t.size]: { vendorPrice: rnd(5) ? 1 + rnd(40) : "", ...(rnd(3) ? {} : { mapPrice: rnd(60) }), ...(rnd(3) ? {} : { weightOz: 1 + rnd(20) / 2 }) } }, f1); }
+      else if (what === 1) await save(id, isGeneral ? { standInIds: pool.slice(3).filter(() => rnd(2)) } : { standsInForIds: pool.slice(0, 3).filter(() => rnd(2)) }, {}, f1);
+      else if (what === 2) await lib.receiveBlanks(f1, { blankId: id, lines: [{ color: "Black", size: SIZES[rnd(3)], qty: 1 + rnd(4), unitCost: 1 + rnd(50) }] });
+      else if (what === 3) await lib.addBlankSizes(f1, id, [{ color: COLORS[rnd(2)], size: ["XL", "M"][rnd(2)] }]);
+      else if (what === 4) await lib.setBlankArchived(f1, id, !!rnd(2));
+      else { const m = f1.q("SELECT id, voidedAt FROM inventory_movements WHERE kind = 'purchase'"); if (m.length) { const t = m[rnd(m.length)]; await (t.voidedAt ? lib.restoreInventoryMovement : lib.voidInventoryMovement)(f1, t.id, "test"); } }
+      did++;
+    } catch (e) { if (!e.userFacing) crashed = crashed || e.message; }
+    bad += below(f1).length; paired += f1.q("SELECT COUNT(*) AS n FROM blank_stand_ins")[0].n > 0;
+    for (const q of f1.q("SELECT blankId, color, size, vendorPriceCents AS v FROM blank_sizes")) { const k = [q.blankId, q.color, q.size].join("|"); if (was.get(k) != null && !typed.has(k) && (q.v == null || q.v < was.get(k))) fell++; }
+  }
+  const rose = f1.q("SELECT COUNT(*) AS n FROM blank_vendor_prices WHERE note LIKE 'Raised%'")[0].n;
+  ok(`${did} changes in a random order: never below a stand-in, and no price nobody typed ever went down (${rose} raised)${crashed ? " — " + crashed : ""}`, did > 150 && bad === 0 && fell === 0 && !crashed && paired > 100 && rose > 20);
+
+  console.log("\n=== A save that stops partway, and two at once ===");
+  const f2 = await fresh(), raw = (sql) => f2.q(sql);
+  const gOne = await blank("General one", { Black: { M: 10 }, Navy: { M: 10 } }, {}, f2), sOne = await blank("Dear one", { Black: { M: 20 } }, {}, f2), gThree = await blank("General three", { Black: { M: 1 } }, {}, f2);
+  const pairs2 = () => raw("SELECT blankId || '>' || generalBlankId AS p FROM blank_stand_ins ORDER BY 1").map(q => q.p).join();
+  const two2 = [{ color: "Black", sizes: [{ size: "M", quantity: 0 }] }, { color: "Black", sizes: [{ size: "M", quantity: 0 }] }];
+  r = await call({ action: "updateBlank", id: gOne, name: "Renamed", productType: "shirt", colors: two2, standInIds: [sOne], pricesFromStandIns: true }, "admin", f2);
+  ok("two colors with one name are refused in words, and nothing is saved", r.status === 409 && /both called “Black”/.test(r.body.message) && pairs2() === "" && raw(`SELECT name, pricesFromStandIns AS p FROM blanks WHERE id = ${gOne}`).every(q => q.name === "General one" && q.p === 0));
+  ok("…on a new blank too", /both called “Black”/.test(await refused(() => lib.createBlank(f2, { name: "Twice", productType: "shirt", colors: two2 }))) && raw("SELECT COUNT(*) AS n FROM blanks WHERE name = 'Twice'")[0].n === 0);
+  // Something else happening at the moment the colors are written.
+  const during = (then) => { let done = false; return new Proxy(f2, { get: (o, k) => k !== "prepare" ? (typeof o[k] === "function" ? o[k].bind(o) : o[k]) : (sql) => { if (!done && /^UPDATE blanks SET name=/.test(sql)) { done = true; then(); } return o.prepare(sql); } }); };
+  const sizes2 = [{ color: "Black", sizes: [{ size: "M", quantity: 0, baseQuantity: 0 }] }, { color: "Navy", sizes: [{ size: "M", quantity: 0, baseQuantity: 0 }] }];
+  const why = await refused(() => lib.updateBlank(during(() => raw(`UPDATE blank_sizes SET quantity = 4 WHERE blankId = ${gOne} AND color = 'Navy'`)), gOne, { name: "General one", productType: "shirt", colors: sizes2.map(c => ({ ...c, sizes: c.sizes.map(z => ({ ...z, quantity: 1 })) })), standInIds: [sOne], pricesFromStandIns: true }, null, {}));
+  ok("stock that changed at that moment: refused, with no pair and no box left behind", /changed while this window was open/.test(why) && pairs2() === "" && raw(`SELECT pricesFromStandIns AS p FROM blanks WHERE id = ${gOne}`)[0].p === 0);
+  raw(`UPDATE blank_sizes SET quantity = 0 WHERE blankId = ${gOne}`);
+  const how2 = {};
+  await lib.updateBlank(during(() => raw(`INSERT INTO blank_stand_ins (blankId, generalBlankId) VALUES (${gOne}, ${gThree})`)), gOne, { name: "General one", productType: "shirt", colors: sizes2, standInIds: [sOne], pricesFromStandIns: true }, null, how2);
+  ok("a blank paired the other way at that moment: still one level, and the answer says so", pairs2() === `${gOne}>${gThree}` && /not every stand-in was/.test(how2.notPaired));
+  raw("DELETE FROM blank_stand_ins");
+  await lib.updateBlank(during(() => raw(`INSERT INTO blank_stand_ins (blankId, generalBlankId) VALUES (${sOne}, ${gOne})`)), gOne, { name: "General one", productType: "shirt", colors: sizes2, standInIds: [sOne], pricesFromStandIns: true }, null, how2);
+  ok("…and the same pair made from the other side is no matter", pairs2() === `${sOne}>${gOne}` && how2.notPaired === "" && raw(`SELECT vendorPriceCents AS v FROM blank_sizes WHERE blankId = ${gOne} AND color = 'Black'`)[0].v === 2000);
+
+  console.log("\n=== Said and logged, in few queries ===");
+  const log = (id) => raw("SELECT detail AS d FROM audit_log WHERE action = 'inventory.vendor_prices_changed'").filter(q => JSON.parse(q.d).fromStandIns && JSON.parse(q.d).blankId === id);
+  await call({ action: "setBlankArchived", id: sOne, archived: true }, "admin", f2);
+  raw(`UPDATE blank_sizes SET vendorPriceCents = 100 WHERE blankId = ${gOne}`);
+  r = await call({ action: "setBlankArchived", id: sOne, archived: false }, "admin", f2);
+  ok("a stand-in back in use: the answer, the audit log and the price history name it", r.body.raised.length === 1 && r.body.raised[0].blankId === gOne && !/2000|"20/.test(JSON.stringify(r.body.raised)) && log(gOne).length === 1
+    && (await lib.getBlankVendorPriceHistory(f2, gOne)).some(h => /^Raised/.test(h.note) && h.price === 20 && h.actor === "owner@test"));
+  const many = [];
+  for (let i = 0; i < 30; i++) many.push(await blank("Many " + i, { Black: { M: 1 } }, { pricesFromStandIns: true }, f2));
+  const counted = countD1(f2), rise = async (to) => { counted.resetCounts(); const a = await call({ action: "updateBlank", id: sOne, name: "Dear one", productType: "shirt", colors: [{ color: "Black", sizes: [{ size: "M", quantity: 0, vendorPrice: to }] }] }, "admin", counted); return [a.body.raised.length, counted.counts.trips]; };
+  const [n1, t1] = await rise(30);
+  await lib.updateBlank(f2, sOne, { name: "Dear one", productType: "shirt", standsInForIds: [gOne, ...many] }, null, {});
+  const [n31, t31] = await rise(40);
+  ok(`a stand-in of 31 general blanks takes as many queries as of one (${t1}, ${t31})`, n1 === 1 && n31 === 31 && t31 === t1 && log(many[29]).length === 1);
+
+  // A general blank with no vendor price is priced at its average cost; products set on that are flagged as on any other.
+  const ga = await blank("Priced at cost", { Black: { M: null } }, { pricesFromStandIns: true }, f2);
+  await lib.receiveBlanks(f2, { blankId: ga, lines: [{ color: "Black", size: "M", qty: 5, unitCost: 10 }] });
+  await lib.createProduct(f2, "club", { productId: "p-cost", type: "shirt", name: "Cost shirt", pricingMode: "sized", sizePricing: { M: 30 }, visible: true, noDesignNeeded: true });
+  await lib.setBlankLink(f2, "club", "p-cost", "", "M", ga, "Black", "M");
+  r = await call({ action: "updateBlank", id: ga, name: "Priced at cost", productType: "shirt", standInIds: [await blank("Dearer", { Black: { M: 25 } }, {}, f2)] }, "admin", f2);
+  ok("raised from its average cost: its product is flagged to price again, and its average cost stays", r.body.repricing.map(q => q.productId).join() === "p-cost" && raw(`SELECT vendorPriceCents AS v, purchasePriceCents AS c FROM blank_sizes WHERE blankId = ${ga}`).every(q => q.v === 2500 && q.c === 1000));
+
+  console.log("\n=== What it reads ===");
+  // Matching looks at each stand-in's sizes once, not once for every size of the general blank.
+  let looks = 0;
+  const wide = (id) => Array.from({ length: 600 }, (_, i) => ({ blankId: id, color: "C" + (i % 60), get size() { looks++; return "Z" + Math.floor(i / 60); } }));
+  const wideOf = lib.sizesByBlank_([...wide(1), ...wide(2)]);
+  let hits = 0;
+  for (let i = 0; i < 600; i++) for (const id of [1, 2]) hits += lib.standInSizes_(wideOf, { id }, "c " + (i % 60), "z" + Math.floor(i / 60)).length;
+  ok("a large blank's sizes are gone through once", hits === 1200 && looks === 1200);
+  const big = await fresh();
+  const bg = await blank("Big general", { Black: { M: 1 } }, { pricesFromStandIns: true }, big), bs = await blank("Its stand-in", { Black: { M: 2 } }, { standsInForIds: [bg] }, big), plain = await blank("Plain", { Black: { M: 2 } }, {}, big);
+  const q = countD1(big), cost = async (id) => { q.resetCounts(); await lib.raiseGeneralPrices_(q, [id]); return q.counts.trips; };
+  ok("one query for a blank in no pair, two for a pair that needs nothing", await cost(plain) === 1 && await cost(bs) === 2);
+  const plans = q.counts.log.map(l => l.replace(/^\d+: /, "")).map(sql => big.q("EXPLAIN QUERY PLAN " + sql.replace(/\?1|\?/g, `'[${bs}]'`)).map(p => p.detail).join("\n")).join("\n");
+  ok("…none of them goes through every blank, size or pair", plans.length > 0 && !/SCAN (b|s|z|blanks|blank_sizes|blank_stand_ins)\b/.test(plans));
+  const src = read("functions/_lib/db.js").split(/\n(?=(?:export )?(?:async )?function )/);
+  const writes = src.filter(fn => /(INTO|UPDATE) blank_sizes\b[^`"]*(vendorPriceCents|purchasePriceCents|mapPriceCents)|(INTO|FROM) blank_stand_ins \(/.test(fn) && !/raise(GeneralPrices|AfterStock)_\(/.test(fn)).map(fn => fn.match(/function (\w+)/)[1]).sort();
+  // Each of these is part of one that does it, or sets a first cost equal to the vendor price (a stock count).
+  ok("every function that writes a blank's price raises the general ones after: " + writes.join(", "), writes.join() === ["blankSizeFollows_", "ensureBlankColorSizes_", "newBlankStmts_", "recomputeBlankSizeFromHistory_", "setBlankCounts", "setBlankStandIns_", "writeBlankColors_"].join());
+
+  console.log("\n=== Before the migration ===");
+  const old = await fresh("0160");
+  const og = await blank("Old general", { Black: { M: 1 } }, {}, old), os = await blank("Old stand-in", { Black: { M: 2 } }, { standsInForIds: [og] }, old);
+  ok("blanks and pairs save as before", await refused(() => lib.updateBlank(old, os, { name: "Old stand-in", pricesFromStandIns: true, standsInForIds: [og] }, [{ size: "M", vendorPrice: 3, quantity: 0 }])) === "" && old.q("SELECT COUNT(*) AS n FROM blank_stand_ins")[0].n === 1);
+
+  console.log("\n=== The window ===");
+  const sent = [];
+  class L extends ResourceLoader { fetch(url, o) { if (url.includes("/admin.js")) return Promise.resolve(Buffer.from(read("public/admin.js"))); return super.fetch(url, o); } }
+  const dom = new JSDOM(storefrontPage(), { runScripts: "dangerously", resources: new L(), url: "https://admin.example.com/#inventory", pretendToBeVisual: true,
+    beforeParse(win) { win.fetch = async (url, init) => {
+      if (String(url).includes("/api/orders")) { const m = JSON.parse(init.body); sent.push(m); const a2 = await call(m); return { ok: a2.status < 400, status: a2.status, json: async () => a2.body }; }
+      return { ok: true, status: 200, json: async () => ({ status: "admin" }) }; }; } });
+  const w = dom.window, d = w.document;
+  await new Promise(res => setTimeout(res, 150));
+  await w.loadAdminScript();
+  w.eval('adminKey = "cookie";');
+  const until = async (fn) => { for (let i = 0; i < 300 && !fn(); i++) await new Promise(res => setTimeout(res, 10)); return fn(); };
+  const open = async (id) => { d.querySelectorAll(".admin-modal").forEach(m => m.remove()); w._blanksCache = await lib.getAllBlanks(d1); w.showBlankModal(id ? w._blanksCache.find(v => v.id === id) : null, () => {}); await until(() => d.getElementById("blkSaveBtn")); };
+  const tick = (list, id, on) => { const box = d.querySelector(`#${list} input[value="${id}"]`); box.checked = on; box.dispatchEvent(new w.Event("change", { bubbles: true })); };
+  const seen = (id) => { const el = d.getElementById(id); return !!el && el.style.display !== "none"; };
+  // One level only: the list that can't be used stays where it is, switched off, so the one being ticked doesn't move.
+  const usable = (id) => seen(id + "Box") && [...d.querySelectorAll(`#${id} input`)].every(i => !i.disabled), off = (id) => seen(id + "Box") && [...d.querySelectorAll(`#${id} input`)].every(i => i.disabled);
+  const press = async () => { sent.length = 0; d.getElementById("blkSaveBtn").click(); await until(() => !d.getElementById("blkSaveBtn") || d.getElementById("blkErr").textContent); return sent.find(m => /Blank$/.test(m.action)); };
+  await open(general);
+  ok("a general blank lists its stand-ins, ticked first, and its box", usable("blkStandIns") && off("blkStandsIn") && seen("blkPricesUpBox") && d.getElementById("blkPricesUp").checked && /Maker one, Maker two/.test(d.getElementById("blkStandInsNow").textContent) && d.querySelector("#blkStandIns input[type=checkbox]").checked);
+  ok("…and doesn't offer itself or another general blank", !d.querySelector(`#blkStandIns input[value="${general}"], #blkStandIns input[value="${g2}"]`));
+  const find = d.querySelector("#blkStandIns [data-pair-find]");
+  find.value = "maker t"; find.dispatchEvent(new w.Event("input", { bubbles: true }));
+  ok("a long list can be searched, and what is ticked stays ticked", [...d.querySelectorAll("#blkStandIns [data-pair]")].filter(l => l.style.display !== "none").map(l => l.dataset.pair).join() === "Maker two" && d.querySelector(`#blkStandIns input[value="${one}"]`).checked);
+  tick("blkStandIns", two, false); tick("blkStandIns", y, true);
+  let m = await press();
+  ok("saved with what it showed", m.standInIds.includes(y) && !m.standInIds.includes(two) && m.shownStandInIds.includes(two) && !("pricesFromStandIns" in m) && ins(general).split(",").includes(String(y)) && !ins(general).split(",").includes(String(two)));
+  await open(general);
+  d1.q(`UPDATE blanks SET pricesFromStandIns = 0 WHERE id = ${general}`);   // (unticked in another window, and here left as it was)
+  m = await press();
+  ok("the box is sent only when it was changed here", !("pricesFromStandIns" in m) && d1.q(`SELECT pricesFromStandIns AS p FROM blanks WHERE id = ${general}`)[0].p === 0);
+  await open(general);
+  d.getElementById("blkPricesUp").checked = true;
+  m = await press();
+  ok("…and then it is", m.pricesFromStandIns === true && d1.q(`SELECT pricesFromStandIns AS p FROM blanks WHERE id = ${general}`)[0].p === 1);
+  await open(y);
+  ok("the garment's own window shows the same pair, and no stand-ins of its own", usable("blkStandsIn") && off("blkStandIns") && !seen("blkPricesUpBox") && d.querySelector(`#blkStandsIn input[value="${general}"]`).checked);
+  const input = [...d.querySelectorAll('[data-sf="vendorPrice"]')][0]; input.value = "77";
+  m = await press();
+  ok("a price raised there is said", await until(() => /Raised to match stand-ins: .*Black dress shirt \(2 prices\)/.test(d.body.textContent)) && price(general, "M") === 7700);
+  await open(plain2_());
+  function plain2_() { return two; }
+  ok("a blank in no pair offers both, and no box", usable("blkStandsIn") && usable("blkStandIns") && !seen("blkPricesUpBox"));
+  tick("blkStandIns", multi === two ? one : resting, true);
+  ok("…one ticked: the box appears, the other list is switched off", off("blkStandsIn") && seen("blkPricesUpBox") && !d.getElementById("blkPricesUp").checked);
+  tick("blkStandIns", resting, false);
+  ok("…and on again when it isn't", usable("blkStandsIn") && !seen("blkPricesUpBox"));
+  m = await press();
+  ok("…nothing about the box is sent then", !("pricesFromStandIns" in m) && m.standInIds.length === 0);
+  process.exit(process.exitCode || 0);
+})().catch(e => { console.error(e); console.log("test803 crashed: false"); process.exit(1); });

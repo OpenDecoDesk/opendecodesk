@@ -779,6 +779,8 @@ CREATE TABLE IF NOT EXISTS blanks (
   archivedAt TEXT
   -- migrations/0134: not read since 0135 (blank_stand_ins).
   , standsInForId INTEGER
+  -- migrations/0160: 1 = its prices and weights are kept at or above those of the garments that stand in for it.
+  , pricesFromStandIns INTEGER NOT NULL DEFAULT 0 CHECK (pricesFromStandIns IN (0, 1))
 );
 
 -- migrations/0135: the general blanks a garment can stand in for. One level only: a general blank never stands in
@@ -788,6 +790,7 @@ CREATE TABLE IF NOT EXISTS blank_stand_ins (
   generalBlankId INTEGER NOT NULL,
   PRIMARY KEY (blankId, generalBlankId)
 );
+CREATE INDEX IF NOT EXISTS idx_blank_stand_ins_general ON blank_stand_ins(generalBlankId);   -- migrations/0160
 
 -- A blank's colors (migrations/0037): authoritative per-color record — name,
 -- ordered images, sort — even for a color with no stock yet. Color is now a

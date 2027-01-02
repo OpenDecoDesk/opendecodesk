@@ -29703,7 +29703,7 @@ function renderBlanksTable(panel, app, blanks, query, only = {}) {
       name: src.name ? "Copy of " + src.name : "",
       colors: (src.colors || []).map(c => ({ color: c.color, images: (c.images || []).slice(), sizes: (c.sizes || []).map(s => ({ size: s.size, vendorPrice: s.vendorPrice, quantity: 0 })) })),
       sizes: (src.sizes || []).map(s => ({ ...s, id: undefined, quantity: 0 })),
-      pricesCheckedAt: "",
+      pricesCheckedAt: "", pricesFromStandIns: false,
     };
     showBlankModal(clone, done);
   });
@@ -29718,7 +29718,7 @@ function renderBlanksTable(panel, app, blanks, query, only = {}) {
       // Every blank may have been asked for since this was sent: its answer is without the blanks then.
       const here = Array.isArray(r.blanks) && blanksShown_.year === null;
       if (here) window._blanksAll = r.blanks;
-      showToast(archived ? "Blank archived. Show archived lists it again." : "Blank back in use.");
+      showToast(archived ? "Blank archived. Show archived lists it again." : ("Blank back in use. " + raisedText_(r.raised)).trim());
       if (here) await keepView_(async () => drawBlanks_(app)); else await refreshBlanks_(app, Number(idStr));
     } catch (e) { showToast((archived ? "Couldn't archive the blank: " : "Couldn't put the blank back in use: ") + e.message, true); }
   };
@@ -29747,12 +29747,39 @@ function blankStandInHtml_(b) {
   const generals = all.filter(x => (b.standsInForIds || []).includes(x.id));
   if (generals.length) return line("Stand-in for " + generals.map(name).join(", "));
   const ins = all.filter(x => (x.standsInForIds || []).includes(b.id) && !x.archivedAt);
-  return ins.length ? line("Stand-ins: " + ins.map(name).join(", ")) : "";
+  return ins.length ? line("Stand-ins: " + ins.map(name).join(", ") + (b.pricesFromStandIns ? ` <span title="No size here has a lower price or weight than a stand-in's for the same color and size">(prices and weights from them)</span>` : "")) : "";
 }
-// The "Stands in for" dropdown's closed face: the ticked blanks' names.
-function blankStandsInLabel_(box) {
-  const names = [...box.querySelectorAll("input:checked")].map(c => c.parentNode.textContent.trim());
-  box.querySelector("summary").textContent = names.join(", ") || "Nothing";
+// The blank form's two lists of pairs: the general blanks it fills (#blkStandsIn), and the garments that fill it
+// (#blkStandIns). choices: blanks; ticked: ids. A long list has a box to find one by.
+function blankPairsHtml_(id, label, hint, choices, ticked) {
+  const name = (x) => x.name || "Blank #" + x.id, list = choices.filter(x => ticked.includes(x.id)).concat(choices.filter(x => !ticked.includes(x.id)));
+  const also = (x) => [x.vendor, x.sku].filter(Boolean).join(" · ") + (x.archivedAt ? " (archived)" : "");
+  return `<div id="${id}Box" style="margin-bottom:14px;"><div id="${id}Label" style="font-size:13px;font-weight:600;margin-bottom:4px;">${label} <span style="font-weight:400;color:#666;">(${hint})</span></div>
+          <details id="${id}" style="border:1px solid #ccc;border-radius:4px;font-size:14px;"><summary aria-labelledby="${id}Label ${id}Now" id="${id}Now" style="padding:7px 9px;cursor:pointer;"></summary>
+            ${choices.length > 8 ? `<div style="border-top:1px solid #eee;padding:6px 9px;"><input type="search" data-no-dirty data-pair-find placeholder="Find a blank" aria-label="Find a blank" style="width:100%;box-sizing:border-box;padding:5px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;"></div>` : ""}
+            <div style="max-height:180px;overflow:auto;border-top:1px solid #eee;padding:4px 9px;">${list.map(x => `<label data-pair="${escapeHtml(name(x))}" style="display:flex;gap:8px;align-items:center;padding:4px 0;cursor:pointer;"><input type="checkbox" value="${x.id}"${ticked.includes(x.id) ? " checked" : ""}> <span>${escapeHtml(name(x))}${also(x).trim() ? ` <span style="color:#666;font-size:12px;">${escapeHtml(also(x))}</span>` : ""}</span></label>`).join("")}</div>
+          </details></div>`;
+}
+const blankPairsTicked_ = (ov, id) => [...ov.querySelectorAll(`#${id} input[type=checkbox]:checked`)];
+// What is ticked, on each list's closed face. One level only: with one list used the other is switched off (not hidden,
+// which would move the list being ticked), and the box about prices is there while anything stands in for this blank.
+function blankPairsShow_(ov) {
+  const fills = blankPairsTicked_(ov, "blkStandsIn"), filledBy = blankPairsTicked_(ov, "blkStandIns");
+  for (const [id, on, other, why] of [["blkStandsIn", fills, filledBy, "Nothing (it has stand-ins)"], ["blkStandIns", filledBy, fills, "None (it's a stand-in itself)"]]) {
+    const box = ov.querySelector(`#${id}Box`);
+    if (!box) continue;
+    const off = !on.length && other.length > 0;
+    box.querySelector("summary").textContent = on.map(c => c.closest("[data-pair]").dataset.pair).join(", ") || (off ? why : id === "blkStandsIn" ? "Nothing" : "None");
+    box.style.opacity = off ? ".55" : "";
+    for (const c of box.querySelectorAll("input")) c.disabled = off;
+  }
+  ov.querySelector("#blkPricesUpBox").style.display = filledBy.length ? "flex" : "none";
+}
+// Said after a save, a file or a vendor's prices: the general blanks whose prices or weights went up with their stand-ins'.
+function raisedText_(raised) {
+  const by = new Map(), n = (k, one) => `${k} ${one}${k === 1 ? "" : "s"}`;
+  for (const r of raised || []) { const x = by.get(r.blankId) || by.set(r.blankId, { name: r.name || "Blank #" + r.blankId, sizes: 0, maps: 0, weights: 0 }).get(r.blankId); x.sizes += r.sizes; x.maps += r.maps; x.weights += r.weights; }
+  return by.size ? "Raised to match stand-ins: " + [...by.values()].map(x => `${x.name} (${[x.sizes ? n(x.sizes, "price") : "", x.maps ? n(x.maps, "MAP") : "", x.weights ? n(x.weights, "weight") : ""].filter(Boolean).join(", ")})`).join("; ") + "." : "";
 }
 // Under a blank's name on the Blanks list: an ON SALE flag with a link to each visible product that uses it
 // (hidden ones listed after, muted), or NOT LINKED when no product uses it at all.
@@ -29845,11 +29872,13 @@ async function showBlankModal(blank, onSave) {
 
   const inp = (val, placeholder, id, type = "text") =>
     `<input id="${id}" type="${type}" value="${escapeHtml(String(val || ""))}" placeholder="${escapeHtml(placeholder)}" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #ccc;border-radius:4px;font-size:14px;">`;
-  // The general blanks it could stand in for: none once other blanks stand in for it (one level only).
-  const others = otherBlanks_();
-  const standsFor = f.standsInForIds || [];
-  const standInChoices = f.id && others.some(x => (x.standsInForIds || []).includes(f.id)) ? []
-    : others.filter(x => x.id !== f.id && !(x.standsInForIds || []).length && (!x.archivedAt || standsFor.includes(x.id)));
+  // The general blanks it could stand in for, and the garments that could stand in for it. One level only: not one that is
+  // itself a stand-in in the first list, nor one that has stand-ins in the second.
+  const others = otherBlanks_().filter(x => x.id !== f.id);
+  const standsFor = f.standsInForIds || [], filledBy = f.id ? others.filter(x => (x.standsInForIds || []).includes(f.id)).map(x => x.id) : [];
+  const generals = new Set(others.flatMap(x => x.standsInForIds || []));
+  const standsForChoices = others.filter(x => !(x.standsInForIds || []).length && (!x.archivedAt || standsFor.includes(x.id)));
+  const filledByChoices = others.filter(x => !generals.has(x.id) && (!x.archivedAt || filledBy.includes(x.id)));
 
   await new Promise(resolve => {
 
@@ -29965,10 +29994,10 @@ async function showBlankModal(blank, onSave) {
         </div>
         <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:-4px 0 14px;cursor:pointer;"><input type="checkbox" id="blkForTesting"${f.forTesting ? " checked" : ""} style="margin-top:2px;">
           <span><b>For testing / shop use</b> <span style="color:#666;">— bought to try designs and settings on; still inventory (one could be sold), but the Inventory &amp; COGS report shows it as its own group. Use Write off → testing when one is used up.</span></span></label>
-        ${standInChoices.length ? `<div style="margin-bottom:14px;"><div id="blkStandsInLabel" style="font-size:13px;font-weight:600;margin-bottom:4px;">Stands in for <span style="font-weight:400;color:#666;">(general blanks this garment can fill; you pick it on the order line)</span></div>
-          <details id="blkStandsIn" style="border:1px solid #ccc;border-radius:4px;font-size:14px;"><summary aria-labelledby="blkStandsInLabel blkStandsInNow" id="blkStandsInNow" style="padding:7px 9px;cursor:pointer;">${escapeHtml(standInChoices.filter(x => standsFor.includes(x.id)).map(x => x.name || "Blank #" + x.id).join(", ") || "Nothing")}</summary>
-            <div style="max-height:180px;overflow:auto;border-top:1px solid #eee;padding:4px 9px;">${standInChoices.map(x => `<label style="display:flex;gap:8px;align-items:center;padding:4px 0;cursor:pointer;"><input type="checkbox" value="${x.id}"${standsFor.includes(x.id) ? " checked" : ""}> ${escapeHtml(x.name || "Blank #" + x.id)}</label>`).join("")}</div>
-          </details></div>` : ""}
+        ${standsForChoices.length ? blankPairsHtml_("blkStandsIn", "Stands in for", "general blanks this garment can fill; you pick it on the order line", standsForChoices, standsFor) : ""}
+        ${filledByChoices.length ? blankPairsHtml_("blkStandIns", "Stand-ins for this blank", "garments that can fill this one, if it's a general blank", filledByChoices, filledBy) : ""}
+        <label id="blkPricesUpBox" style="display:none;gap:8px;align-items:flex-start;font-size:13px;margin:-4px 0 14px;cursor:pointer;"><input type="checkbox" id="blkPricesUp"${f.pricesFromStandIns ? " checked" : ""} style="margin-top:2px;">
+          <span><b>Prices and weights from its stand-ins</b> <span style="color:#666;">— each color and size a stand-in also comes in takes the highest stand-in's vendor price and MAP, and the heaviest one's weight for shipping. Checked on every save and whenever a stand-in changes. They only go up: if a stand-in gets cheaper or lighter, lower it here yourself.</span></span></label>
         <div style="font-size:13px;font-weight:600;margin-bottom:4px;">Colors</div>
         <div style="font-size:12px;color:#555;margin-bottom:8px;line-height:1.45;"><b>Vendor price</b> is what the vendor charges for one, before shipping — enter it when you check their prices; product prices are set from it. <b>Avg cost</b> is what the pieces on hand really cost, shipping and fees included, worked out from what you received; cost of goods uses it, so it isn't typed here.</div>
         ${isNew ? "" : `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;margin-bottom:10px;">
@@ -29985,6 +30014,7 @@ async function showBlankModal(blank, onSave) {
           <button id="blkSaveBtn" style="padding:8px 16px;background:#1d4ed8;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:14px;font-weight:600;">${isNew ? "Create blank" : "Save changes"}</button>
         </div>`, 620, { guard: true, onClose: () => resolve(null) });
     drawColors();
+    blankPairsShow_(ov);
 
     ov.querySelector("#blkAddColor").onclick = () => { syncFromDom(); colors.push({ color: "", images: [], sizes: [] }); drawColors(); };
     if (!isNew) {
@@ -30000,6 +30030,7 @@ async function showBlankModal(blank, onSave) {
       ov.querySelector("#blkRecompute").onclick = oneAtATime_(async () => {
         try {
           const r = await hoopApi_({ action: "recomputeBlankAverageCosts", id: blank.id });
+          if (raisedText_(r.raised)) showToast(raisedText_(r.raised));
           if (!r.changed.length) { showToast("The average cost already matches the stock history."); return; }
           syncFromDom();
           const fresh = (r.blanks || []).find(b => b.id === blank.id);
@@ -30045,8 +30076,13 @@ async function showBlankModal(blank, onSave) {
       else if (t.dataset.imgRm != null) { syncFromDom(); colors[Number(t.dataset.ci)].images.splice(Number(t.dataset.imgRm), 1); drawColors(); }
     });
 
+    ov.addEventListener("input", e => {
+      if (e.target.dataset.pairFind == null) return;
+      const q = e.target.value.trim().toLowerCase();
+      e.target.closest("details").querySelectorAll("[data-pair]").forEach(l => { l.style.display = !q || l.textContent.toLowerCase().includes(q) ? "flex" : "none"; });
+    });
     ov.addEventListener("change", async e => {
-      if (e.target.closest("#blkStandsIn")) { blankStandsInLabel_(ov.querySelector("#blkStandsIn")); return; }
+      if (e.target.closest("#blkStandsIn, #blkStandIns")) { blankPairsShow_(ov); return; }
       const inputEl = e.target;
       if (inputEl.dataset.imgAdd == null) return;
       const ci = Number(inputEl.dataset.imgAdd), file = inputEl.files && inputEl.files[0];
@@ -30078,6 +30114,7 @@ async function showBlankModal(blank, onSave) {
           return out;
         }) }))
         .filter(c => c.color || c.sizes.length || c.images.length);
+      const pairIds = (id) => blankPairsTicked_(ov, id).map(c => Number(c.value));
       const fields = {
         name:        ov.querySelector("#blkName").value.trim(),
         productType: ov.querySelector("#blkType").value,
@@ -30087,7 +30124,11 @@ async function showBlankModal(blank, onSave) {
         notes:       ov.querySelector("#blkNotes").value.trim(),
         needleTypeId: ov.querySelector("#blkNeedleType").value ? Number(ov.querySelector("#blkNeedleType").value) : null,
         forTesting:  ov.querySelector("#blkForTesting").checked,
-        ...(ov.querySelector("#blkStandsIn") ? { standsInForIds: [...ov.querySelectorAll("#blkStandsIn input:checked")].map(c => Number(c.value)) } : {}),
+        // With what the lists showed when this opened: a pair made from the other blank's window since stays.
+        ...(ov.querySelector("#blkStandsIn") ? { standsInForIds: pairIds("blkStandsIn"), ...(isNew ? {} : { shownStandsInForIds: standsFor }) } : {}),
+        ...(ov.querySelector("#blkStandIns") ? { standInIds: pairIds("blkStandIns"), ...(isNew ? {} : { shownStandInIds: filledBy }) } : {}),
+        // The box (migrations/0160) only when it was changed here: another window may have ticked it since.
+        ...(pairIds("blkStandIns").length && ov.querySelector("#blkPricesUp").checked !== !!f.pricesFromStandIns ? { pricesFromStandIns: ov.querySelector("#blkPricesUp").checked } : {}),
         description: ov.querySelector("#blkDescription").value.trim(),
         features:    ov.querySelector("#blkFeatures").value.split("\n").map(x => x.trim()).filter(Boolean),
         color:       (cleanColors[0] && cleanColors[0].color) || "",
@@ -30109,6 +30150,8 @@ async function showBlankModal(blank, onSave) {
         resolve(true);
         // Products priced on the old vendor prices (migrations/0062) — they're flagged on Manage catalog.
         if (d.repricing && d.repricing.length) showToast(`Vendor prices saved. ${d.repricing.length} product${d.repricing.length === 1 ? " was" : "s were"} priced on the old prices — re-price ${d.repricing.length === 1 ? "it" : "them"} (flagged ⚠ on Manage catalog): ` + d.repricing.map(p => p.name).join(", ") + ".");
+        if (raisedText_(d.raised)) showToast(raisedText_(d.raised));
+        if (d.notPaired) showToast(d.notPaired, true);
         if (d.shortMessage) showToast(d.shortMessage, true);
         // …and the price analysis of the products using it (migrations/0067): any now below a target.
         if (d.belowTarget && d.belowTarget.length) setTimeout(() => belowTargetToast_(d.belowTarget, "With the new blank cost, "), d.repricing && d.repricing.length ? 2500 : 0);
@@ -30142,7 +30185,7 @@ function showMergeBlanksModal_(target, onDone) {
     if (!await askConfirm_(`Merge ${sourceIds.length} blank(s) into "${target.name || target.brand}"? This can't be undone.`)) return;
     try {
       const r = await hoopApi_({ action: "mergeBlanks", targetId: target.id, sourceIds });
-      close(); showToast(`Merged ${r.merged} blank(s).`); onDone && onDone();
+      close(); showToast(`Merged ${r.merged} blank(s). ${raisedText_(r.raised)}`.trim()); onDone && onDone();
     } catch (e) { err.textContent = e.message; }
   });
 }
@@ -31519,7 +31562,7 @@ async function showVendorBlankReview_(products, opts){
     };
     await Promise.all([worker(), worker(), worker()]);
     // 2. The blanks, ten styles per request.
-    const results = [], belowTarget = [];
+    const results = [], belowTarget = [], raised = [];
     try {
       for (let i = 0; i < chosen.length; i += 10) {
         tick(chosen.length > 10 ? `Saving blanks ${i + 1}–${Math.min(i + 10, chosen.length)} of ${chosen.length}…` : `Saving ${styles}…`);
@@ -31529,7 +31572,7 @@ async function showVendorBlankReview_(products, opts){
           create: p.action === "create" ? { name: st.name != null ? st.name : p.name, brand: st.brand != null ? st.brand : p.brand, sku: st.sku != null ? st.sku : p.style,
             productType: st.productType != null ? st.productType : p.category, needleTypeId: st.needleTypeId || null } : undefined }; });
         const r = await hoopApi_({ action: "applyVendorBlanks", products: part.map(p => productOf(p.key)), selections, aliases: opts.aliases || {}, source: opts.source || "Vendor file" });
-        results.push(...(r.results || []));
+        results.push(...(r.results || [])); raised.push(...(r.raised || []));
         (r.belowTarget || []).forEach(x => { if (!belowTarget.some(y => y.orgId === x.orgId && y.productId === x.productId)) belowTarget.push(x); });
         if (r.blanks && blanksShown_.year === null) window._blanksAll = r.blanks;
         units++; tick();
@@ -31560,6 +31603,7 @@ async function showVendorBlankReview_(products, opts){
     body.querySelector("#vbEnd").innerHTML = `<div style="font-size:13px;color:#14532d;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:10px 12px;margin-bottom:10px;">✓ ${escapeHtml(summary)}</div>
       ${failed.length ? `<details style="font-size:12px;color:#b03a2e;margin-bottom:10px;"><summary>${failed.length} image${failed.length === 1 ? "" : "s"} failed</summary><ul style="margin:6px 0 0 18px;">${failed.map(f => `<li>${escapeHtml(f)}</li>`).join("")}</ul></details>` : ""}
       ${thumbFailed.length ? `<details style="font-size:12px;color:#b45309;margin-bottom:10px;"><summary>${thumbFailed.length} downloaded image${thumbFailed.length === 1 ? " has" : "s have"} no thumbnail yet — the full image shows instead (Blanks → Repair photo thumbnails)</summary><ul style="margin:6px 0 0 18px;">${thumbFailed.map(f => `<li>${escapeHtml(f)}</li>`).join("")}</ul></details>` : ""}
+      ${raised.length ? `<div class="vb-raised" style="font-size:12px;color:#555;margin-bottom:10px;">${escapeHtml(raisedText_(raised))}</div>` : ""}
       ${belowTarget.length ? `<div class="vb-below-target" style="font-size:12px;color:#b03a2e;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:8px 10px;margin-bottom:10px;">📉 With the new blank costs, ${belowTarget.length} product${belowTarget.length === 1 ? " is" : "s are"} below your price targets:<ul style="margin:4px 0 0 18px;">${belowTarget.map(p => `<li><a href="#catalog/orgs/${encodeURIComponent(p.orgId)}/products/${encodeURIComponent(p.productId)}/edit">${escapeHtml(p.name)}</a> — ${escapeHtml(p.problems.join("; "))}</li>`).join("")}</ul></div>` : ""}
       <div style="display:flex;gap:8px;justify-content:flex-end;"><button type="button" id="vbDone" class="admin-btn">Done</button></div>`;
     body.querySelector("#vbDone").onclick = close;
@@ -31611,7 +31655,7 @@ async function showCsvImportModal_(cfg){
     return key && color ? key + "|" + color : key;
   };
   const sendAll = async (rows, indexes, extra, onProgress) => {
-    const total = { results: [], created: 0, updated: 0, skipped: 0, linked: 0, belowMap: [] }, seen = [];
+    const total = { results: [], created: 0, updated: 0, skipped: 0, linked: 0, belowMap: [], raised: [] }, seen = [];
     let took = BATCH;   // how many the last request did
     for (let i = 0; i < rows.length;) {
       let part = rows.slice(i, i + BATCH);
@@ -31622,6 +31666,7 @@ async function showCsvImportModal_(cfg){
       r.results.forEach((x, j) => { if (indexes && !cfg.prepare) x.row = indexes[i + j] + 2; total.results.push(x); });
       for (const k of ["created", "updated", "skipped", "linked"]) total[k] += Number(r[k]) || 0;
       if (r.belowMap) total.belowMap.push(...r.belowMap);
+      if (r.raised) total.raised.push(...r.raised);
       // `left`: rows the server had no room for in this request (orders); they start the next one.
       if (Number(r.left) > 0 && Number(r.left) < part.length) part = part.slice(0, part.length - Number(r.left));
       part.forEach(row => { const k = keyOf(row); if (k) seen.push(k); });
@@ -31760,7 +31805,7 @@ function showBlankCsvImportModal_(file, onDone){
     },
     detail: (r) => [r.sizes && r.sizes.length ? `Sizes ${escapeHtml(csvSizeSummary_(r.sizes))}` : "", r.colors && r.colors.length ? `${r.colors.length} color${r.colors.length === 1 ? "" : "s"}` : `<span style="color:#92400e;">no colors</span>`,
       r.needle ? `Needle: ${escapeHtml(r.needle)}` : ""].filter(Boolean).join(" · "),
-    done: (r) => `Blanks imported: ${r.created} new, ${r.updated} updated${r.skipped ? `, ${r.skipped} skipped` : ""}.`,
+    done: (r) => `Blanks imported: ${r.created} new, ${r.updated} updated${r.skipped ? `, ${r.skipped} skipped` : ""}.` + (raisedText_(r.raised) ? " " + raisedText_(r.raised) : ""),
   });
 }
 

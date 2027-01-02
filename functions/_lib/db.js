@@ -6553,6 +6553,7 @@ function parseBlank_(row, sizeRows, colorRows, needleTypeNames) {
     // stock, history and reports are unchanged. "" = in use.
     archivedAt:  row.archivedAt  || "",
     standsInForIds: generalIds_(row),   // migrations/0135 — the general blanks it fills
+    pricesFromStandIns: !!Number(row.pricesFromStandIns),   // migrations/0160 — its prices stay at or above its stand-ins'
     createdAt:   row.createdAt   || "",
     updatedAt:   row.updatedAt   || "",
     colors,
@@ -6655,8 +6656,14 @@ function cleanWeightOz_(v) {
   return Number.isFinite(n) && n >= 0 && n <= 1000 ? Math.round(n * 100) / 100 : null;
 }
 
+// A blank has each color once.
+function blankColorTwice_(colors) {
+  const names = colors.map(c => String(c.color || "").slice(0, 80)), twice = names.find((c, i) => names.indexOf(c) !== i);
+  if (twice !== undefined) throw pricingError_(`Two of the colors are ${twice ? `both called “${twice}”` : "without a name"}. Give each its own name, or remove one.`);
+}
 async function writeBlankColors_(db, id, colors, mode, opts = {}) {
   const now = new Date().toISOString();
+  blankColorTwice_(colors);
   // Old stock for diffing (update) / nothing (create).
   const { results: oldRows } = mode === "update"
     ? await db.prepare("SELECT * FROM blank_sizes WHERE blankId=?").bind(Number(id)).all()
@@ -7280,6 +7287,8 @@ export async function applyVendorBlanks(db, products, selections, opts = {}) {
   write(history, `INSERT INTO blank_vendor_prices (blankId, color, size, priceCents, previousCents, enteredAt, actor, note) SELECT ${[0, 1, 2, 3, 4, 5, 6, 7].map(col).join(", ")} FROM json_each(?) j ORDER BY j.key`);
   const saved = await db.batch([...stmts, ...later]);
   for (const m of made) m.res.blankId = Number(saved[m.at].results[0].id);
+  const raised = await raiseGeneralPrices_(db, results.filter(r => !r.created).map(r => r.blankId), { actor });
+  if (opts.raised) opts.raised.push(...raised);
   return results;
 }
 // The vendor list's spelling of these names, as ensureVendor gives it: the ones it doesn't have are added.
@@ -7911,6 +7920,8 @@ export async function createBlank(db, fields, sizes, opts = {}) {
   const now = new Date().toISOString();
   const colors = normalizeBlankColors_(fields, sizes);
   const legacyColor = String((fields.color != null ? fields.color : (colors[0] && colors[0].color)) || "").slice(0, 80);
+  const plan = await standInPlanOrThrow_(db, 0, fields);
+  blankColorTwice_(colors);
   const result = await db.prepare(
     `INSERT INTO blanks (name, productType, vendor, brand, sku, color, notes, createdAt, updatedAt)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -7925,12 +7936,14 @@ export async function createBlank(db, fields, sizes, opts = {}) {
     now, now
   ).run();
   const id = Number(result.meta.last_row_id);
-  await setBlankStandsIn_(db, id, fields);
   await setBlankNeedleType_(db, id, fields);
   await setBlankForTesting_(db, id, fields);
   await setBlankContent_(db, id, fields);
   const priceChanges = await writeBlankColors_(db, id, colors, "create", opts);
-  return { id, createdAt: now, priceChanges };
+  const notPaired = await setBlankStandIns_(db, id, fields, plan);
+  // (a new blank that is in no pair can't change another's prices)
+  const paired = [fields.standsInForIds, fields.standInIds].some(v => Array.isArray(v) && v.length);
+  return { id, createdAt: now, priceChanges, notPaired, raised: paired ? await raiseGeneralPrices_(db, [id], opts) : [] };
 }
 
 export async function updateBlank(db, id, fields, sizes, opts = {}) {
@@ -7939,7 +7952,8 @@ export async function updateBlank(db, id, fields, sizes, opts = {}) {
   const colors = normalizeBlankColors_(fields, sizes);
   const legacyColor = String((fields.color != null ? fields.color : (colors[0] && colors[0].color)) || "").slice(0, 80);
   // A save that may not change stock or cost (opts.keepStock), or a count typed against stock that has changed, is
-  // refused before anything is written.
+  // refused before anything is written. So are pairs that can't be.
+  const plan = await standInPlanOrThrow_(db, Number(id), fields);
   if (hasColors) await writeBlankColors_(db, Number(id), colors, "update", { ...opts, checkOnly: true });
   await db.prepare(
     `UPDATE blanks SET name=?, productType=?, vendor=?, brand=?, sku=?, color=?, notes=?, updatedAt=? WHERE id=?`
@@ -7953,20 +7967,24 @@ export async function updateBlank(db, id, fields, sizes, opts = {}) {
     String(fields.notes       || "").slice(0, 500),
     now, Number(id)
   ).run();
-  await setBlankStandsIn_(db, Number(id), fields);
   await setBlankNeedleType_(db, Number(id), fields);
   await setBlankForTesting_(db, Number(id), fields);
   await setBlankContent_(db, Number(id), fields);
   // Stock movements carry the blank's name (for History, receipts and reports): a rename renames them too.
   const name = await blankName_(db, Number(id));
   if (name) await db.prepare("UPDATE inventory_movements SET blankName=? WHERE blankId=? AND blankName <> ?").bind(name, Number(id), name).run();
-  return hasColors ? await writeBlankColors_(db, Number(id), colors, "update", opts) : [];
+  const priceChanges = hasColors ? await writeBlankColors_(db, Number(id), colors, "update", opts) : [];
+  opts.notPaired = await setBlankStandIns_(db, Number(id), fields, plan);
+  // Always, not only when a price changed: a size, a color, a stand-in or the box itself may have, and a save pressed
+  // again after an answer that got lost changes nothing but still has this to do. opts.raised: what it raised.
+  await raiseGeneralPrices_(db, [id], opts);
+  return priceChanges;
 }
 
 // Adds colors / sizes a blank doesn't have yet, with nothing in stock and no cost — so an invoice line for
 // a color or size not on file (Import from PDF → Receive order) can be received instead of left out.
 // Existing colors and sizes are untouched. `list` = [{color, size}]; returns how many sizes were added.
-export async function addBlankSizes(db, blankId, list) {
+export async function addBlankSizes(db, blankId, list, opts = {}) {
   const now = new Date().toISOString(), id = Number(blankId);
   const want = [];
   for (const x of (Array.isArray(list) ? list : []).slice(0, 100)) {
@@ -7983,39 +8001,147 @@ export async function addBlankSizes(db, blankId, list) {
   }
   for (const w of want) stmts.push(db.prepare("INSERT OR IGNORE INTO blank_sizes (blankId, color, size, purchasePriceCents, quantity) VALUES (?, ?, ?, 0, 0)").bind(id, w.color, w.size));
   const res = await db.batch(stmts);
+  await raiseGeneralPrices_(db, [id], opts);
   // One row each (INSERT OR IGNORE): counted by tookRow_, because D1's meta.changes also counts the list-cache trigger's row.
   return res.slice(-want.length).reduce((n, r) => n + (tookRow_(r) ? 1 : 0), 0);
 }
 
 
-// Which general blanks this one stands in for (migrations/0135). Written only when the caller sends the list. One
-// level only: a general one must not itself be a stand-in, and a blank that has stand-ins can't become one.
-const wantedGenerals_ = (v) => [...new Set((Array.isArray(v) ? v : []).map(Number).filter(Boolean))];
-export async function blankStandsInProblem_(db, id, standsInForIds) {
-  const to = wantedGenerals_(standsInForIds);
-  if (!to.length) return "";
-  if (!(await hasStandInColumns_(db))) return "Stand-in blanks need the latest database update.";
-  if (to.includes(Number(id))) return "A blank can't stand in for itself.";
-  for (const g of to) {
-    const general = await db.prepare("SELECT (SELECT COUNT(*) FROM blank_stand_ins WHERE blankId = blanks.id) AS stands FROM blanks WHERE id = ?").bind(g).first();
-    if (!general) return "That blank wasn't found.";
-    if (Number(general.stands)) return "That blank stands in for another one — choose the general blank instead.";
+// The pairs (blank_stand_ins, migrations/0135), set from either side: `standsInForIds` are the general blanks this one
+// fills, `standInIds` the garments that fill this one. Each is written only when the caller sends it. One level only: a
+// general one must not itself be a stand-in, and a blank that has stand-ins can't become one.
+// `shownStandsInForIds` / `shownStandInIds`: the list the form was opened with. Only what was ticked or unticked since is
+// then changed, so a pair made from the other blank's side meanwhile stays. Without it the list sent is the whole list.
+const idList_ = (v) => [...new Set((Array.isArray(v) ? v : []).map(Number).filter(Boolean))];
+// { problem, sides: [{ mine, other (the columns), add, remove }] } for a save of blank `id` (0: a new one).
+async function standInPlan_(db, id, fields) {
+  const none = { problem: "", sides: [] }, f = fields || {};
+  if (f.standsInForIds === undefined && f.standInIds === undefined) return none;
+  const wantG = idList_(f.standsInForIds), wantS = idList_(f.standInIds);
+  if (!(await hasStandInColumns_(db))) return wantG.length || wantS.length ? { ...none, problem: "Stand-in blanks need the latest database update." } : none;
+  const me = Number(id) || 0, no = (problem) => ({ ...none, problem });
+  const { results: now } = me ? await db.prepare("SELECT blankId, generalBlankId FROM blank_stand_ins WHERE blankId = ?1 UNION SELECT blankId, generalBlankId FROM blank_stand_ins WHERE generalBlankId = ?1").bind(me).all() : { results: [] };
+  const side = (mine, other, want, sent, shown) => {
+    const has = now.filter(r => Number(r[mine]) === me).map(r => Number(r[other])), base = Array.isArray(shown) ? idList_(shown) : has;
+    const add = sent ? want.filter(x => !has.includes(x) && (!Array.isArray(shown) || !base.includes(x))) : [], remove = sent ? has.filter(x => base.includes(x) && !want.includes(x)) : [];
+    return { mine, other, add, remove, after: has.filter(x => !remove.includes(x)).concat(add) };
+  };
+  const g = side("blankId", "generalBlankId", wantG, f.standsInForIds !== undefined, f.shownStandsInForIds);
+  const s = side("generalBlankId", "blankId", wantS, f.standInIds !== undefined, f.shownStandInIds);
+  if (g.add.includes(me) || s.add.includes(me)) return no("A blank can't stand in for itself.");
+  if (g.after.length && s.after.length && (g.add.length || s.add.length)) return no(s.add.length ? "This blank stands in for another one, so others can't stand in for it." : "Other blanks stand in for this one, so it can't stand in for another.");
+  const added = g.add.concat(s.add);
+  if (added.length) {
+    const { results } = await db.prepare(`SELECT b.id, b.name, EXISTS (SELECT 1 FROM blank_stand_ins x WHERE x.blankId = b.id) AS stands, EXISTS (SELECT 1 FROM blank_stand_ins x WHERE x.generalBlankId = b.id) AS general
+      FROM blanks b WHERE b.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(added)).all();
+    const at = new Map(results.map(b => [Number(b.id), b]));
+    if (added.some(x => !at.has(x))) return no("That blank wasn't found.");
+    if (g.add.some(x => Number(at.get(x).stands))) return no("That blank stands in for another one — choose the general blank instead.");
+    const deep = s.add.map(x => at.get(x)).find(b => Number(b.general));
+    if (deep) return no(`Other blanks stand in for ${deep.name || "that blank"}, so it can't stand in for this one.`);
   }
-  if (id && await db.prepare("SELECT 1 AS x FROM blank_stand_ins WHERE generalBlankId = ? LIMIT 1").bind(Number(id)).first())
-    return "Other blanks stand in for this one, so it can't stand in for another.";
+  return { problem: "", sides: [g, s].filter(x => x.add.length || x.remove.length) };
+}
+// Why a save's stand-ins can't be saved, or "" — asked before anything is written.
+export async function blankStandsInProblem_(db, id, fields) {
+  return (await standInPlan_(db, id, fields)).problem;
+}
+// The pairs and the box "keep prices up with the stand-ins" (migrations/0160), each only when sent. `plan` is standInPlan_'s,
+// made before anything of the save was written; this comes after the colors and sizes, so a save refused on those leaves no
+// pair behind. Returns what to say when another save paired one of them (or deleted it) in between, else "".
+async function setBlankStandIns_(db, id, fields, plan) {
+  const me = Number(id), stmts = [], added = [];
+  for (const x of plan.sides) if (x.remove.length) stmts.push(db.prepare(`DELETE FROM blank_stand_ins WHERE ${x.mine} = ? AND ${x.other} IN (SELECT value FROM json_each(?))`).bind(me, JSON.stringify(x.remove)));
+  // One level only, checked again as it is written: another save may have paired one of them a moment ago.
+  for (const x of plan.sides) if (x.add.length) added.push([x, stmts.push(db.prepare(`INSERT OR IGNORE INTO blank_stand_ins (${x.mine}, ${x.other}) SELECT ?1, b.id FROM blanks b WHERE b.id IN (SELECT value FROM json_each(?2)) AND b.id <> ?1
+      AND EXISTS (SELECT 1 FROM blanks m WHERE m.id = ?1)
+      AND NOT EXISTS (SELECT 1 FROM blank_stand_ins p WHERE p.${x.other} = ?1) AND NOT EXISTS (SELECT 1 FROM blank_stand_ins p WHERE p.${x.mine} = b.id) RETURNING ${x.other} AS id`).bind(me, JSON.stringify(x.add))) - 1]);
+  const res = stmts.length ? await db.batch(stmts) : [];
+  if (fields && fields.pricesFromStandIns !== undefined) await db.prepare("UPDATE blanks SET pricesFromStandIns=? WHERE id=?").bind(fields.pricesFromStandIns ? 1 : 0, me).run()
+    .catch((e) => { if (!/no such column/i.test(String(e && e.message))) throw e; });
+  const short = added.filter(([x, i]) => (res[i].results || []).length < x.add.length).map(([x]) => x);   // (one on file already is no matter)
+  for (const x of short) if (Number((await db.prepare(`SELECT COUNT(*) AS n FROM blank_stand_ins WHERE ${x.mine} = ? AND ${x.other} IN (SELECT value FROM json_each(?))`).bind(me, JSON.stringify(x.add)).first()).n) < x.add.length) return "Saved, but not every stand-in was: one of those blanks was paired or deleted at the same moment. Open the blank again to check them.";
   return "";
 }
-async function setBlankStandsIn_(db, id, fields) {
-  if (!fields || fields.standsInForIds === undefined) return;
-  const to = wantedGenerals_(fields.standsInForIds);
-  if (!to.length && !(await hasStandInColumns_(db))) return;
-  const problem = await blankStandsInProblem_(db, id, to);
-  if (problem) throw pricingError_(problem);
-  await db.batch([
-    db.prepare("DELETE FROM blank_stand_ins WHERE blankId = ?").bind(Number(id)),
-    ...to.map(g => db.prepare("INSERT INTO blank_stand_ins (blankId, generalBlankId) VALUES (?, ?)").bind(Number(id), g)),
-  ]);
+const standInPlanOrThrow_ = async (db, id, fields) => { const plan = await standInPlan_(db, id, fields); if (plan.problem) throw pricingError_(plan.problem); return plan; };
+
+// ---- A general blank's prices kept up with its stand-ins (migrations/0160) ----
+// A general blank with the box ticked never has a price below a garment in use that stands in for it: for each of its own
+// color + size rows, the highest price among the stand-ins that fill it (standInSizes_, the match the order pages use), be
+// it one stand-in or all of them. A price here is what products are costed on: the vendor price, else the average cost of
+// what's on hand. MAP is kept up the same way, and so is the weight, so shipping is worked out for the heaviest garment that may be sent.
+// They only go up: a stand-in getting cheaper, or not standing in any more,
+// lowers nothing, and a higher price entered on the general blank stays. What is raised is the general blank's vendor price
+// (never an average cost), with a line in its price history. Orders, quotes and products keep the prices they have.
+//
+// Called after everything that may change a blank's prices, sizes, colors or pairs, with the blanks it was about (as
+// stand-ins or as general ones). Reads only the pairs of those and the sizes of the general blanks with the box ticked and
+// their stand-ins: one small query when there are none. Two at the same moment end right, since each only raises.
+// Returns [{ blankId, name, changes: [{ color, size, from, to }] (cents), maps, weights: how many of those }], and adds them
+// to opts.raised when given, for the caller's audit log.
+async function raiseGeneralPrices_(db, blankIds, { actor = "", raised: into = null } = {}) {
+  const raised = new Map();
+  let ids = idList_(blankIds);
+  // Pairs are one level deep, but should one be a stand-in itself, what it fills is looked at next. Each round only raises
+  // to a price that is already there, so this ends, loops included; the count is a stop all the same.
+  for (let round = 0; ids.length && round < 20; round++) {
+    let generals;
+    try {
+      ({ results: generals } = await db.prepare(`${round ? "" : "SELECT b.id, b.name FROM json_each(?1) k CROSS JOIN blanks b ON b.id = k.value WHERE b.pricesFromStandIns = 1 UNION "}
+        SELECT b.id, b.name FROM json_each(?1) k CROSS JOIN blank_stand_ins s ON s.blankId = k.value CROSS JOIN blanks b ON b.id = s.generalBlankId WHERE b.pricesFromStandIns = 1`).bind(JSON.stringify(ids)).all());
+    } catch (e) { if (/no such (table|column)/i.test(String(e && e.message))) return []; throw e; }   // before the migration
+    ids = [];
+    if (!generals.length) break;
+    const list = JSON.stringify(generals.map(g => Number(g.id)));
+    const [{ results: pairs }, { results: sizes }] = await db.batch([
+      db.prepare("SELECT s.blankId AS id, s.generalBlankId FROM json_each(?) k CROSS JOIN blank_stand_ins s ON s.generalBlankId = k.value CROSS JOIN blanks b ON b.id = s.blankId WHERE b.archivedAt IS NULL").bind(list),
+      db.prepare(`SELECT z.blankId, z.color, z.size, z.vendorPriceCents, z.purchasePriceCents, z.mapPriceCents, z.weightOz FROM blank_sizes z WHERE z.blankId IN (SELECT value FROM json_each(?1)
+        UNION SELECT s.blankId FROM json_each(?1) k CROSS JOIN blank_stand_ins s ON s.generalBlankId = k.value CROSS JOIN blanks b ON b.id = s.blankId WHERE b.archivedAt IS NULL)`).bind(list),
+    ]);
+    const sizesOf = sizesByBlank_(sizes), priceOf = (z) => z.vendorPriceCents != null ? Number(z.vendorPriceCents) : Number(z.purchasePriceCents) || 0, mapOf = (z) => Number(z.mapPriceCents) || 0, weightOf = (z) => Number(z.weightOz) || 0;
+    const up = [];   // [blankId, color, size, price, MAP, weight] — 0: that one stays
+    for (const g of generals) {
+      const standIns = pairs.filter(p => Number(p.generalBlankId) === Number(g.id));
+      const changes = [];
+      let maps = 0, weights = 0;
+      for (const z of standIns.length ? sizesOf.get(Number(g.id)) || [] : []) {
+        const fills = standIns.flatMap(b => standInSizes_(sizesOf, b, z.color, z.size));
+        const most = (of) => fills.reduce((n, x) => Math.max(n, of(x)), 0), price = most(priceOf), map = most(mapOf), weight = most(weightOf);
+        const more = price > priceOf(z), moreMap = map > mapOf(z), heavier = weight > weightOf(z);
+        if (!more && !moreMap && !heavier) continue;
+        up.push([Number(g.id), z.color || "", z.size || "", more ? price : 0, moreMap ? map : 0, heavier ? weight : 0]);
+        if (more) changes.push({ color: z.color || "", size: z.size || "", from: z.vendorPriceCents == null ? null : Number(z.vendorPriceCents), to: price });
+        if (moreMap) maps++;
+        if (heavier) weights++;
+      }
+      if (!changes.length && !maps && !weights) continue;
+      const was = raised.get(Number(g.id)) || raised.set(Number(g.id), { blankId: Number(g.id), name: g.name || "", changes: [], maps: 0, weights: 0 }).get(Number(g.id));
+      was.changes.push(...changes); was.maps += maps; was.weights += weights;
+      ids.push(Number(g.id));
+    }
+    const now = new Date().toISOString(), col = (n) => `json_extract(j.value, '$[${n}]')`, stmts = [];
+    const at = `z.blankId = ${col(0)} AND z.color = ${col(1)} AND z.size = ${col(2)}`, below = "COALESCE(z.vendorPriceCents, z.purchasePriceCents)";
+    for (let i = 0; i < up.length; i += 4000) {   // (a bound value has a size limit)
+      const rows = JSON.stringify(up.slice(i, i + 4000));
+      // Each compares again with the row as it is now: never down, whatever was saved since it was read. A size that had no
+      // vendor price was priced at its average cost: that goes in first, so its products are seen to be priced on less.
+      stmts.push(db.prepare(`INSERT INTO blank_vendor_prices (blankId, color, size, priceCents, previousCents, enteredAt, actor, note)
+          SELECT z.blankId, z.color, z.size, z.purchasePriceCents, NULL, ?, '', 'Average cost, its price until then' FROM json_each(?) j CROSS JOIN blank_sizes z ON ${at} WHERE z.vendorPriceCents IS NULL AND z.purchasePriceCents > 0 AND ${col(3)} > ${below} ORDER BY j.key`).bind(now, rows),
+        db.prepare(`INSERT INTO blank_vendor_prices (blankId, color, size, priceCents, previousCents, enteredAt, actor, note)
+          SELECT z.blankId, z.color, z.size, ${col(3)}, z.vendorPriceCents, ?, ?, 'Raised to its stand-ins'' price' FROM json_each(?) j CROSS JOIN blank_sizes z ON ${at} WHERE ${col(3)} > ${below} ORDER BY j.key`).bind(now, String(actor || "").slice(0, 120), rows),
+        db.prepare(`UPDATE blank_sizes AS z SET vendorPriceCents = ${col(3)}, vendorPriceAt = ? FROM json_each(?) j WHERE ${at} AND ${col(3)} > ${below}`).bind(now, rows),
+        db.prepare(`UPDATE blank_sizes AS z SET mapPriceCents = ${col(4)} FROM json_each(?) j WHERE ${at} AND ${col(4)} > COALESCE(z.mapPriceCents, 0)`).bind(rows),
+        db.prepare(`UPDATE blank_sizes AS z SET weightOz = ${col(5)} FROM json_each(?) j WHERE ${at} AND ${col(5)} > COALESCE(z.weightOz, 0)`).bind(rows));
+    }
+    if (stmts.length) await db.batch(stmts);
+  }
+  if (into) into.push(...raised.values());
+  return [...raised.values()];
 }
+// The same after stock moved (a receipt, a void, a cost worked out again): the average cost is the price of a size with no
+// vendor price. The stock is in the books by then, so a failure here is logged and must not pass for the move having failed;
+// the next change to either blank puts it right.
+const raiseAfterStock_ = (db, blankIds, opts) => raiseGeneralPrices_(db, blankIds, opts).catch((e) => { console.error("Keeping a general blank's prices up with its stand-ins failed:", e); return []; });
 
 // For testing / shop use (migrations/0060). Written only when the caller sends it, like the needle type.
 async function setBlankForTesting_(db, id, fields) {
@@ -8042,11 +8168,12 @@ async function setBlankNeedleType_(db, id, fields) {
 
 // Archives (retires) a blank, or brings it back (migrations/0104). Nothing else about it changes: its stock, links,
 // movements and reports stay as they are. Returns the new archivedAt ("" = in use), or null when there's no such blank.
-export async function setBlankArchived(db, id, archived) {
+export async function setBlankArchived(db, id, archived, opts = {}) {
   const at = archived ? new Date().toISOString() : null;
   const r = await db.prepare(archived ? "UPDATE blanks SET archivedAt = COALESCE(archivedAt, ?) WHERE id = ?" : "UPDATE blanks SET archivedAt = ? WHERE id = ?")
     .bind(at, Number(id)).run();
   if (!r.meta || !r.meta.changes) return null;
+  if (!archived) await raiseGeneralPrices_(db, [id], opts);   // an archived stand-in didn't count (migrations/0160)
   const row = await db.prepare("SELECT archivedAt FROM blanks WHERE id = ?").bind(Number(id)).first();
   return row ? (row.archivedAt || "") : null;
 }
@@ -8107,7 +8234,7 @@ export async function deleteBlank(db, id) {
 // re-pointed to the target (keeping color + size), its color catalog + links move over, and the
 // target's stock/cost is recomputed from the combined history per (color, size) — so costs stay
 // correct even when a color name appears on both. Sources are then deleted. Audited by the caller.
-export async function mergeBlanks(db, { targetId, sourceIds }) {
+export async function mergeBlanks(db, { targetId, sourceIds }, opts = {}) {
   const target = Number(targetId);
   const sources = [...new Set((sourceIds || []).map(Number))].filter(id => id && id !== target);
   if (!target || !sources.length) return { merged: 0, targetId: target };
@@ -8145,6 +8272,9 @@ export async function mergeBlanks(db, { targetId, sourceIds }) {
         SELECT s.blankId, COALESCE(t.generalBlankId, ?1) FROM blank_stand_ins s LEFT JOIN blank_stand_ins t ON t.blankId = ?1
         WHERE s.generalBlankId = ?2 AND s.blankId <> COALESCE(t.generalBlankId, ?1)`).bind(target, src).run();
       await db.prepare("DELETE FROM blank_stand_ins WHERE blankId = ?1 OR generalBlankId = ?1").bind(src).run();
+      // …and so does the box that keeps prices up with them (migrations/0160).
+      await db.prepare(`UPDATE blanks SET pricesFromStandIns = 1 WHERE id = ?1 AND EXISTS (SELECT 1 FROM blanks WHERE id = ?2 AND pricesFromStandIns = 1)
+        AND EXISTS (SELECT 1 FROM blank_stand_ins WHERE generalBlankId = ?1)`).bind(target, src).run().catch(e => { if (!/no such column/i.test(String(e && e.message))) throw e; });
     }
     // Reorder points (migrations/0074) move to the target's same color + size — the larger one wins.
     await db.prepare(`INSERT INTO blank_sizes (blankId, color, size, purchasePriceCents, quantity, reorderPoint)
@@ -8159,6 +8289,7 @@ export async function mergeBlanks(db, { targetId, sourceIds }) {
   }
   const { results: keys } = await db.prepare("SELECT DISTINCT color, size FROM inventory_movements WHERE blankId=? AND voidedAt IS NULL").bind(target).all();
   for (const k of keys) await recomputeBlankSizeFromHistory_(db, target, k.color || "", k.size);
+  await raiseGeneralPrices_(db, [target], opts);
   await settleBoxesOf_(db, { unsettled: true });   // a box that named what no order line was for may be for one now
   return { merged: sources.length, targetId: target };
 }
@@ -9904,7 +10035,7 @@ export async function receiveBlanksOnce(db, { blankId, lines, note, requestKey =
 // transaction): all of it is saved or none of it, in the same few queries however many blanks and sizes.
 // groups: [{ blankId, lines, note, requestKey }]; the rest as writeReceipt_. Answers { groups: [{ ids, written }], written,
 // expenseId, drawId, refused }.
-export async function receiveBlankOrderOnce(db, { groups, vendor, vendorRef, receivedAt, vendorChargedTax, accountId, paidPersonally, receiptKey, receiptName, receiptGroup, ...rest }) {
+export async function receiveBlankOrderOnce(db, { groups, vendor, vendorRef, receivedAt, vendorChargedTax, accountId, paidPersonally, receiptKey, receiptName, receiptGroup, raises, ...rest }) {
   const { results } = await db.prepare("SELECT id, name, brand, color FROM blanks WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(groups.map(g => Number(g.blankId)))).all();
   const blanks = new Map(results.map(b => [Number(b.id), b])), stock = [];
   groups.forEach((g, i) => (g.lines || []).forEach((l, n) => {
@@ -9929,6 +10060,7 @@ export async function receiveBlankOrderOnce(db, { groups, vendor, vendorRef, rec
   const r = await writeReceipt_(db, "inventory_movements", stock, { vendor, vendorRef, receiptGroup, keyed: !!receiptGroup && groups.some(g => g.requestKey), ...rest,   // (an order without blanks says so itself)
    
     says: { vendor, vendorRef, receivedAt, vendorChargedTax: !!vendorChargedTax, accountId, paidPersonally, receiptName } });
+  if (stock.length && !rest.onlyLook) await raiseAfterStock_(db, groups.map(g => g.blankId), raises);   // raises: { actor, raised }
   return { ...r, groups: groups.map((g, i) => { const mine = r.rows.filter(x => x.group === i); return { ids: mine.map(x => x.id), written: mine.filter(x => x.isNew).length }; }) };
 }
 
@@ -11393,7 +11525,7 @@ async function recomputeBlankSizeFromHistory_(db, blankId, color, size) {
 // Re-works every size's average cost from its stock history (the same algorithm as above) and stores
 // it where it differs — for a stored figure that drifted (one typed into the old blank form). The
 // on-hand count is left alone. Returns [{color, size, from, to}] in dollars.
-export async function recomputeBlankAverageCosts(db, blankId) {
+export async function recomputeBlankAverageCosts(db, blankId, opts = {}) {
   const id = Number(blankId);
   const [{ results: sizes }, { results: moves }] = await Promise.all([
     db.prepare("SELECT color, size, purchasePriceCents FROM blank_sizes WHERE blankId=?").bind(id).all(),
@@ -11419,6 +11551,7 @@ export async function recomputeBlankAverageCosts(db, blankId) {
     stmts.push(db.prepare("UPDATE blank_sizes SET purchasePriceCents=? WHERE blankId=? AND color=? AND size=?").bind(st.avg, id, r.color || "", r.size));
   }
   if (stmts.length) await db.batch(stmts);
+  await raiseAfterStock_(db, [id], opts);
   return changed;
 }
 
@@ -11449,7 +11582,7 @@ export async function getInventoryMovementById(db, id) {
 // Only the size's stock and average cost follow: orders already made keep the cost they were made with.
 // One batch: the void is guarded on the size's entries being as read, and the rest follows only from it; when they
 // changed in between it is worked out again. The row returned also has stockDelta (what stock changed by).
-export async function voidInventoryMovement(db, id, reason) {
+export async function voidInventoryMovement(db, id, reason, opts = {}) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const row = await db.prepare("SELECT * FROM inventory_movements WHERE id=?").bind(Number(id)).first();
     if (!row || row.voidedAt || !["purchase", "adjust", "writeoff"].includes(row.kind)) return null;
@@ -11460,7 +11593,7 @@ export async function voidInventoryMovement(db, id, reason) {
       db.prepare(`UPDATE inventory_movements SET voidedAt=?, voidReason=? WHERE id=? AND voidedAt IS NULL AND ${g.sql}`).bind(new Date().toISOString(), String(reason || "").slice(0, 300), Number(id), ...g.binds),
       blankSizeFollows_(db, row, plan.left),
     ]);
-    if (tookRow_(res[0])) return { ...row, stockDelta: -Number(row.qtyDelta) };
+    if (tookRow_(res[0])) { await raiseAfterStock_(db, [row.blankId], opts); return { ...row, stockDelta: -Number(row.qtyDelta) }; }
   }
   throw pricingError_("This blank's stock changed at the same moment. Try again.");
 }
@@ -11531,7 +11664,7 @@ export async function getInventoryRestoreBlocker(db, row) {
 // cost after it, so this is the same recompute a void does). Returns the entry (as it was while
 // voided) for the caller to audit, or null if it can't be restored (see getInventoryRestoreBlocker).
 // Orders already made keep their cost. In one batch, guarded like the void.
-export async function restoreInventoryMovement(db, id) {
+export async function restoreInventoryMovement(db, id, opts = {}) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const row = await db.prepare("SELECT * FROM inventory_movements WHERE id=?").bind(Number(id)).first();
     if (!row || row.voidedAt === null) return null;   // someone else restored it first
@@ -11542,7 +11675,7 @@ export async function restoreInventoryMovement(db, id) {
       db.prepare(`UPDATE inventory_movements SET voidedAt=NULL, voidReason='' WHERE id=? AND voidedAt IS NOT NULL AND ${g.sql}`).bind(Number(id), ...g.binds),
       blankSizeFollows_(db, row, left),
     ]);
-    if (tookRow_(res[0])) return { ...row, stockDelta: Number(row.qtyDelta) };
+    if (tookRow_(res[0])) { await raiseAfterStock_(db, [row.blankId], opts); return { ...row, stockDelta: Number(row.qtyDelta) }; }
   }
   throw pricingError_("This blank's stock changed at the same moment. Try again.");
 }
@@ -13725,11 +13858,19 @@ function sizesByBlank_(sizes) {
   for (const z of sizes) { const id = Number(z.blankId); (of.get(id) || of.set(id, []).get(id)).push(z); }
   return of;
 }
-// The size rows of stand-in `b` that fill a general blank's color + size (sizesOf: sizesByBlank_).
+// The size rows of stand-in `b` that fill a general blank's color + size (sizesOf: sizesByBlank_, not changed after).
+// Each blank's rows are put by size and color once: a large blank is asked about for every size of the general one.
+const standInIndex_ = new WeakMap();
 function standInSizes_(sizesOf, b, color, size) {
-  const norm = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, "");
-  const same = (sizesOf.get(Number(b.id)) || []).filter(z => norm(z.size) === norm(size));
-  return same.length === 1 ? same : same.filter(z => norm(z.color) === norm(color));
+  const norm = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, ""), put = (m, k, z) => (m.get(k) || m.set(k, []).get(k)).push(z);
+  const of = standInIndex_.get(sizesOf) || standInIndex_.set(sizesOf, new Map()).get(sizesOf), id = Number(b.id);
+  let at = of.get(id);
+  if (!at) {
+    of.set(id, at = { size: new Map(), both: new Map() });
+    for (const z of sizesOf.get(id) || []) { const k = norm(z.size); put(at.size, k, z); put(at.both, k + "\u0001" + norm(z.color), z); }
+  }
+  const same = at.size.get(norm(size)) || [];
+  return same.length === 1 ? same : at.both.get(norm(size) + "\u0001" + norm(color)) || [];
 }
 // What the order optimizer (admin.js) works from: the waiting pieces whose product's blank has stand-ins, and every
 // garment that could fill them, in stock or not. `waiting` is [{general, now, started, qty, orders}] (keys blankId\u0001color\u0001size).
@@ -14654,8 +14795,8 @@ export async function importBlanksCsv(db, rawRows, opts = {}) {
 
   let left = 0;
   for (let i = 0; i < rows.length; i++) {
-    // A row takes up to 8 queries: the ones there's no room for in this request are handed back (`left`), and the page sends them next.
-    if (i && typeof db.queriesLeft === "function" && db.queriesLeft() < 14) { left = rows.length - i; break; }
+    // A row takes up to 8 queries, and keeping general blanks' prices up afterwards (and logging it) up to 7, 10 with the rest: the ones there's no room for in this request are handed back (`left`), and the page sends them next.
+    if (i && typeof db.queriesLeft === "function" && db.queriesLeft() < 18) { left = rows.length - i; break; }
     const r = rows[i];
     const style = (r.style || r.sku || r.blank_style || "").slice(0, 100);
     // An optional `color` column: the row prices just that color, so a style can take one row per color.
@@ -14766,7 +14907,8 @@ export async function importBlanksCsv(db, rawRows, opts = {}) {
     if (did.costKept) res.notes.push(`${did.costKept} size row${did.costKept === 1 ? " has" : "s have"} stock — the average cost is kept, not replaced`);
     updated++;
   }
-  return { dryRun, results: out, created, updated, skipped, newNeedleTypes, ...(left ? { left } : {}) };
+  const raised = dryRun ? [] : await raiseGeneralPrices_(db, out.filter(r => r.action === "update").map(r => r.id), { actor: opts.actor });
+  return { dryRun, results: out, created, updated, skipped, newNeedleTypes, ...(left ? { left } : {}), ...(raised.length ? { raised } : {}) };
 }
 
 // A shop's Products → Import CSV. Columns: sku (required — becomes the product id, lower-cased),
@@ -14796,11 +14938,12 @@ export async function importProductsCsv(db, orgId, rawRows, opts = {}) {
   let created = 0, updated = 0, skipped = 0, linked = 0;
   const ci = (list, want) => list.find(x => String(x).toLowerCase() === String(want).toLowerCase());
 
+  const touched = new Set();   // the blanks it may have given colors
   let left = 0;
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     // As importBlanksCsv: a row takes up to 8 queries and 2 for each location it adds, and the prices are checked after the last.
-    if (i && typeof db.queriesLeft === "function" && db.queriesLeft() < 22 + 2 * importList_(r.graphics_locations || r.locations, 200).filter(x => !locations.some(l => l.name.toLowerCase() === x.split(":")[0].trim().toLowerCase())).length) { left = rows.length - i; break; }
+    if (i && typeof db.queriesLeft === "function" && db.queriesLeft() < 29 + 2 * importList_(r.graphics_locations || r.locations, 200).filter(x => !locations.some(l => l.name.toLowerCase() === x.split(":")[0].trim().toLowerCase())).length) { left = rows.length - i; break; }
     const sku = r.sku || r.product_id || r.productid || r.id || "";
     const productId = sku.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
     const res = { row: rowOffset + i + 2, sku, productId, name: (r.name || "").slice(0, 200), action: "skip", problems: [], notes: [],
@@ -14944,6 +15087,7 @@ export async function importProductsCsv(db, orgId, rawRows, opts = {}) {
     if (blank.productType && blank.productType !== type) res.notes.push(`Blank "${style}" is filed as ${blank.productType}, this product as ${type}`);
     const wantColors = [...allColors]; for (const c of garmentColors) if (!ci(wantColors, c)) wantColors.push(c);
     const did = await ensureBlankColorSizes_(db, blank.id, wantColors, null, { dryRun });
+    touched.add(Number(blank.id));
     if (did.addedColors.length) res.notes.push(`Adds ${did.addedColors.length} color${did.addedColors.length === 1 ? "" : "s"} to the blank`);
     const productColors = garmentColors.length ? garmentColors : [""];
     const missing = [], linkRows = [];
@@ -14966,7 +15110,8 @@ export async function importProductsCsv(db, orgId, rawRows, opts = {}) {
     res.blank = { style, found: true, name: blank.name || "", links: n };
     if (missing.length) res.notes.push(`The blank has no cost for ${missing.join(", ")} — ${missing.length === 1 ? "that size isn't" : "those sizes aren't"} linked`);
   }
-  return { dryRun, results: out, created, updated, skipped, linked, newLocations, ...(left ? { left } : {}) };
+  const raised = dryRun ? [] : await raiseGeneralPrices_(db, [...touched], { actor: opts.actor });   // the colors added to blanks (migrations/0160)
+  return { dryRun, results: out, created, updated, skipped, linked, newLocations, ...(left ? { left } : {}), ...(raised.length ? { raised } : {}) };
 }
 
 // ---- Orders → Import orders (migrations/0087) ---------------------------------
@@ -23124,7 +23269,7 @@ export async function getFinishedGoodsMovements(db, orgId, productId) {
 // Voids a mistaken opening / make / adjust entry (sell and return rows come from orders and are
 // corrected there). Voiding a `make` also voids the blanks it used — they're back in blank stock.
 // Refused when it would leave fewer on hand than are set aside. Returns the row (pre-void) or throws.
-export async function voidFinishedGoodsMovement(db, id, reason) {
+export async function voidFinishedGoodsMovement(db, id, reason, opts = {}) {
   const row = await db.prepare("SELECT * FROM finished_goods_movements WHERE id=?").bind(Number(id)).first();
   if (!row || row.voidedAt) throw pricingError_("That entry isn't there or is already voided.");
   if (!["opening", "make", "adjust"].includes(row.kind)) throw pricingError_("Entries made by an order are corrected on the order.");
@@ -23147,6 +23292,7 @@ export async function voidFinishedGoodsMovement(db, id, reason) {
     if (bm) {
       await db.prepare("UPDATE inventory_movements SET voidedAt=?, voidReason=? WHERE id=?").bind(now, ("Finished stock entry voided: " + why).slice(0, 300), Number(bm.id)).run();
       await recomputeBlankSizeFromHistory_(db, bm.blankId, bm.color || "", bm.size);
+      await raiseAfterStock_(db, [bm.blankId], opts);
     }
   }
   if (row.kind === "make") {   // its transfers go back too (migrations/0081)

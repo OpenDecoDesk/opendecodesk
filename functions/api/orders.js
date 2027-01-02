@@ -1615,6 +1615,14 @@ async function handleOrdersPost_(context, listBefore = null) {
   // notice, but it is logged so a broken query doesn't go unseen.
   const belowForBlanks_ = async (blankIds) => belowFor_(await pricingBelowTargetForBlanks(env.DB, blankIds)
     .catch((e) => { console.error("Pricing check after a blank cost change failed:", e); return []; }));
+  // The general blanks whose prices or weights went up with their stand-ins' (migrations/0160, db.js raiseGeneralPrices_): each in the
+  // audit log, and for the page its name and how many sizes (no amounts: some roles don't see them).
+  const raisedGenerals_ = (list) => {
+    auditEach_((list || []).map(r => ({ orgId: null, orderId: null, action: "inventory.vendor_prices_changed",
+      detail: { blankId: r.blankId, changes: vendorPriceAudit_(r.changes), ...(r.maps ? { maps: r.maps } : {}), ...(r.weights ? { weights: r.weights } : {}), fromStandIns: true } })));
+    return (list || []).map(r => ({ blankId: r.blankId, name: r.name, sizes: r.changes.length, maps: r.maps, weights: r.weights }));
+  };
+  const raises_ = () => ({ actor: adminActor(request), raised: [] });   // for the db.js functions that may raise some
   // The order lists for a role without costs.view: each line's cost of goods and each payment's processor fee
   // (and their total) are left out. Prices, payments and postage stay: they are what the order screens work with.
   // Order money too (phase 12, owner 2026-11-28): what an order and its lines come to, its payments, discount, tax,
@@ -2033,7 +2041,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     const what = (vendor || String(fallbackName || "Blank order")).slice(0, 200) + (vendorRef ? ` #${vendorRef}` : "");
     const keys = [], parts = {};
     const receiptGroup = await receiptGroupFor_(requestKey), draws = !!plan.personalTotal && !paidPersonally;
-    const r = await receiveBlankOrderOnce(env.DB, { vendor, vendorRef, receivedAt: dayStamp_(date), vendorChargedTax: plan.vendorChargedTax,
+    const up = raises_();
+    const r = await receiveBlankOrderOnce(env.DB, { raises: up, vendor, vendorRef, receivedAt: dayStamp_(date), vendorChargedTax: plan.vendorChargedTax,
       accountId: paidPersonally ? null : accountId, paidPersonally, receiptKey: plan.receiptKey, receiptName: plan.receiptName, receiptGroup, keyed: !!requestKey, inDoubt, poNumber, onlyFirst: !again || plan.hasPickupFee, lineId, onlyLook: !!locked,
       groups: plan.groups.map((g, n) => ({ blankId: g.blankId, lines: g.lines, requestKey: requestKey ? `${requestKey}:${n}` : null,
         note: (g.ship ? `Received (landed cost incl. $${(g.ship / 100).toFixed(2)} shipping & other costs)` : "Received") + receiptPoNote(poNumber) })),
@@ -2041,6 +2050,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         businessUsePct: 100, receiptKey: plan.receiptKey || "", receiptName: plan.receiptName || "", placedInService: cat.deductionType === "depreciation" ? date : null,
         depMethod: cat.deductionType === "depreciation" ? "ask_cpa" : null, vendorChargedTax: true, accountId: paidPersonally ? null : accountId, paidPersonally } : null,
       draw: draws ? { date, amount: plan.personalTotal / 100, accountId, note: `Personal items — ${what}` } : null });
+    raisedGenerals_(up.raised);
     if (r.earlier) return { refused: await earlierReceive_(r.earlier) };
     if (locked && !r.already) return { refused: locked };
     // The confirmation for another delivery must never repeat an automatic flat-rate charge.
@@ -8291,7 +8301,7 @@ async function handleOrdersPost_(context, listBefore = null) {
         if (!dryRun) audit({ orgId: null, orderId: null, action: "blanks.imported",
           detail: { created: result.created, updated: result.updated, skipped: result.skipped,
             styles: result.results.filter(x => x.action !== "skip").map(x => x.style).slice(0, 200) } });
-        return jsonResponse({ status: "ok", ...result });
+        return jsonResponse({ status: "ok", ...result, raised: raisedGenerals_(result.raised) });
       }
       if (!body.org || !(await getOrgById(env.DB, body.org))) return jsonResponse({ status: "error", message: "That shop wasn't found." }, 404);
       // Graphics to offer at each new location must be this shop's own.
@@ -8300,7 +8310,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         const own = new Set((await listGraphics(env.DB, body.org)).map(g => g.id));
         if (graphicIds.some(id => !own.has(id))) return jsonResponse({ status: "error", message: "One of those graphics doesn't belong to this shop." }, 400);
       }
-      const result = await importProductsCsv(env.DB, body.org, rows, { ...batch, graphicIds });
+      const result = await importProductsCsv(env.DB, body.org, rows, { ...batch, graphicIds, actor: adminActor(request) });
+      result.raised = raisedGenerals_(result.raised);
       if (!dryRun) audit({ orgId: body.org, orderId: null, action: "products.imported",
         detail: { created: result.created, updated: result.updated, skipped: result.skipped, linked: result.linked,
           productIds: result.results.filter(x => x.action !== "skip").map(x => x.productId).slice(0, 200) } });
@@ -9376,8 +9387,8 @@ async function handleOrdersPost_(context, listBefore = null) {
     }
 
     // Stands in for (migrations/0134): checked before anything is written.
-    if ((body.action === "createBlank" || body.action === "updateBlank") && body.standsInForIds !== undefined) {
-      const problem = await blankStandsInProblem_(env.DB, body.action === "updateBlank" ? Number(body.id) : 0, body.standsInForIds);
+    if ((body.action === "createBlank" || body.action === "updateBlank") && (body.standsInForIds !== undefined || body.standInIds !== undefined)) {
+      const problem = await blankStandsInProblem_(env.DB, body.action === "updateBlank" ? Number(body.id) : 0, body);
       if (problem) return jsonResponse({ status: "error", message: problem }, 400);
     }
 
@@ -9393,7 +9404,8 @@ async function handleOrdersPost_(context, listBefore = null) {
         result = await createBlank(env.DB, body, Array.isArray(body.sizes) ? body.sizes : [], { actor: adminActor(request) });
       } finally { await giveBackWork(env.DB, took); }
       if (result.priceChanges.length) audit({ orgId: null, orderId: null, action: "inventory.vendor_prices_changed", detail: { blankId: result.id, changes: vendorPriceAudit_(result.priceChanges) } });
-      return jsonResponse({ status: "ok", id: result.id, createdAt: result.createdAt });
+      const raised = raisedGenerals_(result.raised);
+      return jsonResponse({ status: "ok", id: result.id, createdAt: result.createdAt, raised, ...(result.notPaired ? { notPaired: result.notPaired } : {}), ...(raised.length ? { belowTarget: await belowForBlanks_(raised.map(r => r.blankId)) } : {}) });
     }
 
     // Import from PDF → Receive order: an invoice line's color / size the blank doesn't have yet is added to it
@@ -9403,9 +9415,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!id || !(await env.DB.prepare("SELECT id FROM blanks WHERE id=?").bind(id).first())) return jsonResponse({ status: "error", message: "That blank wasn't found." }, 404);
       const list = Array.isArray(body.sizes) ? body.sizes : [];
       if (!list.length || list.length > 100) return jsonResponse({ status: "error", message: "Send 1 to 100 sizes." }, 400);
-      const added = await addBlankSizes(env.DB, id, list);
+      const up = raises_(), added = await addBlankSizes(env.DB, id, list, up), raised = raisedGenerals_(up.raised);
       if (added) audit({ orgId: null, orderId: null, action: "inventory.blank_sizes_added", detail: { blankId: id, sizes: list.slice(0, 100).map(x => ({ color: String(x && x.color || ""), size: String(x && x.size || "") })) } });
-      return jsonResponse({ status: "ok", added });
+      return jsonResponse({ status: "ok", added, raised });
     }
 
     if (body.action === "updateBlank") {
@@ -9416,16 +9428,17 @@ async function handleOrdersPost_(context, listBefore = null) {
       // Stock on hand and average cost are Full's (Count stock, Write off, Recompute): with Edit, a save that would
       // change them is refused (db.js writeBlankColors_ keepStock).
       let priceChanges;
-      const how = { actor: adminActor(request), keepStock: !can_("inventory.blanks", "full"), moved: [] };   // moved: the sizes whose stock this changed
+      const how = { actor: adminActor(request), keepStock: !can_("inventory.blanks", "full"), moved: [], raised: [] };   // moved: the sizes whose stock this changed; raised: the general blanks whose prices went up with it
       try { priceChanges = await updateBlank(env.DB, id, body, Array.isArray(body.sizes) ? body.sizes : null, how); }
       catch (e) { if (e && e.code === "forbidden") return forbidden_(e.message); if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
       if (before && !!Number(before.forTesting) !== !!body.forTesting) audit({ orgId: null, orderId: null, action: "inventory.blank_testing_changed", detail: { blankId: id, forTesting: !!body.forTesting } });
       if (priceChanges.length) audit({ orgId: null, orderId: null, action: "inventory.vendor_prices_changed", detail: { blankId: id, changes: vendorPriceAudit_(priceChanges) } });
       // Products priced on the old vendor prices — the form offers to open them.
-      const repricing = priceChanges.length ? (await getProductPriceChanges(env.DB).catch(() => [])).filter(p => p.changes.some(c => c.blankId === id)) : [];
+      const raised = raisedGenerals_(how.raised), changed = new Set([...(priceChanges.length ? [id] : []), ...how.raised.filter(r => r.changes.length).map(r => r.blankId)]);
+      const repricing = changed.size ? (await getProductPriceChanges(env.DB).catch(() => [])).filter(p => p.changes.some(c => changed.has(c.blankId))) : [];
       // A new vendor price or MAP (migrations/0070): the products using this blank now below a target or its MAP.
-      const belowTarget = await belowForBlanks_([id]);
-      return jsonResponse({ status: "ok", ...await blanksShortNote_(env.DB, how.moved.filter(m => m.qtyDelta < 0)), priceChanges: priceChanges.length, repricing: repricing.map(p => ({ orgId: p.orgId, productId: p.productId, name: p.name })), belowTarget });
+      const belowTarget = await belowForBlanks_([id, ...raised.map(r => r.blankId)]);
+      return jsonResponse({ status: "ok", ...await blanksShortNote_(env.DB, how.moved.filter(m => m.qtyDelta < 0)), priceChanges: priceChanges.length, raised, ...(how.notPaired ? { notPaired: how.notPaired } : {}), repricing: repricing.map(p => ({ orgId: p.orgId, productId: p.productId, name: p.name })), belowTarget });
     }
 
     // Vendor prices (migrations/0062). "The prices are current": checked with the vendor, nothing changed.
@@ -9441,10 +9454,10 @@ async function handleOrdersPost_(context, listBefore = null) {
     // matching; its stock, history and reports stay.
     if (body.action === "setBlankArchived") {
       const id = Number(body.id);
-      const at = id ? await setBlankArchived(env.DB, id, !!body.archived) : null;
+      const up = raises_(), at = id ? await setBlankArchived(env.DB, id, !!body.archived, up) : null;
       if (at === null) return jsonResponse({ status: "error", message: "That blank wasn't found." }, 404);
       audit({ orgId: null, orderId: null, action: body.archived ? "inventory.blank_archived" : "inventory.blank_unarchived", detail: { blankId: id } });
-      return withList_({ status: "ok", archivedAt: at }, "blanks", "blanks", blankCostsFor_);
+      return withList_({ status: "ok", archivedAt: at, raised: raisedGenerals_(up.raised) }, "blanks", "blanks", blankCostsFor_);
     }
 
     // ---- Vendor blanks (2026-10): complete blanks + per-color prices from a vendor product file ----
@@ -9472,13 +9485,14 @@ async function handleOrdersPost_(context, listBefore = null) {
       const took = await takeWork(env.DB, "newBlanks", { waitMs: 6000, stepMs: 1500 });
       if (!took) return jsonResponse({ status: "error", message: NEW_BLANKS_BUSY_ }, 409);
       let results;
-      try { results = await applyVendorBlanks(env.DB, products, selections, { actor: adminActor(request), note, aliases }); }
+      const raisedBy = [];
+      try { results = await applyVendorBlanks(env.DB, products, selections, { actor: adminActor(request), note, aliases, raised: raisedBy }); }
       finally { await giveBackWork(env.DB, took); }
       auditEach_(results.map(r => ({ orgId: null, orderId: null, action: r.created ? "inventory.blank_created_from_vendor" : "inventory.blank_updated_from_vendor",
         detail: { ...r, source: note } })));
       // Prices / new blanks just changed: the products using them that are now below a pricing target.
-      const belowTarget = await belowForBlanks_(results.map(r => r.blankId));
-      return withList_({ status: "ok", results, belowTarget }, "blanks", "blanks", blankCostsFor_);
+      const raised = raisedGenerals_(raisedBy), belowTarget = await belowForBlanks_([...results.map(r => r.blankId), ...raised.map(r => r.blankId)]);
+      return withList_({ status: "ok", results, belowTarget, raised }, "blanks", "blanks", blankCostsFor_);
     }
 
     // ---- Vendor connections through PromoStandards (migrations/0065) ----
@@ -9937,9 +9951,9 @@ async function handleOrdersPost_(context, listBefore = null) {
     if (body.action === "recomputeBlankAverageCosts") {
       const id = Number(body.id);
       if (!id || !(await env.DB.prepare("SELECT id FROM blanks WHERE id=?").bind(id).first())) return jsonResponse({ status: "error", message: "That blank wasn't found." }, 404);
-      const changed = await recomputeBlankAverageCosts(env.DB, id);
+      const up = raises_(), changed = await recomputeBlankAverageCosts(env.DB, id, up);
       if (changed.length) audit({ orgId: null, orderId: null, action: "inventory.average_cost_recomputed", detail: { blankId: id, changes: changed } });
-      return withList_({ status: "ok", changed }, "blanks", "blanks", blankCostsFor_);
+      return withList_({ status: "ok", changed, raised: raisedGenerals_(up.raised) }, "blanks", "blanks", blankCostsFor_);
     }
 
     if (body.action === "deleteBlank") {
@@ -11435,7 +11449,8 @@ async function handleOrdersPost_(context, listBefore = null) {
           kind: mv.kind, vendor: mv.vendor, vendorRef: mv.vendorRef, occurredAt: mv.occurredAt, reason } });
       if (auditErr) return auditErr;
       let row;
-      try { row = await voidInventoryMovement(env.DB, movementId, reason); }
+      const up = raises_();
+      try { row = await voidInventoryMovement(env.DB, movementId, reason, up); raisedGenerals_(up.raised); }
       catch (e) { if (e && e.userFacing) return voidRefused_(e); throw e; }
       if (!row) return jsonResponse({ status: "error", message: "That entry was just changed — reload the history and try again." }, 409);
       return withList_({ status: "ok", stockDelta: row.stockDelta, color: mv.color, size: mv.size, movements: await getBlankMovements(env.DB, mv.blankId), ...await blanksShortNote_(env.DB, [mv]) }, "blanks", "blanks", blankCostsFor_);
@@ -11457,7 +11472,8 @@ async function handleOrdersPost_(context, listBefore = null) {
           kind: mv.kind, vendor: mv.vendor, vendorRef: mv.vendorRef, occurredAt: mv.occurredAt, wasVoidedAt: mv.voidedAt, wasVoidReason: mv.voidReason } });
       if (auditErr) return auditErr;
       let restored;
-      try { restored = await restoreInventoryMovement(env.DB, movementId); }
+      const up = raises_();
+      try { restored = await restoreInventoryMovement(env.DB, movementId, up); raisedGenerals_(up.raised); }
       catch (e) { if (e && e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
       if (!restored) return jsonResponse({ status: "error", message: "That entry was just changed — reload the history and try again." }, 409);
       return withList_({ status: "ok", stockDelta: restored.stockDelta, color: mv.color, size: mv.size, movements: await getBlankMovements(env.DB, mv.blankId), ...await blanksShortNote_(env.DB, [mv]) }, "blanks", "blanks", blankCostsFor_);
@@ -11671,9 +11687,9 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!targetId || !sourceIds.length) return jsonResponse({ status: "error", message: "Pick a target blank and at least one to merge in." }, 400);
       const before = await getAllBlanks(env.DB, { includeArchived: true });
       const names = before.filter(b => sourceIds.includes(b.id)).map(b => b.name || b.brand);
-      const result = await mergeBlanks(env.DB, { targetId, sourceIds });
+      const up = raises_(), result = await mergeBlanks(env.DB, { targetId, sourceIds }, up);
       audit({ orgId: null, orderId: null, action: "inventory.blanks_merged", detail: { targetId, sourceIds, mergedNames: names } });
-      return withList_({ status: "ok", ...result }, "blanks", "blanks", blankCostsFor_);
+      return withList_({ status: "ok", ...result, raised: raisedGenerals_(up.raised) }, "blanks", "blanks", blankCostsFor_);
     }
 
     // Finished stock (migrations/0060). getReadyToShip: the shop's AVAILABLE counts (what its site shows),
@@ -11746,7 +11762,8 @@ async function handleOrdersPost_(context, listBefore = null) {
       if (!body.movementId) return jsonResponse({ status: "error", message: "Pick a stock entry." }, 400);
       if (!reason) return jsonResponse({ status: "error", message: "Say why it's being voided." }, 400);
       let row;
-      try { row = await voidFinishedGoodsMovement(env.DB, body.movementId, reason); }
+      const up = raises_();
+      try { row = await voidFinishedGoodsMovement(env.DB, body.movementId, reason, up); raisedGenerals_(up.raised); }
       catch (e) { if (e.userFacing) return jsonResponse({ status: "error", message: e.message }, 409); throw e; }
       audit({ orgId: row.orgId, orderId: null, action: "inventory.finished_movement_voided", detail: { id: Number(row.id), kind: row.kind, productId: row.productId, size: row.size, qtyDelta: Number(row.qtyDelta), reason } });
       return jsonResponse({ status: "ok" });

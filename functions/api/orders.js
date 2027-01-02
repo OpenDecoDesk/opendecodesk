@@ -1252,7 +1252,7 @@ const NO_MONTH_ACTIONS = new Set([
   // Inventory set-up (stock received, counted or written off is dated, and in periodGuard)
   "createInventoryItem", "updateInventoryItem", "createBlank", "updateBlank", "addBlankSizes", "readInvoiceWithAi", "markBlankPricesChecked", "setBlankArchived", "setBlankLink",
   "saveBlankLinks", "deleteBlankLink", "applyBlankCatchUp", "importBlanks", "applyVendorBlanks", "copyVendorImage", "removeBlankImages", "deleteInventoryItem",
-  "deleteBlank", "mergeBlanks", "recomputeBlankAverageCosts", "recordRestockOrder", "cancelRestockOrder", "saveVendor", "deleteVendor", "previewSupplierOrder",
+  "deleteBlank", "mergeBlanks", "recomputeBlankAverageCosts", "recordRestockOrder", "cancelRestockOrder", "saveVendor", "deleteVendor", "previewSupplierOrder", "getCommonStandInSizes",
   "placeSupplierOrder", "confirmSupplierOrder", "cancelSupplierOrder", "saveTransfer", "applyTransferCatchUp", "deleteTransfer",
   // Finance set-up, statements, and the periods themselves (listAccounts and listExpenseCategories only read: they
   // are here because the Receive forms' pickers ask for them at Edit)

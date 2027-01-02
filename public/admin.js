@@ -24266,6 +24266,7 @@ function optimizeStandIns_(report, o){
     for (const x of all) { const colors = new Set(x.keys.filter(Boolean).map(k => rows.get(k).color)), c = [...colors][0]; if (colors.size === 1 && x.blankId !== g.blankId && c && low(c) !== low(g.color)) x.name += " · " + c; }
     for (const more of [(x) => { const k = x.keys.find(Boolean); return k ? rows.get(k).vendor || "no vendor" : "not in these sizes"; }, (x) => "#" + (x.blankId || rows.get(x.keys[0]).blankId)])
       all.filter(twice).map(x => [x, `${x.name} (${more(x)})`]).forEach(([x, name]) => { x.name = name; });
+    for (const x of all.filter(x => x.isNow && twice(x))) x.name += ", as picked now";   // one garment, in other colors than suggested
     for (const x of all) {
       const gone = x.keys.findIndex(k => !k);
       let why = gone >= 0 ? `doesn't come in ${sizeText(u.lines[gone].general)}` : !x.isNow && x.keys.some(k => rows.get(k).archived) ? "is archived" : "";
@@ -24395,9 +24396,10 @@ function showOrderOptimizer_(report, view){
     const tag = (c) => c.isNow ? ` <span class="pill pill-info">As it is now</span>` : "";
     const vendorLine = (v) => `${escapeHtml(v.vendor || "No vendor set")}: ${cash(v.goods)}, ${many(v.pieces, "piece")} · ${!v.vendor ? "shipping not counted" : v.shipping == null ? "shipping not known" : v.free ? "free shipping" : cash(v.shipping) + " shipping"}${v.vendor && !v.free && v.freeShipping ? ` (${escapeHtml(freeShipProgress_(v.freeShipping, v.goods, v.pieces).label)} for free shipping)` : ""}`;
     const change = (c) => r.units.flatMap((u, i) => {
-      const x = u.options[c.pick[i]], orders = new Set();
-      u.lines.forEach((l, j) => { if (x.keys[j] !== l.now) l.orders.forEach(id => orders.add(id)); });
-      return orders.size ? [`${escapeHtml(x.name)} for ${escapeHtml(u.name)} on ${[...orders].map(escapeHtml).join(", ")}`] : [];
+      const x = u.options[c.pick[i]], of = new Map();   // by the garment's color: an order gets one, another order may get another
+      u.lines.forEach((l, j) => { if (x.keys[j] === l.now) return; const [, color, size] = x.keys[j].split("\u0001"), g = of.get(color) || of.set(color, { orders: new Set(), sizes: new Set() }).get(color); g.sizes.add(size); l.orders.forEach(id => g.orders.add(id)); });
+      const on = (g) => `on ${[...g.orders].map(escapeHtml).join(", ")}`;
+      return of.size ? [`${escapeHtml(x.name)} for ${escapeHtml(u.name)}${of.size === 1 ? " " + on([...of.values()][0]) : ": " + [...of].map(([color, g]) => `${escapeHtml([color || "no color", ...[[...g.sizes].filter(Boolean).join(", ")].filter(Boolean)].join(" "))} ${on(g)}`).join("; ")}`] : [];
     });
     // The shipping boxes are drawn again only when the vendors change, so Tab from one to the next still works.
     const names = r.vendors.map(v => v.vendor).join("\u0001"), money2 = (v) => v.rate == null ? "" : (v.rate / 100).toFixed(2);
@@ -30042,20 +30044,27 @@ async function showBlankModal(blank, onSave) {
         }
         if (putting !== mine || !ov.isConnected) return;   // ticked again meanwhile
         // What came from other stand-ins than these goes all the same, or a Save would keep it.
-        if (failed && putFor === ids.join()) { says.textContent = failed; return false; }
+        if (failed && putFor === ids.join()) { says.textContent = failed + " What is below is from before."; return; }   // (Save goes on with it)
         putFor = on && !failed ? ids.join() : "";
         syncFromDom();
         // Whoever is typing in a color or size stays in it when the cards are drawn again.
         const at = document.activeElement, on_ = at && at.closest("#blkColors") && colors[Number(at.dataset.ci)], size = on_ && at.dataset.si != null ? on_.sizes[Number(at.dataset.si)] : null;
-        const field = on_ && (at.dataset.sf || at.dataset.cfield) ? { color: plain(on_.color), size: size && plain(size.size), sf: at.dataset.sf, typed: at.value, caret: at.type === "text" ? at.selectionStart : null } : null;
-        const fieldOf = (ci, x) => { const card = ci < 0 ? null : ov.querySelector(`[data-color-card="${ci}"]`); return card && card.querySelector(x.sf ? `[data-sf="${x.sf}"][data-si="${colors[ci].sizes.findIndex(s => plain(s.size) === x.size)}"]` : "[data-cfield]"); };
+        const field = on_ && (at.dataset.sf || at.dataset.cfield) ? { c: on_, s: size, color: plain(on_.color), size: size && plain(size.size), sf: at.dataset.sf, typed: at.value, caret: at.type === "text" ? at.selectionStart : null } : null;
+        // The same card and row, with what is typed there as it is; else (drawn anew by this answer) the one of that name, left as the answer has it.
+        const fieldOf = (x) => {
+          const same = colors.includes(x.c) && (!x.s || x.c.sizes.includes(x.s)), c = same ? x.c : colors.find(c => plain(c.color) === x.color), ci = colors.indexOf(c), si = !x.sf || !c ? -1 : same ? c.sizes.indexOf(x.s) : c.sizes.findIndex(s => plain(s.size) === x.size);
+          const el = c && ov.querySelector(`[data-color-card="${ci}"] ${x.sf ? `[data-sf="${x.sf}"][data-si="${si}"]` : "[data-cfield]"}`);
+          if (el && same) el.value = x.typed;
+          return el;
+        };
+        const had = new Set(colors.filter(c => c.sizes.length).map(c => plain(c.color)));
         for (const c of colors) c.sizes = c.sizes.filter(s => !s.putIn || s.putIn !== asPut(c, s));
         colors = colors.filter(c => c.sizes.length || c.images.length || c.uploading || (c === on_ && !c.putIn) || !(c.putIn || !c.color.trim()));
         const changed = new Set(), names = new Set();
         let n = 0;
         for (const z of got.sizes) {
           const { from, out } = got.colors.find(x => x.color === z.color);
-          if ([z.color, ...from, ...out].some(name => gone.has(plain(name)) || left.has(sizeKey(name, z.size)))) continue;
+          if ([z.color, ...(had.has(plain(z.color)) ? [] : [...from, ...out])].some(name => gone.has(plain(name)) || left.has(sizeKey(name, z.size)))) continue;
           let c = colors.find(x => plain(x.color) === plain(z.color));
           if (c && c.sizes.some(s => plain(s.size) === plain(z.size))) continue;
           if (!c) colors.push(c = { color: z.color, images: [], sizes: [], putIn: true });
@@ -30067,7 +30076,7 @@ async function showBlankModal(blank, onSave) {
         for (const c of changed) c.sizes.sort((a, b) => rank(a) - rank(b));
         if (!colors.length) colors.push({ color: "", images: [], sizes: [] });
         drawColors();
-        if (field) { const el = fieldOf(colors.findIndex(c => plain(c.color) === field.color), field); if (el) { el.value = field.typed; el.focus(); if (field.caret != null) el.setSelectionRange(field.caret, field.caret); } }
+        if (field) { const el = fieldOf(field); if (el) { el.focus(); if (field.caret != null && field.caret <= el.value.length) el.setSelectionRange(field.caret, field.caret); } }
         if (failed) { says.textContent = failed; return false; }
         const count = (k, one) => `${k} ${one}${k === 1 ? "" : "s"}`, one = ids.length === 1;
         const joined = got.colors.filter(x => new Set(x.from.concat(x.color).map(plain)).size > 1 && names.has(plain(x.color)));
@@ -30114,7 +30123,7 @@ async function showBlankModal(blank, onSave) {
 
     ov.addEventListener("click", e => {
       const t = e.target;
-      if (t.dataset.colorRm != null) { syncFromDom(); const c = colors[Number(t.dataset.colorRm)]; leaveOut(c, c.sizes); if (c.sizes.length || c.color.trim()) for (const name of [c.color, ...(c.from || [])]) gone.add(plain(name)); colors.splice(Number(t.dataset.colorRm), 1); if (!colors.length) colors.push({ color: "", images: [], sizes: [] }); drawColors(); }
+      if (t.dataset.colorRm != null) { syncFromDom(); const c = colors[Number(t.dataset.colorRm)]; if (c.color.trim() || c.putIn || c.sizes.some(s => s.existing)) { leaveOut(c, c.sizes); for (const name of [c.color, ...(c.from || [])]) gone.add(plain(name)); } colors.splice(Number(t.dataset.colorRm), 1); if (!colors.length) colors.push({ color: "", images: [], sizes: [] }); drawColors(); }
       else if (t.dataset.colorDup != null) {
         // Add another color with the same sizes & prices (stock starts at 0 — it's a new color).
         syncFromDom(); const src = colors[Number(t.dataset.colorDup)];

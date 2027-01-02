@@ -623,7 +623,8 @@ for “Navy”, “Jet Black” for “Black”, “Sport Red” for “True Red
 by “Navy”. Only words known to leave a color what it is are looked past (True, Sport, Team, Classic, Solid and the
 like). “Light Blue” isn't “Blue”, “Hot Pink” isn't “Pink”, “Navy Heather” and “Navy/Gold” aren't “Navy”, and “Sport Grey”
 isn't “Grey”. For two other names of one color, add the general blank's color by hand or rename one. A stand-in with one
-color of a size fills every color.
+color of a size fills every color. When two of a stand-in's colors would do (“True Navy” and “Dark Navy” for “Navy”), each
+order gets one of them for all its sizes where one covers them; the order optimizer and Choose garment pick the same one.
 
 **Colors, sizes, prices and weights from its stand-ins** is a box on the general blank's window, there while it has
 stand-ins. Ticking it puts the colors and sizes all of them come in on the general blank, each at the highest vendor price

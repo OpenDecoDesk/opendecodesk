@@ -410,7 +410,7 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
     // Another color: a shade, a pattern or finish, two tones, a number, a word not known.
     [["Blue"], ["Light Blue", "Navy Blue", "Royal Blue", "Powder Blue", "Steel Blue"], ""], [["Green"], ["Forest Green", "Kelly Green"], ""], [["Grey"], ["Steel Grey", "Sport Grey", "Dark Grey", "Grey Concrete"], ""],
     [["Black"], ["Black/White", "Black White", "Black Camo", "Vintage Black", "Black Marble", "Black Heather"], ""], [["Navy"], ["Navy Heather", "Navy/Blue", "Navy-Gold", "Navy, Gold", "Navy Gold", "Navy w/ Gold", "Navy Plaid"], ""],
-    [["Black/White"], ["White/Black"], ""], [["Heather"], ["Heather Red", "Heather Blue"], ""], [["Royal"], ["Royal Purple", "Royal/Blue"], ""], [["Pink"], ["Hot Pink"], ""], [["White"], ["Off White"], ""], [["Gold"], ["Old Gold"], ""], [["Grey"], ["Jet Grey"], ""],
+    [["Black/White"], ["White/Black"], ""], [["Heather"], ["Heather Red", "Heather Blue"], ""], [["Royal"], ["Royal Purple", "Royal/Blue"], ""], [["Pink"], ["Hot Pink"], ""], [["White"], ["Off White"], ""], [["Gold"], ["Old Gold"], ""], [["Navy-Heather Gray"], ["Navy Heather", "Navy/Heather Grey"], "navy-heathergray=navy/heathergrey"], [["Black-Gray"], ["Black/Grey"], "black-gray=black/grey"], [["Grey"], ["Jet Grey"], ""],
     [["Color"], ["Color 1"], ""], [["Color 1"], ["Color 2"], ""], [["Azul"], ["Azul Marino"], ""], [["Red"], ["Orange Red"], ""], [["Dark Green"], ["Forest Green"], ""], [["Kelly Green"], ["Forest Green"], ""],
     [["/"], ["-"], ""], [[""], ["Black"], ""], [[""], [""], "="],
   ]) ok(`${ours.join(", ") || "(no name)"} beside ${theirs.join(", ") || "(no name)"}: ${pairs(ours, theirs) || "none"}`, pairs(ours, theirs) === want);
@@ -454,6 +454,9 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   ok("…still, with another order for L waiting", await navies() === "V-A M True Navy; V-A S True Navy; V-B L Dark Navy");
   await placed("V-C", ["M", "L"]);
   ok("one that overlaps gets its own navy, for both its sizes", await navies() === "V-A M True Navy; V-A S True Navy; V-B L Dark Navy x6; V-C L Dark Navy x6; V-C M Dark Navy");
+  // Choose garment goes by the same rule as the optimizer: V-A's M is True Navy though far more Dark Navy is free, V-C's is Dark Navy.
+  const matchOf = async (orderId, size) => { const item = (await lib.getOrderById(d1, orderId)).items.find(i => i.size === size), c = (await call({ action: "getLineBlankChoices", org: "club", orderId, itemId: item.id })).body.choices.find(x => x.blankId === overMaker); return c.sizes[c.match].color; };
+  ok("Choose garment picks as the optimizer does", await matchOf("V-A", "M") === "True Navy" && await matchOf("V-A", "S") === "True Navy" && await matchOf("V-C", "M") === "Dark Navy" && await matchOf("V-B", "L") === "Dark Navy");
   // More than 200 stand-ins: every one counts, as in the save.
   const lots = Array.from({ length: 201 }, (_, i) => i + 100001);
   d1._raw.exec(`INSERT INTO blanks (id, name, createdAt, updatedAt) VALUES ${lots.map(n => `(${n}, 'Many ${n}', 't', 't')`).join(",")}`);
@@ -518,12 +521,36 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   const over = (await call({ action: "getBlanksToOrder", includeUnpaid: true })).body; over.standInChoices.lines = over.standInChoices.lines.filter(l => l.general.startsWith(overGen + "\u0001"));
   over.suppliers = []; const sum = w.optimizeStandIns_(over, { useStock: false, includeRestock: false, edits: {}, bySize: false, repick: false, shipping: {} }), unit = sum.units[0];
   ok("the optimizer counts each waiting piece once", over.standInChoices.lines.length === 4 && sum.units.length === 1 && unit.qty === 9 && unit.orders.sort().join() === "V-A,V-B,V-C" && unit.options.some(x => x.blankId === overMaker && x.keys.length === 4) && Object.values(Object.fromEntries(sum.buyOf(sum.combos[0]))).flat().filter(l => l.blank === "Overlap maker").map(l => `${l.qty} ${l.color} ${l.size}`).sort().join() === "1 Dark Navy M,1 True Navy M,1 True Navy S,6 Dark Navy L");
+  // Typing goes on in its own row, also beside one with the same name so far, and an answer's new price isn't typed over.
+  await open(null); d.getElementById("blkAddColor").click();
+  for (const i of [0, 1]) { d.querySelectorAll('[data-cfield="color"]')[0].value = "Mine"; d.querySelector("[data-size-add]").click(); }
+  const prices = () => [...d.querySelector("[data-color-card]").querySelectorAll('[data-sf="vendorPrice"]')];
+  prices()[0].value = "3"; prices()[1].focus(); prices()[1].value = "5"; tick("blkStandIns", m1, true); box(true); await settled(/14 sizes/);
+  ok("two rows with no size yet: each keeps its own price", d.activeElement === prices()[1] && prices().map(x => Number(x.value)).join() === "3,5");
+  const redPrice = () => [...d.querySelectorAll("[data-color-card]")].find(c => /Red$/.test(c.querySelector('[data-cfield="color"]').value)).querySelector('[data-sf="vendorPrice"]');
+  redPrice().focus(); const wasRed = Number(redPrice().value); tick("blkStandIns", m3, true); await settled(/8 sizes|10 sizes/);
+  ok("a price only looked at takes the answer's: " + wasRed + " to " + redPrice().value, wasRed === 8 && Number(redPrice().value) === 9);
+  // Two navies of which one is taken out: the other stays when only that one is shared.
+  const navyPair = { Navy: { S: 5 }, "True Navy": { S: 5 } }, navyOne = await blank("Two navies one", navyPair), navyTwo = await blank("Two navies two", navyPair), navyOnly = await blank("Plain navy only", { Navy: { S: 6 }, Gold: { S: 6 } });
+  await open(null); tick("blkStandIns", navyOne, true); tick("blkStandIns", navyTwo, true); box(true); await settled(/2 sizes in 2 colors/);
+  [...d.querySelectorAll("[data-color-card]")].find(c => c.querySelector('[data-cfield="color"]').value === "True Navy").querySelector("[data-color-rm]").click();
+  tick("blkStandIns", navyOnly, true); await settled(/1 size in 1 color/);
+  ok("True Navy taken out doesn't take Navy with it", shown() === "Navy: S");
+  // The empty card a new blank starts with, taken out: garments with no color name still come in.
+  const plainCap = await blank("No color name", { "": { S: 4 } });
+  await open(null); d.querySelector("[data-size-std]").click(); d.querySelector("[data-color-rm]").click(); tick("blkStandIns", plainCap, true); box(true); await settled(/1 size in 1 color/);
+  ok("the starter card taken out blocks nothing", shown() === ": S");
+  // The optimizer's window says which color on which order.
+  over.standInChoices.shipping = {}; w.showOrderOptimizer_(over, { useStock: false, includeRestock: false, edits: {}, restockEdits: {}, includeUnpaid: true }); await until(() => d.querySelector("#ooBody details"));
+  const toPick = d.getElementById("ooBody").textContent.replace(/\s+/g, " ");
+  ok("Garments to pick names the color for each order", /Overlap maker for Overlap general · Navy: True Navy S, M on V-A; Dark Navy [LM, ]+ on V-[BC], V-[BC]/.test(toPick));
   // A lookup that fails after one that worked, for other stand-ins: what came from the earlier ones goes, what was typed stays.
   const named_ = (n) => d1.q(`SELECT COUNT(*) AS n FROM blanks WHERE name = '${n}'`)[0].n, real = w.hoopApi_, failing = (b) => b.action === "getCommonStandInSizes" ? Promise.reject(new Error("no connection")) : real(b);
   await open(null); d.getElementById("blkName").value = "Stale one"; tick("blkStandIns", m1, true); box(true); await settled(/14 sizes/);
   const typed = [...d.querySelectorAll("[data-color-card]")].find(c => c.querySelector('[data-cfield="color"]').value === "White").querySelector('[data-sf="vendorPrice"]'); typed.value = "21";
   [...d.querySelectorAll("[data-color-card]")].find(c => c.querySelector('[data-cfield="color"]').value === "Cardinal").querySelector('[data-cfield="color"]').focus();
   w.hoopApi_ = failing; d.getElementById("blkCommonAgain").click(); await settled(/Couldn't read/);
+  ok("…and says it is from before", /from before/.test(says()));
   ok("asked again for the same stand-ins and it fails: what is there stays", /Black: S M; Cardinal: S M/.test(shown()));
   tick("blkStandIns", m3, true); await until(() => !/Black/.test(shown()));
   ok("…for other ones: only what was typed stays, and no empty color: " + shown(), shown() === "White: S" && /Couldn't read/.test(says()));

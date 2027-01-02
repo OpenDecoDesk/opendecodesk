@@ -13925,11 +13925,15 @@ const colorNorm_ = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/
 // "Sport Grey" and "Athletic Grey" are colors of their own (heathers), not a maker's grey.
 // "Jet" is a maker's word for black only.
 const withoutMakers_ = (words, wordOf = (w) => w) => { const black = words.some(w => wordOf(w) === "black"), rest = words.filter(w => !MAKERS_WORDS.has(wordOf(w)) && !(black && wordOf(w) === "jet")); return !rest.length || (rest.length === 1 && wordOf(rest[0]) === "grey" && words.some(w => /^(sport|athletic)$/.test(wordOf(w)))) ? words : rest; };
-// "Navy-Gold" is two tones; "Navy-Blue" and "Heather-Navy" are one.
-const twoTones_ = (a, b) => COLOR_WORDS.has(a) && COLOR_WORDS.has(b) && a !== "heather" && b !== "heather" && SHADE_FAMILY.get(a) !== b && SHADE_FAMILY.get(b) !== a;
+// "Navy-Gold" and "Navy-Heather Grey" are two tones; "Navy-Blue" and "Navy-Heather" are one. `next`: the word after `b`.
+const twoTones_ = (...words) => {
+  const [a, b, next] = words.map(w => COLOR_SPELLINGS[w] || w);
+  if (!COLOR_WORDS.has(a) || !COLOR_WORDS.has(b) || a === "heather" || SHADE_FAMILY.get(a) === b) return false;
+  return b === "heather" ? next === "grey" && a !== "grey" : SHADE_FAMILY.get(b) !== a;
+};
 // A color's plain name to compare by: "navy" for all of the above. Each tone of a two-tone name by itself, in its order.
 function colorKey_(color) {
-  const tones = String(color || "").toLowerCase().replace(/(\p{L}+)\s*-\s*(?=(\p{L}+))/gu, (m, a, b) => a + (twoTones_(a, b) ? "/" : " ")).split(/[\/&+|,;]|\b(?:and|with|w)\b/)
+  const tones = String(color || "").toLowerCase().replace(/(\p{L}+)\s*-\s*(?=(\p{L}+)(?:\s+(\p{L}+))?)/gu, (m, a, b, next) => a + (twoTones_(a, b, next) ? "/" : " ")).split(/[\/&+|,;]|\b(?:and|with|w)\b/)
     .map(t => (t.match(/[\p{L}\p{N}]+/gu) || []).map(w => COLOR_SPELLINGS[w] || w)).filter(t => t.length);
   return tones.map(t => {
     const families = new Set(t.map(w => SHADE_FAMILY.get(w))), dark = t.some(w => DARK_SHADES.has(w)) && !t.includes("heather");
@@ -13963,6 +13967,28 @@ function standInSizes_(sizesOf, generalId, b, color, size) {
   const of = pairs.ours.has(c) ? pairs.of : pairs.more.get(c) || pairs.more.set(c, colorPairs_([...colorsOf(generalId), color], colorsOf(id))).get(c);
   return (of.get(c) || []).flatMap(k => at.both.get(colorNorm_(size) + "\u0001" + k) || []);
 }
+// Which of the size rows `fit` (standInSizes_) of stand-in `b` an order takes for a general blank's color, when more than one of
+// the stand-in's colors would do. `waiting` as standInChoices_ has it. Returns pick(orderId, generalId, color, b, fit): a row, or undefined.
+function standInPicker_(sizesOf, waiting) {
+  // Of two of a stand-in's colors that would do, each order gets one for all its sizes when there is one: the color its pieces
+  // already made are in, then the one that comes in the most of its sizes, then what is picked for it, then the most in
+  // stock of those, then the one in the most sizes. Every order by itself: what another one waits for changes nothing.
+  const orderWaits = new Map(), colorSizes = new Map(), best = new Map(), split = (key) => key.split("\u0001");
+  for (const w of waiting) { const [id, color, size] = split(w.general); for (const [orderId, qty] of w.byOrder) { const k = JSON.stringify([orderId, id, color]); (orderWaits.get(k) || orderWaits.set(k, []).get(k)).push({ size: colorNorm_(size), qty, now: split(w.now), started: w.started }); } }
+  const sizesInColor = (b, color) => {
+    if (!colorSizes.has(b)) { const of = new Map(); for (const z of sizesOf.get(Number(b.id)) || []) { const c = z.color || ""; (of.get(c) || of.set(c, new Map()).get(c)).set(colorNorm_(z.size), Math.max(0, Number(z.quantity) || 0)); } colorSizes.set(b, of); }
+    return colorSizes.get(b).get(color || "");
+  };
+  const worth = (orderId, id, color, b, itsColor) => {
+    const k = JSON.stringify([orderId, id, color, Number(b.id), itsColor || ""]);
+    if (!best.has(k)) {
+      const comesIn = sizesInColor(b, itsColor), waits = orderWaits.get(JSON.stringify([orderId, id, color])) || [], fits = waits.filter(x => comesIn.has(x.size)), onIt = waits.filter(x => Number(x.now[0]) === Number(b.id) && x.now[1] === (itsColor || ""));
+      best.set(k, [onIt.filter(x => x.started).length, new Set(fits.map(x => x.size)).size, onIt.length, fits.reduce((n, x) => n + Math.min(x.qty, comesIn.get(x.size)), 0), comesIn.size]);
+    }
+    return best.get(k);
+  };
+  return (orderId, id, color, b, fit) => fit.length < 2 ? fit[0] : fit.map(z => [worth(orderId, String(id), color || "", b, z.color), z]).sort(([x], [y]) => { const k = x.findIndex((v, n) => v !== y[n]); return k < 0 ? 0 : y[k] - x[k]; })[0][1];
+}
 // What the order optimizer (admin.js) works from: the waiting pieces whose product's blank has stand-ins, and every
 // garment that could fill them, in stock or not. `waiting` is [{general, now, started, byOrder: Map orderId → pieces}] (keys blankId\u0001color\u0001size).
 // Returns { lines: [{ general, now, started, qty, orders, fills: [{ blankId, key | null (doesn't come in that color and size) }] }],
@@ -13976,29 +14002,13 @@ function standInChoices_(waiting, blanks, sizes, blankAt, sizeAt, rows, inbound,
     stock[key] = { blankId: r.blankId, blank: r.blank, brand: r.brand, sku: r.sku, vendor: r.vendor, color: r.color, size: r.size, needed: r.needed, reserved: r.reserved, onHand: r.onHand,
       restockOnOrder: r.restockOnOrder || 0, ...(r.reorderPoint != null ? { reorderPoint: r.reorderPoint } : {}), price: r.price, vendorPrice: r.vendorPrice, archived: !!blank.archivedAt };
   };
-  // Of two of a stand-in's colors that would do, each order gets one for all its sizes when there is one: the color its pieces
-  // already made are in, then the one that comes in the most of its sizes, then what is picked for it, then the most in
-  // stock of those, then the one in the most sizes. Every order by itself: what another one waits for changes nothing.
-  const orderWaits = new Map(), colorSizes = new Map(), best = new Map(), split = (key) => key.split("\u0001");
-  for (const w of waiting) { const [id, color, size] = split(w.general); for (const [orderId, qty] of w.byOrder) { const k = JSON.stringify([orderId, id, color]); (orderWaits.get(k) || orderWaits.set(k, []).get(k)).push({ size: colorNorm_(size), qty, now: split(w.now), started: w.started }); } }
-  const sizesInColor = (b, color) => {
-    if (!colorSizes.has(b)) { const of = new Map(); for (const z of sizesOf.get(Number(b.id)) || []) { const c = z.color || ""; (of.get(c) || of.set(c, new Map()).get(c)).set(colorNorm_(z.size), Math.max(0, Number(z.quantity) || 0)); } colorSizes.set(b, of); }
-    return colorSizes.get(b).get(color || "");
-  };
-  const worth = (orderId, id, color, b, itsColor) => {
-    const k = JSON.stringify([orderId, id, color, Number(b.id), itsColor || ""]);
-    if (!best.has(k)) {
-      const comesIn = sizesInColor(b, itsColor), waits = orderWaits.get(JSON.stringify([orderId, id, color])), fits = waits.filter(x => comesIn.has(x.size)), onIt = waits.filter(x => Number(x.now[0]) === Number(b.id) && x.now[1] === (itsColor || ""));
-      best.set(k, [onIt.filter(x => x.started).length, new Set(fits.map(x => x.size)).size, onIt.length, fits.reduce((n, x) => n + Math.min(x.qty, comesIn.get(x.size)), 0), comesIn.size]);
-    }
-    return best.get(k);
-  };
+  const pick = standInPicker_(sizesOf, waiting), split = (key) => key.split("\u0001");
   for (const w of waiting) {
     const [id, color, size] = split(w.general), standIns = of.get(Number(id)) || [];
     if (!standIns.length || !blankAt.has(Number(id))) continue;
     const fits = standIns.map(b => standInSizes_(sizesOf, id, b, color, size)), groups = new Map();   // orders that get the same garments stay one line
     for (const [orderId, qty] of w.byOrder) {
-      const picks = fits.map((fit, i) => fit.length < 2 ? fit[0] : fit.map(z => [worth(orderId, id, color, standIns[i], z.color), z]).sort(([x], [y]) => { const k = x.findIndex((v, n) => v !== y[n]); return k < 0 ? 0 : y[k] - x[k]; })[0][1]);
+      const picks = fits.map((fit, i) => pick(orderId, id, color, standIns[i], fit));
       const k = JSON.stringify(picks.map(z => z ? z.color || "" : null)), g = groups.get(k) || groups.set(k, { picks, qty: 0, orders: [] }).get(k);
       g.qty += qty; g.orders.push(orderId);
     }
@@ -14633,8 +14643,27 @@ const lineLink_ = (db, line) => db.prepare(
   "SELECT blankId, blankColor, blankSize FROM product_blank_links WHERE orgId = ? AND productId = ? AND productColor = ? AND productSize = ?"
 ).bind(line.orgId, line.productId, itemColor_(line), line.size || "").first();
 
+// What the line's order waits for on the same general blank (`link`: the line's own), as standInChoices_ has it: the line itself
+// and the others whose blanks aren't ordered or in.
+async function orderWaiting_(db, line, link) {
+  const at = (l) => [Number(l.blankId), l.blankColor || "", l.blankSize || ""].join("\u0001");
+  const [{ results: items }, { results: links }] = await db.batch([
+    db.prepare(`SELECT oi.*, COALESCE(oi.blankOrderedAt, o.blankOrderedAt, oi.blankReceivedAt, o.blankReceivedAt) AS gotAt FROM order_items oi JOIN orders o ON o.orderId = oi.orderId WHERE oi.orderId = ? AND oi.cancelDate IS NULL`).bind(line.orderId),
+    db.prepare(`SELECT l.* FROM (SELECT DISTINCT orgId, productId FROM order_items WHERE orderId = ?) p CROSS JOIN product_blank_links l ON l.orgId = p.orgId AND l.productId = p.productId`).bind(line.orderId),
+  ]);
+  const key = (...k) => k.map(x => x || "").join("\u0001"), linkAt = new Map(links.map(l => [key(l.orgId, l.productId, l.productColor, l.productSize), l])), out = new Map();
+  for (const x of items) {
+    const own = Number(x.id) === Number(line.id) ? link : linkAt.get(key(x.orgId, x.productId, itemColor_(x), x.size)), left = (Number(x.qty) || 0) - (Number(x.manufacturedQty) || 0);
+    if (!own || Number(own.blankId) !== Number(link.blankId) || (Number(x.id) !== Number(line.id) && (x.gotAt || left <= 0))) continue;
+    const general = at(own), now = at(lineBlank_(x, own)), started = Number(x.manufacturedQty) > 0, k = [general, now, started].join("\u0002");
+    const w = out.get(k) || out.set(k, { general, now, started, byOrder: new Map([[line.orderId, 0]]) }).get(k);
+    w.byOrder.set(line.orderId, w.byOrder.get(line.orderId) + Math.max(1, left));
+  }
+  return [...out.values()];
+}
+
 // What can be picked for a line: {name, size, qty, made, general, current, choices: [{blankId, name, brand, standIn,
-// sizes: [{color, size, free}], match: which of them is the line's color and size (standInSizes_), or -1}]} — the general (linked) blank's stand-ins first, most free first, then every other
+// sizes: [{color, size, free}], match: which of them is the line's color and size (standInPicker_, as the order optimizer picks), or -1}]} — the general (linked) blank's stand-ins first, most free first, then every other
 // blank in use.
 export async function getLineBlankChoices(db, orderId, itemId) {
   const line = await lineBlankRow_(db, orderId, itemId);
@@ -14646,10 +14675,11 @@ export async function getLineBlankChoices(db, orderId, itemId) {
   ]);
   const generalId = link ? Number(link.blankId) : null;
   const sizesOf = sizesByBlank_(sizes), freeOf = (z) => Math.max(0, (Number(z.quantity) || 0) - (reserved[[z.blankId, z.color || "", z.size || ""].join("|")] || 0));
+  const pick = !link ? null : standInPicker_(sizesOf, await orderWaiting_(db, line, link));
   const choices = blanks.filter(b => Number(b.id) !== generalId).map(b => {
-    const own = sizesOf.get(Number(b.id)) || [], fits = link ? standInSizes_(sizesOf, generalId, b, link.blankColor, link.blankSize) : [];
+    const own = sizesOf.get(Number(b.id)) || [], fit = link ? pick(line.orderId, generalId, link.blankColor, b, standInSizes_(sizesOf, generalId, b, link.blankColor, link.blankSize)) : null;
     return { blankId: Number(b.id), name: b.name || "", brand: b.brand || "", standIn: generalId != null && generalIds_(b).includes(generalId),
-      sizes: own.map(z => ({ color: z.color || "", size: z.size || "", free: freeOf(z) })), match: fits.length ? own.indexOf(fits.reduce((m, z) => freeOf(z) > freeOf(m) ? z : m)) : -1 };
+      sizes: own.map(z => ({ color: z.color || "", size: z.size || "", free: freeOf(z) })), match: fit ? own.indexOf(fit) : -1 };
   }).filter(c => c.sizes.length);
   const free = (c) => c.sizes.reduce((n, z) => n + z.free, 0);
   choices.sort((a, b) => (b.standIn - a.standIn) || (a.standIn ? free(b) - free(a) : 0) || a.name.localeCompare(b.name));

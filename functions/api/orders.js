@@ -89,7 +89,7 @@ import {
   getTierPrices, setTierPrices, setOrgReorderQr, setOrgReorderQrTransfer,
   listTransfers, createTransfer, updateTransfer, deleteTransfer, receiveTransferSheetOnce, transferSheetShares, SHEET_PCT_TOLERANCE,
   getTransferSheet, editTransferSheet, transferSheetLabel,
-  writeOffTransfers, setTransferCounts, getBlankStockCount, getTransferStockCount, stockYearStart_, getTransferMovements, voidTransferMovement, transferMovementVoidable, restoreTransferMovement, takeWork, giveBackWork, getTransferMovementById, getTransferRestoreBlocker, transferMovementMonth, getTransferValuation, getTransferValuations, getTransferCogs,
+  writeOffTransfers, setTransferCounts, getBlankStockCount, getBlanksInStockSince, getBlankWhole, getBlankIdsNeedingPriceCheck, getTransferStockCount, stockYearStart_, getTransferMovements, voidTransferMovement, transferMovementVoidable, restoreTransferMovement, takeWork, giveBackWork, getTransferMovementById, getTransferRestoreBlocker, transferMovementMonth, getTransferValuation, getTransferValuations, getTransferCogs,
   getTransferQueue, setTransferReceived, getGangSheet, makeTransferLine, setTransfersApplied, lineHasEmbroidery, refreshOrderLinesFromCatalog,
   getRunQueue, setDecorationStarted, makeDecoratedLine, getDecorationTypes, getDecorationPricing, buildDecorationSettings,
   listDigitizingJobs, saveDigitizingJob, deleteDigitizingJob,
@@ -911,7 +911,7 @@ const CATALOG_ADMIN_ACTIONS = new Set([
   "saveGlobalSettingsAll",   // Global settings → Save: every section above in one request, all or nothing
   "getBoxPresets", "setBoxPresets",
   "getInventory", "createInventoryItem", "updateInventoryItem", "deleteInventoryItem",
-  "getBlanks", "getBlankStockCount", "createBlank", "updateBlank", "deleteBlank", "mergeBlanks", "markBlankPricesChecked", "setBlankArchived", "getBlankVendorPriceHistory", "recomputeBlankAverageCosts", "confirmProductPrices",
+  "getBlanks", "getBlanksInStock", "getBlank", "getBlankStockCount", "createBlank", "updateBlank", "deleteBlank", "mergeBlanks", "markBlankPricesChecked", "setBlankArchived", "getBlankVendorPriceHistory", "recomputeBlankAverageCosts", "confirmProductPrices",
   "previewVendorBlanks", "applyVendorBlanks", "copyVendorImage", "getPricingSettings", "updatePricingSettings", "getRushSettings", "updateRushSettings", "analyzePricing", "previewProductHoopings", "removeBlankImages", "findOrphanImages", "deleteOrphanImages", "suggestColorGroups",
   "vendorDirectorySearch", "vendorDirectoryEndpoints", "listVendorConnections", "saveVendorConnection", "deleteVendorConnection", "testVendorConnection", "linkVendorConnectionBlanks", "fetchVendorProducts",
   "previewSupplierOrder", "placeSupplierOrder", "confirmSupplierOrder", "listSupplierOrders", "checkSupplierOrderShipments", "cancelSupplierOrder", "listVendorApiLog", "getVendorApiLogEntry",
@@ -9340,13 +9340,29 @@ async function handleOrdersPost_(context, listBefore = null) {
         // Pieces set aside per "<blankId>|<color>|<size>" — still on the shelf, promised to orders.
         getBlankReservations(env.DB).catch((e) => { console.error("getBlankReservations failed:", e); return {}; }),
         // Blanks for sale on visible products whose vendor prices haven't been checked in 30 days (migrations/0062).
-        getBlanksNeedingPriceCheck(env.DB).then(list => list.map(b => b.id), () => []),
+        getBlankIdsNeedingPriceCheck(env.DB).catch(() => []),
         // The products each blank is used by (a blank not in the map isn't linked to any).
         getBlankProductUses(env.DB).catch((e) => { console.error("getBlankProductUses failed:", e); return {}; }),
         // Sizes below their reorder point (migrations/0074).
         getBlankLowStock(env.DB).catch((e) => { console.error("getBlankLowStock failed:", e); return {}; }),
       ]);
       return listAnswer_("blanks", "blanks", blankCostsFor_, { reserved, needsPriceCheck, products, lowStock }, got);
+    }
+
+    // The Blanks screen's "Only items in stock at some point in <year>" (db.js getBlanksInStockSince): part of the blanks, each
+    // with part of its sizes, so never under getBlanks' name or version: nothing that needs every blank can take it for that.
+    // `ids`: the blanks added or edited since the screen was opened, whole. And one blank whole, to edit it from that list.
+    if (body.action === "getBlanksInStock") {
+      const year = Number(body.year), ids = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+      if (!(Number.isInteger(year) && year >= 2000 && year <= 2100)) return jsonResponse({ status: "error", message: "Choose a year." }, 400);
+      if (ids.some(id => !Number.isInteger(id))) return jsonResponse({ status: "error", message: "Those blanks aren't valid." }, 400);
+      const { blanks, ...rest } = await getBlanksInStockSince(env.DB, { since: stockYearStart_(year, await bizZone_()), ids });
+      return jsonResponse({ status: "ok", year, blanks: blankCostsFor_(blanks), ...rest });
+    }
+    if (body.action === "getBlank") {
+      const { blank, others } = await getBlankWhole(env.DB, body.id == null ? null : Number(body.id));
+      if (!blank && body.id != null) return jsonResponse({ status: "error", message: "That blank isn't on file any more." }, 404);
+      return jsonResponse({ status: "ok", blank: blank && blankCostsFor_([blank])[0], others });
     }
 
     // A blank's needle type must be one from Threads → Needle settings ("" / null = not set).

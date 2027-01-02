@@ -472,7 +472,7 @@ const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
   console.log("\n=== The style picker: ticks without redraws, select all / on file / clear ===");
   w._blanksAll = [{ id: 999, sku: "SP200", vendor: "SanMar", brand: "Sample Co", name: "SP200", colors: [], sizes: [] }];
-  w.showVendorFileImport_("update", () => {});
+  await w.showVendorFileImport_("update", () => {});
   const vfFile = d.getElementById("vfFile");
   d.getElementById("vfVendor").value = "SanMar";
   Object.defineProperty(vfFile, "files", { value: [named(read("testlib/fixtures/vendor-sdl-sample.csv"), "SanMar_SDL_N.csv")], configurable: true });

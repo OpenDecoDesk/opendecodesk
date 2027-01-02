@@ -100,10 +100,10 @@ const FAULT = "Line 1: unit price 84.25 does not match $1,234.50 on PO 1002 (ser
   const dom = new JSDOM("<body></body>", { runScripts: "dangerously", url: "https://admin.example.com/" }), w = dom.window, d = w.document;
   w.hoopApi_ = async (b) => { const x = await people[w.who](b); if (x.status >= 400) throw new Error(x.body.message); return x.body; };
   w.eval(`const escapeHtml = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"), adminDateTime_ = (x) => x, adminMoney_ = (n) => "$" + Number(n).toFixed(2), showToast = () => {}, vendorFileName_ = (n) => n;
-    const inventoryModal_ = (t, html) => { const ov = document.createElement("div"); ov.innerHTML = html; document.body.replaceChildren(ov); return { ov, close: () => ov.remove() }; };
+    const everyBlank_ = async () => []; const inventoryModal_ = (t, html) => { const ov = document.createElement("div"); ov.innerHTML = html; document.body.replaceChildren(ov); return { ov, close: () => ov.remove() }; };
     ${cut("const vendorXmlPretty_", "async function renderVendorIntegrations(")} window.log = showVendorLog_;
     ${cut("function oneAtATime_(", "// What opened a window may be gone")}
-    ${cut("function showVendorTest_(", "// Which of your blanks this vendor supplies")} window.test = showVendorTest_;`);
+    ${cut("async function showVendorTest_(", "// Which of your blanks this vendor supplies")} window.test = showVendorTest_;`);
   const until = async (fn) => { for (let i = 0; i < 200 && !fn(); i++) await new Promise(res => setTimeout(res, 5)); return fn(); };
   for (const [who, sees] of [["looks", false], ["costs", true]]) {
     w.who = who; await w.log({ id, name: "Vendor" });
@@ -114,7 +114,7 @@ const FAULT = "Line 1: unit price 84.25 does not match $1,234.50 on PO 1002 (ser
   }
   w._blanksAll = [];
   for (const [who, sees] of [["tester", false], ["costs", true]]) {
-    w.who = who; w.test({ id, name: "Vendor" });
+    w.who = who; await w.test({ id, name: "Vendor" });
     d.querySelector("#vtStyle").value = "AB100"; d.querySelector("#vtGo").click(); await until(() => /answered|Navy|Cannot/.test(d.body.textContent));
     ok(sees ? "Test connection's window shows a price to who sees costs" : "…and works, without one, for who doesn't", /answered/.test(d.body.textContent) && /\$84\.25/.test(d.body.textContent) === sees && (sees || !/no prices/.test(d.body.textContent)));
   }

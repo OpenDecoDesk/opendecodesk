@@ -433,15 +433,24 @@ are on the shelf for the color and size picked ("N ready to decorate") — what'
 aside. It's only a count: nothing is held for the customer. Finished stock ("N in stock") is shown
 instead when there is some.
 
-**In stock only** on the Blanks screen lists just what you have: it hides the sizes with 0 on hand, then the
-colors with no size left, then the blanks with no color left. "In stock" means on hand, so pieces set aside for
-orders count. A size below 0 is listed and marked **below 0**, because it's a mistake to put right. It works with
-the search, the filter beside it and **Show archived**; the search then looks at the listed colors and sizes only. A
-line above the list says how much is hidden, with **Show hidden sizes** to turn it off. Sizes with 0 on hand are worth
-nothing, so without a search the held value is the same with and without it. Archived blanks that still have stock aren't in the list or
-its totals until you tick **Show archived**; the line says how many pieces they hold, and the total says they are left
-out. Year-end inventory value comes from **Inventory & COGS**, which no filter here changes. It's off until you tick it,
-and off again when the page is reloaded.
+**What the Blanks screen lists.** It opens with **Only items in stock at some point in** a year ticked, the same option as in
+Count stock (below): of each blank, the sizes you had that year, also the ones used up by now, and not every
+color and size a vendor makes. Pick this year or last year beside it. In January it starts on last year, by your shop's clock.
+
+- Always listed as well: what is set aside for orders, what is below its reorder point (so **Below reorder point** misses nothing),
+  anything below 0, which is a mistake to put right, blanks added since January 1 of that year, and whatever you just added or
+  changed. A blank added that year that never had stock is listed without sizes.
+- The note above the list says that it isn't everything and how many blanks aren't listed. **Show all blanks** lists them all.
+  When a search finds nothing, **Search all blanks** looks through the rest.
+- The stock and its value under the list are the full totals with or without the option, because everything that isn't at 0
+  is listed. Archived blanks that still have stock aren't in them until you tick **Show archived**; the note says how many
+  pieces they hold. Year-end inventory value comes from **Inventory & COGS**, which no filter here changes.
+- **Edit** and the other buttons open the whole blank, with the sizes the list leaves out. **Receive order**, **Import**,
+  **Connected vendor** and the photo tools always work with every blank. So do the lists of blanks on other screens.
+- Untick it and it stays off until the page is reloaded, like the search and the other boxes.
+
+The shorter list takes less reading from the database, most of all after a change: every blank is then read again only when
+something needs them all.
 
 **Run order's transfer cards** know what's on the shelf too: a line whose transfers were already used, were
 marked received, or are covered by transfer stock is ready to press, and the card says which (or what's

@@ -110,14 +110,26 @@ test("Count stock settles a difference with a correction", async ({ page }) => {
   await expect(blankRow(page)).toContainText("M: 6");
 });
 
-test("In stock only hides the sizes with none on Blanks; Count stock lists what was in stock in the year, and the rest when asked, with the keyboard alone", async ({ page }) => {
+test("Blanks and Count stock open on what was in stock in the year, and list the rest when asked, with the keyboard alone", async ({ page }) => {
   await openBlanks(page);
-  const only = page.getByRole("checkbox", { name: "In stock only" });
-  await only.focus();
-  await page.keyboard.press("Space");
+  // L never had any. Editing the blank from a list without L still has it, and saving keeps it.
+  const only = page.getByRole("checkbox", { name: /^Only items in stock at some point in 20\d\d$/ });
+  await expect(only).toBeChecked();
   await expect(blankRow(page)).toContainText("M: 6");
   await expect(blankRow(page)).not.toContainText("L: 0");
-  await expect(page.getByRole("status").filter({ hasText: "Hidden, with 0 on hand: 1 size." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "This isn't everything" })).toBeVisible();
+  await only.focus();
+  await page.keyboard.press("Space");
+  await expect(blankRow(page)).toContainText("L: 0");
+  await page.keyboard.press("Space");
+  await expect(blankRow(page)).not.toContainText("L: 0");
+  await expect(only).toBeFocused();
+  await blankRow(page).getByRole("button", { name: "Edit" }).click();
+  const edit = page.getByRole("dialog", { name: /Edit blank/ });
+  await expect(sizeRow(edit, "L")).toBeVisible();
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(blankRow(page)).toContainText("L: 0");   // just changed: listed whole
   // The count window opens on what was in stock at some point in the year: L never was. A count typed is there before,
   // during and after the list changes, and nothing is recorded.
   await page.getByRole("button", { name: "Count stock…" }).click();
@@ -154,7 +166,7 @@ test("In stock only hides the sizes with none on Blanks; Count stock lists what 
   await page.getByRole("dialog", { name: /Discard/ }).getByRole("button", { name: /Discard/ }).click();
   await expect(dlg).toHaveCount(0);
   await expect(blankRow(page)).toContainText("M: 6");
-  await page.getByRole("button", { name: "Show hidden sizes" }).click();
+  await page.getByRole("button", { name: "Show all blanks" }).click();
   await expect(blankRow(page)).toContainText("L: 0");
 });
 

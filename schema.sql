@@ -1395,6 +1395,7 @@ CREATE INDEX IF NOT EXISTS idx_verif_org_order_sent  ON design_verifications(org
 CREATE INDEX IF NOT EXISTS idx_products_org          ON products(orgId, visible, sortOrder);
 CREATE INDEX IF NOT EXISTS idx_blank_sizes           ON blank_sizes(blankId);
 CREATE INDEX IF NOT EXISTS idx_blank_sizes_in_stock  ON blank_sizes(blankId, color, size) WHERE quantity <> 0;   -- migrations/0159
+CREATE INDEX IF NOT EXISTS idx_blank_sizes_reorder   ON blank_sizes(blankId, color, size) WHERE reorderPoint IS NOT NULL;   -- migrations/0159
 CREATE INDEX IF NOT EXISTS idx_blank_colors          ON blank_colors(blankId);
 CREATE INDEX IF NOT EXISTS idx_inventory_type  ON inventory(productType, size);
 CREATE INDEX IF NOT EXISTS idx_blanks_type     ON blanks(productType);

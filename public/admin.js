@@ -303,6 +303,8 @@ const ADMIN_ACTIONS_ = {
   machineTaskDone_(){ machineMaintDone_(this.dataset.mid, this.dataset.tid); },
   showShipmentHistoryModal_(event){ event.preventDefault(); showShipmentHistoryModal_(Number(this.dataset.sid)); },
   paidUnrunUseStock_(){ paidUnrunUseStock_(this); },
+  // The blanks whose prices to check needn't have been in stock this year: the link opens the screen on all of them.
+  openAllBlanks_(){ blanksView_().inStock = false; },
 };
 const ADMIN_EVENT_ATTRS_ = { click: "adminAction", change: "adminChange", input: "adminInput", submit: "adminSubmit", keydown: "adminKeydown" };
 function adminDispatch_(event){
@@ -624,8 +626,14 @@ const _listInFlight = new Map();     // "<action>[/stock]" → the reply on its 
 const listCacheKey_ = (body) => body && LIST_CACHE_ACTIONS_[body.action] ? body.action + (body.stockOnly ? "/stock" : "") : null;
 function listCacheCopy_(v){ try{ return structuredClone(v); }catch(e){ return JSON.parse(JSON.stringify(v)); } }
 function listCacheClear_(){ try{ _listCache = new Map(); }catch(e){ /* called before this part of the script ran: nothing held yet */ } }
+// The Blanks screen with only a year's sizes reads its own list after a change, and nothing there takes one from the answer:
+// these ask to leave it out, so the whole list isn't made again after each of them, only when something next needs it.
+const LEAVE_LIST_ = new Set(["createBlank", "updateBlank", "deleteBlank", "mergeBlanks", "setBlankArchived", "receiveBlankOrder", "writeOffBlanks",
+  "voidInventoryMovement", "restoreInventoryMovement", "removeBlankImages", "importBlanks", "applyVendorBlanks"]);
+const leaveList_ = (body) => body && LEAVE_LIST_.has(body.action) && blanksShown_.year !== null && document.getElementById("blanksPanel") ? { ...body, noList: true } : body;
 // The request to send for a list: the same, plus the version of the copy held (if any).
 function listCacheAsk_(body){
+  body = leaveList_(body);
   const k = listCacheKey_(body), held = k ? _listCache.get(k) : null;
   if(!k){
     // A change: say which blanks copy is held, so an answer that carries the blanks can send only those that
@@ -5261,8 +5269,8 @@ function showVendorConnect_(existing, labels, onDone){
 }
 
 // Test a connection with one style: what comes back (colors, sizes, prices, images) next to what's on file.
-function showVendorTest_(conn, onDone){
-  const mine = (window._blanksAll || []).filter(b => b.sku && !b.archivedAt && (b.vendorConnectionId === conn.id || sameVendorName_(b.vendor, conn.name)));
+async function showVendorTest_(conn, onDone){
+  const mine = (await everyBlank_().catch(() => [])).filter(b => b.sku && !b.archivedAt && (b.vendorConnectionId === conn.id || sameVendorName_(b.vendor, conn.name)));
   const { ov, close } = inventoryModal_("Test " + escapeHtml(conn.name), `<div style="font-size:13px;">
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">Style # <input id="vtStyle" list="vtList" placeholder="e.g. K540" style="padding:5px 7px;border:1px solid #ccc;border-radius:4px;width:160px;">
         <datalist id="vtList">${mine.map(b => `<option value="${escapeHtml(b.sku)}">${escapeHtml(b.name)}</option>`).join("")}</datalist>
@@ -5289,9 +5297,10 @@ function showVendorTest_(conn, onDone){
 }
 
 // Which of your blanks this vendor supplies (their SKU = its style #). Pre-ticks the ones whose vendor matches.
-function showVendorLinkBlanks_(conn, onDone){
+async function showVendorLinkBlanks_(conn, onDone){
+  let every; try { every = await everyBlank_(); } catch (e) { showToast("Couldn't load the blanks: " + e.message, true); return; }
   // Archived blanks (migrations/0104) are left out, unless already linked to this vendor.
-  const all = (window._blanksAll || []).filter(b => !b.archivedAt || b.vendorConnectionId === conn.id);
+  const all = every.filter(b => !b.archivedAt || b.vendorConnectionId === conn.id);
   const ticked = (b) => b.vendorConnectionId === conn.id || (b.vendorConnectionId == null && sameVendorName_(b.vendor, conn.name));
   const { ov, close } = inventoryModal_("Blanks from " + escapeHtml(conn.name), `<div style="font-size:13px;color:#555;margin-bottom:8px;">Tick the blanks this vendor supplies. Their SKU is used as the vendor's style #.</div>
     <div style="max-height:50vh;overflow:auto;border:1px solid #eee;border-radius:6px;">${all.map(b => `<label style="display:flex;gap:8px;align-items:center;padding:4px 8px;font-size:13px;border-bottom:1px solid #f3f3f3;"><input type="checkbox" class="vlb" value="${b.id}"${ticked(b) ? " checked" : ""}> <b>${escapeHtml(b.sku || "(no SKU)")}</b> ${escapeHtml(b.name)} <span style="color:var(--ink-soft);">${escapeHtml(b.vendor || "")}</span></label>`).join("") || `<div style="padding:8px;color:var(--ink-soft);">No blanks yet.</div>`}</div>
@@ -5303,7 +5312,6 @@ function showVendorLinkBlanks_(conn, onDone){
       close(); showToast(`${r.linked} blank${r.linked === 1 ? "" : "s"} linked to ${conn.name}.`); if (onDone) onDone();
     } catch (e) { showToast("Couldn't link the blanks: " + e.message, true); }
   });
-  if (!(window._blanksAll || []).length) hoopApi_({ action: "getBlanks" }).then(r => { window._blanksAll = r.blanks || []; if (!window._blanksAll.length) return; close(); showVendorLinkBlanks_(conn, onDone); }, () => {});
 }
 
 // Live data for blanks or typed styles, a few styles per request, into the review window.
@@ -5329,9 +5337,10 @@ async function fetchFromVendors_(jobs, opts){
 async function refreshBlanksFromVendors_(blankIds, onDone){
   let conns = window._vendorConnections;
   if (!conns) { try { conns = (await hoopApi_({ action: "listVendorConnections" })).connections || []; } catch (e) { showToast("Couldn't load the vendor connections: " + e.message, true); return; } }
-  const blanks = (window._blanksAll || []).filter(b => b.vendorConnectionId && b.sku && (blankIds ? blankIds.includes(b.id) : !b.archivedAt));   // "all": not the archived (migrations/0104)
+  let all; try { all = await everyBlank_(); } catch (e) { showToast("Couldn't load the blanks: " + e.message, true); return; }
+  const blanks = all.filter(b => b.vendorConnectionId && b.sku && (blankIds ? blankIds.includes(b.id) : !b.archivedAt));   // "all": not the archived (migrations/0104)
   if (!blanks.length) { showToast(conns.length ? "No blanks are linked to a connected vendor yet — Settings → Vendor integrations → Link blanks." : "No vendor is connected yet — Settings → Vendor integrations."); return; }
-  const { ov, close } = inventoryModal_("Refreshing from vendors", `<div id="rfStatus" role="status" style="font-size:13px;color:#555;">Starting…</div>`, 520);
+  const { ov, close } = inventoryModal_("Refreshing from vendors", `${blankIds ? "" : everyBlankNote_().replace("every blank on file", "every blank linked to a connected vendor")}<div id="rfStatus" role="status" style="font-size:13px;color:#555;">Starting…</div>`, 520);
   const res = await fetchFromVendors_(blanks.map(b => ({ connectionId: b.vendorConnectionId, style: b.sku, brand: b.brand })), { onProgress: (t) => { const el = ov.querySelector("#rfStatus"); if (el) el.textContent = t; } });
   close();
   if (res.problems.length) showToast(`${res.problems.length} style${res.problems.length === 1 ? "" : "s"} couldn't be fetched: ${res.problems.slice(0, 3).join("; ")}`);
@@ -22769,10 +22778,20 @@ function drawAround_(root, html, at, twin){
   }
   return true;
 }
+// "Only items in stock at some point in <year>", on the Blanks screen and in Count stock: this year or last, on the shop's
+// clock. In January it starts on last year: that is the one being counted for.
+function stockYears_(){
+  const today = localToday_(), now = Number(today.slice(0, 4));
+  return { years: [now, now - 1], first: today.slice(5, 7) === "01" ? now - 1 : now };
+}
+function stockYearHtml_(id, yearId, { on, year, title, attrs = "" }){
+  return `<span style="font-size:13px;display:inline-flex;gap:6px;align-items:center;"><label style="cursor:pointer;" title="${escapeHtml(title)}"><input type="checkbox" id="${id}"${attrs}${on ? " checked" : ""}> Only items in stock at some point in</label>
+        <select id="${yearId}"${attrs} aria-label="Year" style="font-size:13px;padding:3px 4px;border:1px solid #ccc;border-radius:4px;">${stockYears_().years.map(y => `<option value="${y}"${y === year ? " selected" : ""}>${y}</option>`).join("")}</select></span>`;
+}
+// The year is part of the box's name for a screen reader, and can't be picked while the box is off.
+function nameStockYear_(box, yearBox){ yearBox.disabled = !box.checked; box.setAttribute("aria-label", `Only items in stock at some point in ${yearBox.value}`); }
 function showStockCount_(kind, onDone){
   const isB = kind === "blanks", perm = isB ? "inventory.blanks" : "inventory.transfers", noun = isB ? "blank" : "transfer", unit = isB ? "size" : "transfer";
-  // The years to choose from, on the shop's clock. In January the year that just ended is the one being counted for.
-  const today = localToday_(), thisYear = Number(today.slice(0, 4)), firstYear = today.slice(5, 7) === "01" ? thisYear - 1 : thisYear;
   const { ov, dismiss, markClean } = inventoryModal_(isB ? "Count stock — blanks" : "Count stock — transfers", `
     <div style="font-size:13px;color:#555;margin-bottom:6px;line-height:1.5;">Type what you counted in <b>Counted</b>. A row that's off shows how to settle it:
       <b>Past orders…</b> takes out stock that made orders used but never recorded (try it first when you're short),
@@ -22782,8 +22801,7 @@ function showStockCount_(kind, onDone){
     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:2px 0 10px;">
       <input type="search" id="scSearch" data-no-dirty placeholder="Search ${isB ? "blanks, colors, sizes" : "transfers"}…" aria-label="Search" style="font-size:13px;padding:6px 10px;border:1px solid #ccc;border-radius:4px;min-width:220px;">
       <label style="font-size:13px;cursor:pointer;"><input type="checkbox" id="scDiffOnly" data-no-dirty> Only rows with a difference</label>
-      <span style="font-size:13px;display:inline-flex;gap:6px;align-items:center;"><label style="cursor:pointer;" title="The ${unit}s that had any in the system at some point in the year, also if there are none now. The others aren't counted or changed."><input type="checkbox" id="scInStock" data-no-dirty checked> Only items in stock at some point in</label>
-        <select id="scYear" data-no-dirty aria-label="Year" style="font-size:13px;padding:3px 4px;border:1px solid #ccc;border-radius:4px;">${[thisYear, thisYear - 1].map(y => `<option value="${y}"${y === firstYear ? " selected" : ""}>${y}</option>`).join("")}</select></span>
+      ${stockYearHtml_("scInStock", "scYear", { on: true, year: stockYears_().first, attrs: " data-no-dirty", title: `The ${unit}s that had any in the system at some point in the year, also if there are none now. The others aren't counted or changed.` })}
     </div>
     <div style="display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;font-size:13px;color:#555;line-height:1.5;">
       <span id="scHidden" role="status"></span>
@@ -22810,7 +22828,7 @@ function showStockCount_(kind, onDone){
   const only = ov.querySelector("#scInStock"), yearBox = ov.querySelector("#scYear");
   const wanted = () => only.checked ? Number(yearBox.value) : null;
   let listed;
-  const nameBoxes = () => { yearBox.disabled = !only.checked; only.setAttribute("aria-label", `Only items in stock at some point in ${yearBox.value}`); };
+  const nameBoxes = () => nameStockYear_(only, yearBox);
   nameBoxes();
   // The rows the window has in hand: what was typed, refused or is being saved in them mustn't be lost, so each list is asked
   // to have them too. One that was asked for and doesn't come back isn't on file any more; one that wasn't asked for and
@@ -23841,7 +23859,7 @@ async function showBlankHistoryModal(blank, onDone){
     const reason = ans.reason;
     try {
       const mark = stockCountSteps_, r = await fetch("/api/orders", { method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({ action: "voidInventoryMovement", key: adminKey, movementId: Number(idStr), reason }) });
+        body: JSON.stringify(leaveList_({ action: "voidInventoryMovement", key: adminKey, movementId: Number(idStr), reason })) });
       const d = await r.json();
       if (d.code === "alreadyUsed") { voidRefusedNotice_(d.message); return; }
       if (!r.ok || d.status === "error") { stockCountAgain_(); showToast("Couldn't void it: " + ((d && d.message) || "Unknown"), true); return; }
@@ -27817,7 +27835,6 @@ async function renderCommunications(app, opts){
 
 // "Refresh all from connected vendors": the reminder's blanks, fetched live into the review window.
 async function refreshPriceReminderFromVendors_(){
-  if (!window._blanksAll || !window._blanksAll.length) { try { window._blanksAll = (await hoopApi_({ action: "getBlanks" })).blanks || []; } catch (e) { showToast("Couldn't load the blanks: " + e.message, true); return; } }
   const ids = [...document.querySelectorAll(".price-check-blank")].map(el => Number(el.dataset.id)).filter(Boolean);
   await refreshBlanksFromVendors_(ids.length ? ids : null, () => refreshComms_());
 }
@@ -27833,7 +27850,7 @@ function priceReminderHtml_(pr) {
     <div style="font-size:13px;color:#555;margin:0 0 8px;">Every 30 days the roll-up lists blanks used by products on sale whose vendor prices haven't been checked in 30 days, and products priced on blank prices that have since changed. ${when}${pr.lastSentAt ? ` Last sent ${escapeHtml(day(pr.lastSentAt))}.` : ""}
       ${blanks.length ? `<button type="button" class="admin-btn" style="font-size:12px;padding:3px 10px;margin-left:6px;" data-need="inventory.blanks:edit" data-admin-action="refreshPriceReminderFromVendors_">Refresh all from connected vendors</button>` : ""}</div>
     ${blanks.length ? `<div style="font-size:13px;margin-bottom:8px;">${blanks.map(b => `<div class="price-check-blank" data-id="${b.id}" style="padding:3px 0;"><b>${escapeHtml(b.name)}</b> <span style="color:#666;">${escapeHtml(b.vendor || "")} · ${escapeHtml(b.checkedAt ? "checked " + day(b.checkedAt) : "never checked")} · ${Number(b.sizesWithPrice) || 0}/${Number(b.sizes) || 0} sizes priced · used by ${escapeHtml((b.products || []).map(p => p.name + " (" + (p.orgName || p.orgId) + ")").join(", "))}</span></div>`).join("")}
-      <a href="#inventory" style="font-size:12px;">Open Blanks →</a></div>` : ""}
+      <a href="#inventory" data-admin-action="openAllBlanks_" style="font-size:12px;">Open Blanks →</a></div>` : ""}
     ${products.length ? `<div style="font-size:13px;">${products.map(p => `<div class="price-check-product" style="padding:3px 0;"><a href="#catalog/orgs/${encodeURIComponent(p.orgId)}/products/${encodeURIComponent(p.productId)}/edit"><b>${escapeHtml(p.name)}</b></a> <span style="color:#666;">(${escapeHtml(p.orgName || p.orgId)}) — ${escapeHtml(p.changes.map(c => `${c.blankName}${c.color ? " " + c.color : ""}${c.size ? " " + c.size : ""} ${money(c.from)} → ${money(c.to)}`).join("; "))}</span></div>`).join("")}</div>` : ""}`;
 }
 
@@ -28872,7 +28889,7 @@ async function renderAdminBlanks(app) {
           <option value="">All blanks</option><option value="sale">For sale</option><option value="testing">For testing / shop use</option>
           <option value="onsale">On a product for sale</option><option value="unlinked">Not linked to any product</option><option value="low">Below reorder point</option></select>
         <label style="font-size:13px;display:inline-flex;gap:4px;align-items:center;" title="Archived blanks are retired: off this list, product linking and vendor matching. Their stock and history stay."><input type="checkbox" id="blankShowArchived"${blanksView_().archived ? " checked" : ""}> Show archived</label>
-        <label style="font-size:13px;display:inline-flex;gap:4px;align-items:center;" title="Hides the sizes with 0 on hand, then the colors and blanks with nothing left. Pieces set aside for orders are still on hand."><input type="checkbox" id="blankInStock"${blanksView_().inStock ? " checked" : ""}> In stock only</label>
+        ${stockYearHtml_("blankInStock", "blankYear", { on: blanksView_().inStock, year: blanksView_().year, title: "The sizes that had any in the system at some point in the year, also if there are none now. What is set aside for orders or below its reorder point, and blanks added since, are always listed." })}
         <button type="button" class="admin-btn" id="blankAddBtn" data-need="inventory.blanks:edit">+ New blank</button>
         <button type="button" class="admin-btn admin-btn-secondary" id="blankOrderBtn" data-need="inventory.blanks:edit" title="Record a whole vendor order: several blanks, shipping, R&amp;D and personal items">Receive order</button>
         ${adminMenuHtml_("Import", [
@@ -28895,7 +28912,7 @@ async function renderAdminBlanks(app) {
       </div>
       <div style="display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;font-size:13px;color:#555;line-height:1.5;">
         <span id="blankHidden" role="status"></span>
-        <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="blankShowHidden" style="margin-bottom:8px;" hidden>Show hidden sizes</button>
+        <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="blankShowHidden" style="margin-bottom:8px;" hidden>Show all blanks</button>
       </div>
       <div id="blanksPanel" data-keep-scroll="blanks" style="overflow:auto;max-height:66vh;border:1px solid var(--card-line);border-radius:4px;"><div class="admin-summary">Loading&hellip;</div></div>
     </div>
@@ -28904,10 +28921,10 @@ async function renderAdminBlanks(app) {
   document.getElementById("blankSearch").addEventListener("input", () => drawBlanks_(app));
   document.getElementById("blankGroup").addEventListener("change", () => drawBlanks_(app));
   document.getElementById("blankShowArchived").addEventListener("change", () => drawBlanks_(app));
-  document.getElementById("blankInStock").addEventListener("change", () => drawBlanks_(app));
-  document.getElementById("blankShowHidden").onclick = () => { const c = document.getElementById("blankInStock"); c.checked = false; drawBlanks_(app); c.focus(); };
-  const refresh = () => refreshBlanks_(app);
-  document.getElementById("blankAddBtn").onclick = () => showBlankModal(null, refresh);
+  for (const id of ["blankInStock", "blankYear"]) document.getElementById(id).addEventListener("change", () => relistBlanks_(app));
+  document.getElementById("blankShowHidden").onclick = () => { showAllBlanks_(app); document.getElementById("blankInStock").focus(); };
+  const refresh = (made) => refreshBlanks_(app, made);
+  document.getElementById("blankAddBtn").onclick = () => withBlank_(null, () => showBlankModal(null, refresh), app);
   document.getElementById("blankOrderBtn").onclick = () => showReceiveOrderModal(refresh);
   document.getElementById("blankCountBtn").onclick = () => showStockCount_("blanks", refresh);
   document.getElementById("blankImportPdfBtn").onclick = () => document.getElementById("blankImportPdfFile").click();
@@ -28944,9 +28961,10 @@ function showBlankVendorMenu_(){
 // Blanks → Repair photo thumbnails: every blank photo in the image store whose 320px "-thumb" copy doesn't load
 // (vendor downloads before 2026-10-19 never got one) gets it made now, the same way a new download does.
 async function repairBlankThumbs_(onDone){
-  const urls = [...new Set((window._blanksAll || []).flatMap(b => (b.colors || []).flatMap(c => (c.images || []).map(im => typeof im === "object" ? im.url : im)))
+  let blanks; try { blanks = await everyBlank_(); } catch (e) { showToast("Couldn't load the blanks: " + e.message, true); return; }
+  const urls = [...new Set(blanks.flatMap(b => (b.colors || []).flatMap(c => (c.images || []).map(im => typeof im === "object" ? im.url : im)))
     .filter(u => /\/uploads\/[a-z0-9-]+\/[0-9a-f]{32}\.[a-z0-9]+$/i.test(String(u || ""))))];
-  const { ov, close } = inventoryModal_("Repair photo thumbnails", `<div id="rtBody" style="font-size:13px;">
+  const { ov, close } = inventoryModal_("Repair photo thumbnails", `<div id="rtBody" style="font-size:13px;">${everyBlankNote_()}
       <div id="rtStep" aria-live="polite">Checking ${urls.length} photo${urls.length === 1 ? "" : "s"}…</div>
       <div style="height:12px;background:#e5e7eb;border-radius:6px;overflow:hidden;margin:10px 0;"><div id="rtFill" style="height:100%;width:0;background:var(--accent,#2563eb);transition:width .2s;"></div></div>
       <div id="rtEnd"></div></div>`, 520);
@@ -29055,7 +29073,7 @@ function duplicatesInColor_(photos){
   });
 }
 async function findDuplicateBlankPhotos_(onDone){
-  const blanks = window._blanksAll || [];
+  let blanks; try { blanks = await everyBlank_(); } catch (e) { showToast("Couldn't load the blanks: " + e.message, true); return; }
   const work = [];
   for (const b of blanks) for (const c of b.colors || []) {
     const imgs = (c.images || []).map((im, i) => ({ i, url: String(typeof im === "object" && im ? im.url : im || ""), loc: typeof im === "object" && im && im.locationId != null ? im.locationId : null })).filter(x => x.url);
@@ -29063,7 +29081,7 @@ async function findDuplicateBlankPhotos_(onDone){
     if (imgs.length > 1 || (imgs.length && (b.colors || []).length > 1)) work.push({ blank: b, color: c.color || "", photos: imgs });
   }
   const total = work.reduce((n, w) => n + w.photos.length, 0);
-  const { ov, close } = inventoryModal_("Find duplicate photos", `<div id="dpBody" style="font-size:13px;">
+  const { ov, close } = inventoryModal_("Find duplicate photos", `${everyBlankNote_()}<div id="dpBody" style="font-size:13px;">
       <div id="dpStep" aria-live="polite">Comparing ${total} photo${total === 1 ? "" : "s"} on ${work.length} color${work.length === 1 ? "" : "s"}…</div>
       <div style="height:12px;background:#e5e7eb;border-radius:6px;overflow:hidden;margin:10px 0;"><div id="dpFill" style="height:100%;width:0;background:var(--accent,#2563eb);transition:width .2s;"></div></div>
     </div>`, 900);
@@ -29129,42 +29147,104 @@ async function findDuplicateBlankPhotos_(onDone){
   };
 }
 
-// The Blanks screen's search + group, kept between redraws (and visits) so an edit never loses them.
-function blanksView_() { return (window._blanksView = window._blanksView || { q: "", group: "" }); }
+// The Blanks screen's boxes, kept between redraws (and visits) so an edit never loses them. inStock, year: "Only items in stock
+// at some point in <year>", on until someone turns it off. touched: the blanks added or changed here, which stay listed, whole.
+function blanksView_() {
+  const v = window._blanksView = window._blanksView || { q: "", group: "", inStock: true, touched: new Set() }, { years, first } = stockYears_();
+  if (!years.includes(v.year)) v.year = first;
+  return v;
+}
+// What the boxes say, taken from the screen.
+function readBlanksView_() {
+  const view = blanksView_(), at = (id) => document.getElementById(id);
+  view.q = (at("blankSearch") || {}).value || "";
+  view.group = (at("blankGroup") || {}).value || "";
+  view.archived = !!(at("blankShowArchived") || {}).checked;
+  if (at("blankInStock")) { view.inStock = at("blankInStock").checked; view.year = Number(at("blankYear").value); nameStockYear_(at("blankInStock"), at("blankYear")); }
+  return view;
+}
+// What the screen lists. With the option on that is part of the blanks, each with part of its sizes (getBlanksInStock): it is
+// kept here and never in _blanksAll, which is every blank, whole, or null. Whatever needs them all asks everyBlank_, and a
+// blank is opened from here by reading it whole (withBlank_), so nothing can be saved from a part.
+// { year: the year it is of, or null for everything; blanks, related, unlisted, unlistedArchived }
+let blanksShown_ = { year: null };
+const shownBlanks_ = () => blanksShown_.year === null ? window._blanksAll || [] : blanksShown_.blanks;
+async function everyBlank_() {
+  if (!(window._blanksAll || []).length) window._blanksAll = (await hoopApi_({ action: "getBlanks" })).blanks || [];
+  return window._blanksAll;
+}
+// For the tools that go through every blank: said in their window when the list behind it is only part of them.
+const everyBlankNote_ = () => document.getElementById("blanksPanel") && blanksShown_.year !== null
+  ? `<div class="every-blank" style="color:#555;margin-bottom:8px;">This covers every blank on file, also the ones the list leaves out.</div>` : "";
+// Opens a window on a blank (null: a new one) with the whole blank, and every other one's name in _blanksCache.
+async function withBlank_(id, open, app) {
+  if (blanksShown_.year === null) {
+    const blank = id === null ? null : (window._blanksCache || []).find(x => x.id === id);
+    if (id === null || blank) open(blank);
+    return;
+  }
+  if (withBlank_.busy) return;
+  withBlank_.busy = true;
+  const panel = document.getElementById("blanksPanel");
+  try {
+    const d = await hoopApi_({ action: "getBlank", id });
+    if (!panel || !panel.isConnected) return;   // left the screen meanwhile
+    window._blanksCache = d.blank ? [d.blank, ...d.others] : d.others;
+    open(d.blank);
+  } catch (e) { showToast("Couldn't open it: " + e.message, true); if (e.status === 404) refreshBlanks_(app); }
+  finally { withBlank_.busy = false; }
+}
 
 // After any change on the Blanks screen: reload the list in place — the search, group and scroll stay where they
-// were — and briefly highlight the blanks that changed (new, or anything about them different).
-async function refreshBlanks_(app) {
-  const before = new Map((window._blanksAll || []).map(b => [b.id, JSON.stringify(b)]));
+// were — and briefly highlight the blanks that changed (new, or anything about them different). made: the id of the blank
+// that was added or changed, or a file's results ({ blankId }); they stay listed, whatever year is chosen.
+async function refreshBlanks_(app, made) {
+  for (const x of [].concat(made || [])) { const id = Number(x && typeof x === "object" ? x.blankId : x); if (Number.isInteger(id) && id > 0) blanksView_().touched.add(id); }
+  const before = new Map(shownBlanks_().map(b => [b.id, JSON.stringify(b)]));
   await keepView_(() => loadBlanksPanel(app));
-  const changed = (window._blanksAll || []).filter(b => before.get(b.id) !== JSON.stringify(b)).map(b => b.id);
+  const changed = shownBlanks_().filter(b => before.get(b.id) !== JSON.stringify(b)).map(b => b.id);
   flashRows_(changed.map(id => `[data-blank-row="${id}"]`));
   return changed;
 }
+// Another list was asked for (the box or the year).
+function relistBlanks_(app) { drawBlanks_(app); return loadBlanksPanel(app); }
+function showAllBlanks_(app) { document.getElementById("blankInStock").checked = false; return relistBlanks_(app); }
 
-async function loadBlanksPanel(app) {
+// Of two lists on their way the one asked for last counts.
+let blanksTurn_ = 0, blanksLoading_ = null;
+function loadBlanksPanel(app) { return blanksLoading_ = loadBlanks_(app, ++blanksTurn_); }
+async function loadBlanks_(app, turn) {
   const panel = document.getElementById("blanksPanel");
   if (!panel) return;
+  const view = readBlanksView_(), year = view.inStock ? view.year : null, other = panel.dataset.listed === "1" && year !== blanksShown_.year;
+  // The list on the screen stays when another one can't be had, and the boxes go back to what it is.
+  const failed = (message) => {
+    if (turn !== blanksTurn_) return blanksLoading_;
+    if (!other || !document.getElementById("blankInStock")) { panel.innerHTML = `<div class="admin-empty">${escapeHtml(message)}</div>`; return; }
+    document.getElementById("blankInStock").checked = blanksShown_.year !== null;
+    if (blanksShown_.year !== null) document.getElementById("blankYear").value = blanksShown_.year;
+    drawBlanks_(app);
+    showToast("The list wasn't changed: " + message, true);
+  };
   await loadProductCategories_();   // the groups and their headings (Catalog → Product categories)
   try {
-    const asked = listCacheAsk_({action: "getBlanks", key: adminKey});
+    const asked = year === null ? listCacheAsk_({action: "getBlanks", key: adminKey}) : { action: "getBlanksInStock", year, ids: [...view.touched], key: adminKey };
     const res = await fetch("/api/orders", {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify(asked)
     });
     const data = listCacheTake_(asked, await res.json());
-    if (!res.ok || data.status === "error") {
-      panel.innerHTML = `<div class="admin-empty">${escapeHtml((data && data.message) || "Couldn't load blanks.")}</div>`;
-      return;
-    }
-    window._blanksAll = data.blanks || [];
+    if (turn !== blanksTurn_) return blanksLoading_;
+    if (!res.ok || data.status === "error") return failed((data && data.message) || "Couldn't load blanks.");
+    window._blanksAll = year === null ? data.blanks || [] : null;
+    blanksShown_ = year === null ? { year } : { year, blanks: data.blanks || [], related: data.related || [], unlisted: Number(data.unlisted) || 0, unlistedArchived: Number(data.unlistedArchived) || 0 };
     window._blanksReserved = data.reserved || {};   // "<blankId>|<color>|<size>" → pieces set aside for orders
-    window._blanksPriceCheck = data.needsPriceCheck || [];   // blank ids on products on sale, prices not checked in 30 days
     window._blankProducts = data.products || {};   // blankId → the products that use it (none = not linked)
     window._blanksLow = data.lowStock || {};   // "<blankId>|<color>|<size>" → {keep, free, onOrder}: below its reorder point (migrations/0074)
+    panel.dataset.listed = "1";
     drawBlanks_(app);
   } catch(e) {
-    panel.innerHTML = `<div class="admin-empty">Couldn't reach the server.</div>`;
+    return failed("Couldn't reach the server.");
   }
 }
 
@@ -29176,41 +29256,24 @@ function blankColors_(b) {
   (b.sizes || []).forEach(s => (byColor[s.color || ""] = byColor[s.color || ""] || { color: s.color || "", sizes: [] }).sizes.push(s));
   return Object.values(byColor);
 }
-// In stock only: a copy of the blank with just the sizes in stock, and the colors that have one; null when none has. For
-// the list alone: its buttons take the whole blank from _blanksCache, so Edit never saves a blank without its other sizes.
-function blankInStock_(b) {
-  const colors = blankColors_(b).map(c => ({ ...c, sizes: (c.sizes || []).filter(s => inStock_(s.quantity)) })).filter(c => c.sizes.length);
-  return colors.length ? { ...b, whole: b, colors, sizes: colors.flatMap(c => c.sizes.map(s => s.color != null ? s : { ...s, color: c.color || "" })) } : null;
-}
-// What In stock only leaves out, said above the list. `listed`: the blanks the other filters show without it; `shown`: the
-// ones it leaves; `archived`: blanks with stock that are off the list because they are archived — still pieces on the
-// shelf, and in no total here.
-function blanksHiddenNote_(on, listed, shown, archived) {
+// Above the list: that it isn't everything, and what is listed. `list`: the blanks shown; `archived`: blanks with stock that are
+// off the list because they are archived — still pieces on the shelf, and in no total here.
+function blanksNote_(view, list, archived) {
   const text = document.getElementById("blankHidden"), btn = document.getElementById("blankShowHidden");
   if (!text || !btn) return;
-  const sizesOf = (b) => blankColors_(b).flatMap(c => (c.sizes || []).map(s => ({ n: Number(s.quantity) || 0, key: [b.id, s.color != null ? s.color : (c.color || ""), s.size].join("|") })));
-  const out = on ? listed.flatMap(sizesOf).filter(z => !inStock_(z.n)) : [], sizes = out.length;
-  const held = out.reduce((t, z) => t + (Number((window._blanksReserved || {})[z.key]) || 0), 0);
-  let colors = 0, blanks = 0;
-  if (on) listed.forEach(b => {
-    const cols = blankColors_(b), none = cols.filter(c => !(c.sizes || []).some(s => inStock_(s.quantity)));
-    colors += none.length;
-    if (none.length === cols.length) blanks++;
-  });
-  // In stock, but found only by a color or size it has none of.
-  const missed = on ? listed.length - blanks - shown.length : 0;
-  const below = on ? shown.flatMap(sizesOf).filter(z => z.n < 0).length : 0;
-  const arch = archived.flatMap(sizesOf), pieces = arch.reduce((t, z) => t + Math.max(0, z.n), 0), archBelow = arch.filter(z => z.n < 0).length;
-  const whole = [colors ? countOf_(colors, "whole color") : "", blanks ? countOf_(blanks, "whole blank") : ""].filter(Boolean).join(" and ");
-  const say = !on ? "" : [
-    sizes ? `Hidden, with 0 on hand: ${countOf_(sizes, "size")}${whole ? `, leaving out ${whole}` : ""}.` : whole ? `Hidden: ${whole} with no sizes.` : listed.length ? "In stock only hides nothing." : "",
-    held ? `${countOf_(held, "piece")} set aside for orders ${held === 1 ? "is" : "are"} of hidden sizes, though none are on hand.` : "",
-    missed ? `${countOf_(missed, "blank")} with stock ${missed === 1 ? "is" : "are"} left out as well: only a hidden size matches.` : "",
+  const { year, unlisted, unlistedArchived } = blanksShown_, reading = year !== (view.inStock ? view.year : null);
+  const sizesOf = (b) => (b.sizes || []).map(s => Number(s.quantity) || 0);
+  const below = list.flatMap(sizesOf).filter(n => n < 0).length;
+  const arch = archived.flatMap(sizesOf), pieces = arch.reduce((t, n) => t + Math.max(0, n), 0), archBelow = arch.filter(n => n < 0).length;
+  const away = [unlisted ? countOf_(unlisted, "blank") : "", view.archived && unlistedArchived ? countOf_(unlistedArchived, "archived blank") : ""].filter(Boolean).join(" and ");
+  const say = reading ? "Reading the list…" : year === null ? "" : [
+    `This isn't everything: only sizes in stock at some point in ${year} are listed, with what is set aside for orders or below its reorder point, and blanks added since then.`,
+    away ? `${away} ${unlisted + (view.archived ? unlistedArchived : 0) === 1 ? "isn't" : "aren't"} listed.` : "",
     below ? `${countOf_(below, "size")} ${below === 1 ? "is" : "are"} below 0, which is a mistake to put right in Count stock.` : "",
     archived.length ? `Not listed or in the totals: ${countOf_(archived.length, "archived blank")} with ${[pieces || !archBelow ? `${countOf_(pieces, "piece")} on hand` : "", archBelow ? `${countOf_(archBelow, "size")} below 0` : ""].filter(Boolean).join(" and ")}. Tick Show archived to see ${archived.length === 1 ? "it" : "them"}.` : "",
   ].filter(Boolean).join(" ");
   if (text.textContent !== say) text.textContent = say;   // a screen reader says it only when it changes
-  btn.hidden = !(sizes || whole);
+  btn.hidden = reading || year === null;
 }
 
 // Filters the loaded blanks by the search box (same idea as Threads) and draws the table. Matches
@@ -29218,52 +29281,48 @@ function blanksHiddenNote_(on, listed, shown, archived) {
 function drawBlanks_(app) {
   const panel = document.getElementById("blanksPanel");
   if (!panel) return;
-  const all = window._blanksAll || [];
-  const view = blanksView_();
-  view.q = (document.getElementById("blankSearch") || {}).value || "";
-  view.group = (document.getElementById("blankGroup") || {}).value || "";
-  view.archived = !!(document.getElementById("blankShowArchived") || {}).checked;
-  view.inStock = !!(document.getElementById("blankInStock") || {}).checked;
+  const all = shownBlanks_(), view = readBlanksView_(), year = blanksShown_.year;
+  if (year === null && !window._blanksAll) return;   // nothing read yet
   const q = view.q.toLowerCase().trim();
   // For sale vs for testing / shop use (migrations/0060) — the blank type's flag.
   const grp = view.group;
   // …and on a product for sale (a visible product uses it) / not linked to any product.
   const uses = (b) => (window._blankProducts || {})[b.id] || [];
-  // With In stock only, the search and Below reorder point look at the sizes still listed, not the hidden ones.
-  const isLow = (b) => b.whole ? b.sizes.some(s => (window._blanksLow || {})[[b.id, s.color, s.size].join("|")])
-    : Object.keys(window._blanksLow || {}).some(k => k.split("|")[0] === String(b.id));
-  // A blank from before each held many colors has one of its own: not searched once that color is among the hidden ones.
-  const own = (b) => { const has = (x) => blankColors_(x).some(c => c.color === b.color); return b.whole && has(b.whole) && !has(b) ? "" : b.color; };
+  const isLow = (b) => Object.keys(window._blanksLow || {}).some(k => k.split("|")[0] === String(b.id));
   const fits = (b) => (!grp ? true : grp === "testing" ? b.forTesting : grp === "sale" ? !b.forTesting
     : grp === "onsale" ? uses(b).some(p => p.visible) : grp === "unlinked" ? !uses(b).length && !(b.standsInForIds || []).length
     : grp === "low" ? isLow(b) : true)
-    && (!q || [b.name, b.vendor, b.brand, b.sku, own(b), b.productType, b.needleType,
+    && (!q || [b.name, b.vendor, b.brand, b.sku, b.color, b.productType, b.needleType,
       ...(b.colors || []).map(c => c.color), ...(b.sizes || []).map(z => z.size), ...uses(b).map(p => p.name)]
     .some(v => String(v || "").toLowerCase().includes(q)));
   // Archived blanks (migrations/0104) only with Show archived.
-  const current = all.filter(b => view.archived || !b.archivedAt), stocked = (list) => list.map(blankInStock_).filter(b => b && fits(b));
-  const shown = view.inStock ? stocked(current) : current.filter(fits);
-  const archivedStock = view.inStock && !view.archived ? stocked(all.filter(b => b.archivedAt)) : [];
-  blanksHiddenNote_(view.inStock, view.inStock ? current.filter(fits) : shown, shown, archivedStock);
-  const hidden = view.archived ? 0 : all.filter(b => b.archivedAt).length;
-  if (!current.length && hidden && !q && !grp) {
-    window._blanksCache = all;
+  const current = all.filter(b => view.archived || !b.archivedAt), shown = current.filter(fits);
+  const archivedStock = year !== null && !view.archived ? all.filter(b => b.archivedAt && (b.sizes || []).some(z => inStock_(z.quantity)) && fits(b)) : [];
+  blanksNote_(view, shown, archivedStock);
+  const hidden = view.archived ? 0 : all.filter(b => b.archivedAt).length + (year === null ? 0 : blanksShown_.unlistedArchived);
+  if (!current.length && hidden && !q && !grp && !(year !== null && blanksShown_.unlisted)) {
+    if (year === null) window._blanksCache = all;
     panel.innerHTML = `<div class="admin-empty">Every blank is archived. Tick Show archived to see the ${hidden}.</div>`;
     return;
   }
-  renderBlanksTable(panel, app, shown, q || grp, { inStock: view.inStock, archivedStock: archivedStock.length });
+  renderBlanksTable(panel, app, shown, q || grp, { year, search: !!q, others: year !== null && all.length + blanksShown_.unlisted + blanksShown_.unlistedArchived, archivedStock: archivedStock.length });
 }
 
 function renderBlanksTable(panel, app, blanks, query, only = {}) {
-  // The row buttons look blanks up by id here — always the FULL list, not just the filtered rows.
-  window._blanksCache = window._blanksAll || blanks;
+  // The row buttons look blanks up by id here — always the FULL list, not just the filtered rows. With only part of the blanks
+  // listed they read the one they need (withBlank_).
+  const inYear = only.year != null;
+  if (!inYear) window._blanksCache = window._blanksAll || blanks;
 
   if (blanks.length === 0) {
-    panel.innerHTML = only.inStock && (window._blanksAll || []).length
-      ? `<div class="admin-empty">${query ? "Nothing in stock matches." : "No blanks are in stock."}</div>`
+    panel.innerHTML = inYear && only.others
+      ? `<div class="admin-empty" style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:center;"><span>${query ? `Nothing in this list matches. It may be a blank or a size that wasn't in stock in ${only.year}.` : `No blanks were in stock at some point in ${only.year}.`}</span>
+          <button type="button" class="admin-btn admin-btn-secondary admin-btn-sm" id="blankSearchAll">${only.search ? "Search all blanks" : "Show all blanks"}</button></div>`
       : query
       ? `<div class="admin-empty">No blanks match &ldquo;${escapeHtml(query)}&rdquo;.</div>`
       : `<div class="admin-empty">No blanks yet. Click "+ New blank" to add one.</div>`;
+    const more = document.getElementById("blankSearchAll");
+    if (more) more.onclick = () => { showAllBlanks_(app); document.getElementById("blankSearch").focus(); };
     return;
   }
 
@@ -29314,16 +29373,16 @@ function renderBlanksTable(panel, app, blanks, query, only = {}) {
                 low ? `Below its reorder point: keep ${low.keep}, ${Math.max(0, low.free)} free${low.onOrder ? ` (counting ${low.onOrder} on order)` : ""} — see Blanks to order.` : ""].filter(Boolean);
               const tip = tips.length ? ` title="${escapeHtml(tips.join(" "))}"` : "";
               const bg = out ? "#fef2f2" : low ? "#fffbeb" : "var(--surface,#fff)", fg = out ? "#b03a2e" : low ? "#92400e" : "var(--ink)";
-              return `<span class="blank-size-cell${low ? " blank-size-low" : ""}"${tip} style="display:inline-block;margin:1px 3px 1px 0;padding:1px 6px;border:1px solid ${low && !out ? "#fcd34d" : "var(--border,#ccc)"};border-radius:3px;font-size:11px;white-space:nowrap;background:${bg};color:${fg}">${escapeHtml(s.size)}: ${s.quantity}${only.inStock && s.quantity < 0 ? " · below 0" : ""}${held ? ` <span style="color:#b45309;">· ${held} set aside</span>` : ""}${low ? ` <span style="color:#92400e;">· keep ${low.keep}</span>` : ""}${costs ? " · " + blankSizePrices_(s) : ""}</span>`;
+              return `<span class="blank-size-cell${low ? " blank-size-low" : ""}"${tip} style="display:inline-block;margin:1px 3px 1px 0;padding:1px 6px;border:1px solid ${low && !out ? "#fcd34d" : "var(--border,#ccc)"};border-radius:3px;font-size:11px;white-space:nowrap;background:${bg};color:${fg}">${escapeHtml(s.size)}: ${s.quantity}${inYear && s.quantity < 0 ? " · below 0" : ""}${held ? ` <span style="color:#b45309;">· ${held} set aside</span>` : ""}${low ? ` <span style="color:#92400e;">· keep ${low.keep}</span>` : ""}${costs ? " · " + blankSizePrices_(s) : ""}</span>`;
             }).join("")
-          : `<span style="color:var(--ink-soft);font-size:12px;">No sizes</span>`;
+          : `<span style="color:var(--ink-soft);font-size:12px;">${inYear && !blanksView_().touched.has(b.id) ? `None in stock in ${only.year}` : "No sizes"}</span>`;
         const firstImg = (c.images && c.images[0]) ? (typeof c.images[0] === "object" ? c.images[0].url : c.images[0]) : "";
         const img = firstImg ? `<img src="${escapeHtml(thumbUrl(firstImg))}" alt="" style="width:20px;height:20px;object-fit:cover;border-radius:3px;vertical-align:middle;margin-right:4px;">` : "";
         return `<div style="margin-bottom:3px;">${img}<strong style="font-size:12px;">${escapeHtml(c.color || "—")}</strong> ${cells}</div>`;
       }).join("");
       const totalStock = cols.reduce((s, c) => s + (c.sizes || []).reduce((t, r) => t + r.quantity, 0), 0);
       const totalValue = costs ? cols.reduce((s, c) => s + (c.sizes || []).reduce((t, r) => t + r.quantity * (Number(r.purchasePrice) || 0), 0), 0) : 0;
-      const totalHeld = (b.whole ? blankColors_(b.whole) : cols).reduce((s, c) => s + (c.sizes || []).reduce((t, r) => t + setAside(r, c), 0), 0);
+      const totalHeld = cols.reduce((s, c) => s + (c.sizes || []).reduce((t, r) => t + setAside(r, c), 0), 0);
       sectionStock += totalStock;
       sectionValue += totalValue;
       if (b.forTesting) { testingValue += totalValue; testingStock += totalStock; }
@@ -29358,7 +29417,7 @@ function renderBlanksTable(panel, app, blanks, query, only = {}) {
     html += `<div style="text-align:right;font-size:12px;color:var(--ink-soft);padding:3px 10px 12px;border-bottom:1px solid var(--card-line);">${escapeHtml(label)} ${costs ? "held value" : "in stock"}: <strong style="color:var(--ink);">${sectionStock} units${costs ? ` · ${adminMoney_(sectionValue)}` : ""}</strong></div>`;
   });
 
-  // In stock only leaves out sizes with 0 on hand, which are worth nothing, so the totals are the same with and without it.
+  // The year's list has every size that isn't at 0, and the others are worth nothing, so the totals are the same with and without it.
   // An archived blank's stock is another matter: then it isn't the total, and doesn't say so.
   const part = only.archivedStock ? " (archived blanks not included)" : "";
   html += costs ? `<div style="text-align:right;font-size:13px;font-weight:700;padding:12px 10px;border-top:2px solid var(--border,#ccc);margin-top:4px;">${query ? "Matching blanks' held value" : part ? "Held value" : "Total held inventory value"}${part}: ${adminMoney_(grandTotalValue)} <span style="font-weight:400;color:var(--ink-soft);font-size:12px;">(${grandTotalStock} units)</span>
@@ -29367,21 +29426,12 @@ function renderBlanksTable(panel, app, blanks, query, only = {}) {
     <div class="blank-group-totals" style="font-weight:400;font-size:12px;color:var(--ink-soft);margin-top:2px;">For sale ${grandTotalStock - testingStock} units · For testing / shop use ${testingStock} units</div></div>`;
   panel.innerHTML = html;
 
-  window.blankHistory = function(idStr) {
-    const blank = (window._blanksCache || []).find(x => x.id === Number(idStr));
-    if (blank) showBlankHistoryModal(blank, () => refreshBlanks_(app));
-  };
-  window.blankWriteOff = function(idStr) {
-    const blank = (window._blanksCache || []).find(x => x.id === Number(idStr));
-    if (blank) showWriteOffModal_(blank, () => refreshBlanks_(app));
-  };
-  window.blankEdit = function(idStr) {
-    const blank = (window._blanksCache || []).find(x => x.id === Number(idStr));
-    if (blank) showBlankModal(blank, () => refreshBlanks_(app));
-  };
-  window.blankClone = function(idStr) {
-    const src = (window._blanksCache || []).find(x => x.id === Number(idStr));
-    if (!src) return;
+  // after: reload, keeping the blank that was worked on in the list.
+  const after = (id) => (made) => refreshBlanks_(app, [id, made]), on = (open) => (idStr) => withBlank_(Number(idStr), (b) => open(b, after(b.id)), app);
+  window.blankHistory = on(showBlankHistoryModal);
+  window.blankWriteOff = on(showWriteOffModal_);
+  window.blankEdit = on(showBlankModal);
+  window.blankClone = on((src, done) => {
     // Copy all fields + every color (with its images) but zero out each size's quantity.
     const clone = {
       ...src,
@@ -29391,26 +29441,19 @@ function renderBlanksTable(panel, app, blanks, query, only = {}) {
       sizes: (src.sizes || []).map(s => ({ ...s, id: undefined, quantity: 0 })),
       pricesCheckedAt: "",
     };
-    showBlankModal(clone, () => refreshBlanks_(app));
-  };
+    showBlankModal(clone, done);
+  });
   // Add stand-in (migrations/0134): a new blank with the general one's colors and sizes, nothing in stock and no prices.
-  window.blankAddStandIn = function(idStr) {
-    const src = (window._blanksCache || []).find(x => x.id === Number(idStr));
-    if (!src) return;
-    showBlankModal({ productType: src.productType, needleTypeId: src.needleTypeId, standsInForIds: [src.id],
-      colors: (src.colors || []).map(c => ({ color: c.color, images: [], sizes: (c.sizes || []).map(s => ({ size: s.size, quantity: 0 })) })) }, () => refreshBlanks_(app));
-  };
-  window.blankMerge = function(idStr) {
-    const target = (window._blanksCache || []).find(x => x.id === Number(idStr));
-    if (target) showMergeBlanksModal_(target, () => refreshBlanks_(app));
-  };
+  window.blankAddStandIn = on((src, done) => showBlankModal({ productType: src.productType, needleTypeId: src.needleTypeId, standsInForIds: [src.id],
+    colors: (src.colors || []).map(c => ({ color: c.color, images: [], sizes: (c.sizes || []).map(s => ({ size: s.size, quantity: 0 })) })) }, done));
+  window.blankMerge = on(showMergeBlanksModal_);
   // Archive / Unarchive (migrations/0104): the answer carries the blanks list (patched in listCacheTake_).
   const setArchived = async (idStr, archived) => {
     try {
       const r = await hoopApi_({ action: "setBlankArchived", id: Number(idStr), archived });
-      if (Array.isArray(r.blanks)) window._blanksAll = r.blanks;
+      if (Array.isArray(r.blanks) && blanksShown_.year === null) window._blanksAll = r.blanks;
       showToast(archived ? "Blank archived. Show archived lists it again." : "Blank back in use.");
-      await keepView_(async () => drawBlanks_(app));
+      if (blanksShown_.year !== null) await refreshBlanks_(app, Number(idStr)); else await keepView_(async () => drawBlanks_(app));
     } catch (e) { showToast((archived ? "Couldn't archive the blank: " : "Couldn't put the blank back in use: ") + e.message, true); }
   };
   window.blankArchive = (idStr) => setArchived(idStr, true);
@@ -29420,7 +29463,7 @@ function renderBlanksTable(panel, app, blanks, query, only = {}) {
     try {
       const r = await fetch("/api/orders", {
         method: "POST", headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({action:"deleteBlank", key:adminKey, id: Number(idStr)})
+        body: JSON.stringify(leaveList_({action:"deleteBlank", key:adminKey, id: Number(idStr)}))
       });
       const d = await r.json();
       if (!r.ok || d.status === "error") { showToast("Couldn't delete it: " + ((d && d.message)||"Unknown"), true); return; }
@@ -29432,7 +29475,7 @@ function renderBlanksTable(panel, app, blanks, query, only = {}) {
 
 // Under a blank's name: what it stands in for, or the blanks standing in for it (migrations/0134).
 function blankStandInHtml_(b) {
-  const all = window._blanksCache || [];
+  const all = blanksShown_.year === null ? window._blanksCache || [] : [...blanksShown_.blanks, ...blanksShown_.related];
   const name = (x) => escapeHtml(x.name || "Blank #" + x.id);
   const line = (t) => `<div class="blank-standin" style="font-weight:400;font-size:11px;color:var(--ink-soft);margin-top:2px;">${t}</div>`;
   const generals = all.filter(x => (b.standsInForIds || []).includes(x.id));
@@ -29789,7 +29832,7 @@ async function showBlankModal(blank, onSave) {
         const action = isNew ? "createBlank" : "updateBlank";
         const body = { action, key: adminKey, ...fields, colors: cleanColors };
         if (!isNew) body.id = blank.id;
-        const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const r = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(leaveList_(body)) });
         const d = await r.json();
         if (!r.ok || d.status === "error") {
           errEl.textContent = (d && d.message) || "Couldn't save.";
@@ -29803,7 +29846,7 @@ async function showBlankModal(blank, onSave) {
         if (d.shortMessage) showToast(d.shortMessage, true);
         // …and the price analysis of the products using it (migrations/0067): any now below a target.
         if (d.belowTarget && d.belowTarget.length) setTimeout(() => belowTargetToast_(d.belowTarget, "With the new blank cost, "), d.repricing && d.repricing.length ? 2500 : 0);
-        if (onSave) onSave();
+        if (onSave) onSave(isNew ? d.id : blank.id);
       } catch (e) {
         errEl.textContent = "Network error.";
         btn.disabled = false; btn.textContent = isNew ? "Create blank" : "Save changes";
@@ -30758,6 +30801,8 @@ function matchLocalImages_(product, files, index){
 // description and category). SanMar: its SDL CSV. Or a long CSV. Big files are streamed; the styles already on
 // file are kept in full on the first read, and a second read fetches any others picked.
 async function showVendorFileImport_(mode, onDone){
+  // Every blank, before a style is called new: with only a year's listed, the rest aren't here yet.
+  let blanks; try { blanks = await everyBlank_(); } catch (e) { showToast("Couldn't load the blanks: " + e.message, true); return; }
   const { ov, close, dismiss } = inventoryModal_(mode === "update" ? "Update blanks from vendor files" : "New blanks from vendor files", `
     <div style="font-size:13px;color:#555;margin-bottom:10px;line-height:1.45;">Pick the vendor's files: <b>S&amp;S</b> — <i>Products.xlsx</i> and <i>Styles.xlsx</i> from its Data Library (pick both); <b>SanMar</b> — <i>SanMar_SDL_N.csv</i>; or a CSV with one row per style and color (<b>style</b>, <b>color</b>, <b>supplier</b>, <b>cost_&lt;size&gt;</b>…). They're read on this computer — only the styles you pick are sent.</div>
     <div data-no-dirty style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -30771,7 +30816,6 @@ async function showVendorFileImport_(mode, onDone){
   let scan = null, files = [], picked = new Set(), aliasOf = new Map();
   const keyOf = (p) => (p.brand ? p.brand.toLowerCase() + "|" : "") + p.style.toLowerCase();
   const st = ov.querySelector("#vfStatus"), vEl = ov.querySelector("#vfVendor");
-  const blanks = window._blanksAll || [];
   const onFile = (p) => blanks.some(b => String(b.sku || "").trim().toLowerCase() === p.style.toLowerCase() && sameVendorName_(b.vendor, vEl.value.trim()) && (!b.brand || !p.brand || sameVendorName_(b.brand, p.brand)));
   // The picker is drawn once per file read; ticking only updates the count, and the search redraws just the list
   // (the box itself stays, so focus, caret and the list's place don't move).
@@ -31221,7 +31265,7 @@ async function showVendorBlankReview_(products, opts){
         const r = await hoopApi_({ action: "applyVendorBlanks", products: part.map(p => productOf(p.key)), selections, aliases: opts.aliases || {}, source: opts.source || "Vendor file" });
         results.push(...(r.results || []));
         (r.belowTarget || []).forEach(x => { if (!belowTarget.some(y => y.orgId === x.orgId && y.productId === x.productId)) belowTarget.push(x); });
-        if (r.blanks) window._blanksAll = r.blanks;
+        if (r.blanks && blanksShown_.year === null) window._blanksAll = r.blanks;
         units++; tick();
       }
     } catch (e) {

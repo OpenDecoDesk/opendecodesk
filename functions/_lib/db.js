@@ -6883,15 +6883,33 @@ export async function getBlanksNeedingPriceCheck(db, now = new Date()) {
   return list.map(b => ({ sizes: 0, sizesWithPrice: 0, ...b }));
 }
 
+// The ids alone, for the Blanks screen: no products and no counts.
+export async function getBlankIdsNeedingPriceCheck(db, now = new Date()) {
+  const cutoff = new Date(now.getTime() - VENDOR_PRICE_STALE_DAYS * 86400000).toISOString();
+  return (await db.prepare(`SELECT b.id FROM blanks b WHERE b.forTesting = 0 AND (b.pricesCheckedAt IS NULL OR b.pricesCheckedAt < ?)
+    AND EXISTS (SELECT 1 FROM product_blank_links l JOIN products p ON p.orgId = l.orgId AND p.productId = l.productId AND p.visible = 1 WHERE l.blankId = b.id)`).bind(cutoff).all()).results.map(r => Number(r.id));
+}
+
 // Which products use each blank (through product_blank_links), for the Blanks screen: { blankId: [{orgId,
 // orgName, productId, name, visible, sizes: [product sizes linked]}] }, visible products first. A blank
 // missing from the map isn't linked to any product.
-export async function getBlankProductUses(db) {
-  const { results } = await db.prepare(`SELECT l.blankId, l.orgId, o.name AS orgName, p.productId, p.name, p.visible, l.productSize
-    FROM product_blank_links l
-    JOIN products p ON p.orgId = l.orgId AND p.productId = l.productId
-    LEFT JOIN orgs o ON o.orgId = l.orgId
-    ORDER BY p.visible DESC, o.name, p.name, l.productSize`).all();
+// `blankIds`: only those blanks. The links are read by themselves and each product once: joined, every link (one per color and
+// size) would read its product and its shop again.
+export async function getBlankProductUses(db, { blankIds: wanted, of = 0 } = {}) {
+  // By blank, each link is read through an index and again in the table. With more than half the blanks (`of`: how many there
+  // are) it is fewer rows to read them all.
+  const blankIds = wanted && wanted.length * 2 <= of ? wanted : null, only = wanted && !blankIds ? new Set(wanted.map(Number)) : null;
+  let { results: links } = await db.prepare(`SELECT blankId, orgId, productId, productSize FROM product_blank_links${blankIds ? " WHERE blankId IN (SELECT value FROM json_each(?))" : ""}`)
+    .bind(...(blankIds ? [JSON.stringify(blankIds.map(Number))] : [])).all();
+  if (only) links = links.filter(l => only.has(Number(l.blankId)));
+  if (!links.length) return {};
+  const keyOf = (r) => JSON.stringify([r.orgId, r.productId]);
+  const { results: found } = await db.prepare(`SELECT p.orgId, o.name AS orgName, p.productId, p.name, p.visible FROM json_each(?) k
+    CROSS JOIN products p ON p.orgId = json_extract(k.value, '$[0]') AND p.productId = json_extract(k.value, '$[1]') LEFT JOIN orgs o ON o.orgId = p.orgId`)
+    .bind(`[${[...new Set(links.map(keyOf))].join(",")}]`).all();
+  const products = new Map(found.map(p => [keyOf(p), p])), cmp = (a, b) => (a ?? "") < (b ?? "") ? -1 : (a ?? "") > (b ?? "") ? 1 : 0;
+  const results = links.filter(l => products.has(keyOf(l))).map(l => ({ ...products.get(keyOf(l)), blankId: l.blankId, productSize: l.productSize }))
+    .sort((a, b) => Number(b.visible) - Number(a.visible) || cmp(a.orgName, b.orgName) || cmp(a.name, b.name) || cmp(a.productSize, b.productSize));
   const out = {};
   for (const r of results) {
     const list = (out[r.blankId] = out[r.blankId] || []);
@@ -11983,6 +12001,98 @@ export function stockYearStart_(year, tz) {
   const before = localDayEndInstant(`${year - 1}-12-31`, tz), start = before ? new Date(Date.parse(before) + 1).toISOString() : "", day = `${year}-01-01`;
   return start && start < day ? start : day;
 }
+const sizeKey_ = (blankId, color, size) => JSON.stringify([Number(blankId), String(color ?? ""), String(size ?? "")]);
+// [blankId, color, size] of every movement since `since` that isn't voided, each once.
+async function sizesMovedSince_(db, since) {
+  const at = (n) => `json_extract(k.j, '$[${n}]')`;
+  // '~' sorts after every date: the step lands on the next size's first entry. The order is idx_movements_blank_color's.
+  return (await db.prepare(`WITH RECURSIVE k(j) AS (
+        SELECT (SELECT json_array(blankId, color, size) FROM inventory_movements ORDER BY blankId, color, size, occurredAt LIMIT 1)
+        UNION ALL SELECT (SELECT json_array(n.blankId, n.color, n.size) FROM inventory_movements n
+          WHERE (n.blankId, n.color, n.size, n.occurredAt) > (${at(0)}, ${at(1)}, ${at(2)}, '~') ORDER BY n.blankId, n.color, n.size, n.occurredAt LIMIT 1)
+        FROM k WHERE k.j IS NOT NULL)
+      SELECT k.j FROM k WHERE k.j IS NOT NULL AND EXISTS (SELECT 1 FROM inventory_movements m
+        WHERE m.blankId = ${at(0)} AND m.color = ${at(1)} AND m.size = ${at(2)} AND m.occurredAt >= ? AND m.voidedAt IS NULL)`).bind(since).all()).results.map(r => JSON.parse(r.j));
+}
+// The sizes that were in stock at some point since `since`, and those in `keys` ([[blankId, color, size]]): key → the row, with
+// the columns asked for. Why it is read like this: getBlankStockCount.
+async function sizesInStockSince_(db, since, keys, cols = "z.blankId, z.color, z.size, z.quantity") {
+  const [stocked, moves] = await Promise.all([db.prepare(`SELECT ${cols} FROM blank_sizes z WHERE z.quantity <> 0`).all(), sizesMovedSince_(db, since)]);
+  const keyOf = sizeKey_, out = new Map(stocked.results.map(z => [keyOf(z.blankId, z.color, z.size), z]));
+  const more = [...new Set([...moves, ...keys].map(k => keyOf(...k)))].filter(k => !out.has(k));
+  if (more.length) for (const z of (await db.prepare(`SELECT ${cols} FROM json_each(?) k CROSS JOIN blank_sizes z
+      ON z.blankId = json_extract(k.value, '$[0]') AND z.color = json_extract(k.value, '$[1]') AND z.size = json_extract(k.value, '$[2]')`).bind(`[${more.join(",")}]`).all()).results) out.set(keyOf(z.blankId, z.color, z.size), z);
+  // Moved under a name that isn't on file any more: a color or a size was renamed, and its history keeps the old name. Which
+  // one it is now nobody can tell, so that blank's sizes with the same color or the same size are listed.
+  const renamed = moves.filter(k => !out.has(keyOf(...k)));
+  if (renamed.length) for (const z of (await db.prepare(`SELECT ${cols} FROM blank_sizes z WHERE z.blankId IN (SELECT value FROM json_each(?))`).bind(JSON.stringify([...new Set(renamed.map(k => Number(k[0])))])).all()).results)
+    if (renamed.some(([b, c, s]) => Number(b) === Number(z.blankId) && (c === z.color || s === z.size))) out.set(keyOf(z.blankId, z.color, z.size), z);
+  return out;
+}
+// getBlankReservations' (and getBlankLowStock's) "<blankId>|<color>|<size>" as [blankId, color, size].
+const setAsideKeys_ = (byKey) => Object.keys(byKey).map(k => { const [id, color, ...size] = k.split("|"); return [id, color, size.join("|")]; });
+// The Blanks screen with "Only items in stock at some point in <year>": the blanks that had any, each with only those sizes
+// (and their colors). Also listed, so that the option hides nothing anyone has to act on: every size set aside for an order or
+// below its reorder point, every blank added since then (without sizes if it never had stock), and the blanks in `ids`, whole:
+// what was just added or edited. A size not at 0 is always among them, so the stock and its value add up to all there is.
+// { blanks (as getAllBlanks, sizes and colors left out where they don't belong), related (stand-ins and general blanks of those,
+//   by name), unlisted, unlistedArchived: how many blanks aren't in it; reserved, lowStock, products: as getBlanks sends them }
+export async function getBlanksInStockSince(db, { since, ids = [] } = {}) {
+  const none = (what) => (e) => { console.error(what + " failed:", e); return {}; };
+  const [reserved, lowStock] = await Promise.all([getBlankReservations(db).catch(none("getBlankReservations")), getBlankLowStock(db).catch(none("getBlankLowStock"))]);
+  const keys = [...setAsideKeys_(reserved), ...setAsideKeys_(lowStock)], whole = new Set(ids.map(Number));
+  const answer = async (listed, blanks) => {
+    const has = new Set(listed.map(b => b.id));
+    // Under a blank's name the list says what it stands in for, or what stands in for it: those by name, when they aren't listed.
+    const away = blanks.filter(b => !has.has(Number(b.id))), generals = new Set(listed.flatMap(b => b.standsInForIds)), idsOf = (b) => b.standsInForIds || generalIds_(b);
+    return { blanks: listed, related: away.filter(b => generals.has(Number(b.id)) || idsOf(b).some(id => has.has(id))).map(b => ({ id: Number(b.id), name: b.name || "", archivedAt: b.archivedAt || "", standsInForIds: idsOf(b) })),
+      unlisted: away.filter(b => !b.archivedAt).length, unlistedArchived: away.filter(b => b.archivedAt).length, reserved, lowStock,
+      products: await getBlankProductUses(db, { blankIds: [...has], of: blanks.length }).catch(none("getBlankProductUses")) };
+  };
+  // The copy of the whole list, when one is kept and current: then only the movements are read. It is shared, so nothing in it
+  // is changed.
+  const held = await peekCachedList_("blanks", await listCacheVersions_(db).catch(() => null)).catch(() => null);
+  if (held) {
+    const moves = await sizesMovedSince_(db, since), want = new Set([...moves, ...keys].map(k => sizeKey_(...k))), have = new Set(held.flatMap(b => b.sizes.map(z => sizeKey_(b.id, z.color, z.size))));
+    const renamed = moves.filter(k => !have.has(sizeKey_(...k)));
+    const part = (b) => {
+      const fits = (z) => z.quantity !== 0 || want.has(sizeKey_(b.id, z.color, z.size)) || renamed.some(([id, c, s]) => Number(id) === b.id && (c === z.color || s === z.size));
+      return { ...b, sizes: b.sizes.filter(fits), colors: b.colors.map(c => ({ ...c, sizes: c.sizes.filter(fits) })).filter(c => c.sizes.length) };
+    };
+    return answer(held.map(b => whole.has(b.id) ? b : part(b)).filter(b => b.sizes.length || whole.has(b.id) || b.createdAt >= since), held);
+  }
+  const blanks = (await db.prepare(`SELECT *${await generalIdsSql_(db)} FROM blanks`).all()).results;
+  const sizes = await sizesInStockSince_(db, since, keys, "z.*"), wholeJson = JSON.stringify([...whole]), sizesBy = new Map(), colorsBy = new Map();
+  const put = (by, r) => (by.get(Number(r.blankId)) || by.set(Number(r.blankId), []).get(Number(r.blankId))).push(r);
+  const [all, allColors, colors, needles] = await db.batch([
+    db.prepare("SELECT * FROM blank_sizes WHERE blankId IN (SELECT value FROM json_each(?))").bind(wholeJson),
+    db.prepare("SELECT * FROM blank_colors WHERE blankId IN (SELECT value FROM json_each(?))").bind(wholeJson),
+    db.prepare(`SELECT c.* FROM json_each(?) k CROSS JOIN blank_colors c ON c.blankId = json_extract(k.value, '$[0]') AND c.color = json_extract(k.value, '$[1]')`)
+      .bind(`[${[...new Set([...sizes.values()].filter(z => !whole.has(Number(z.blankId))).map(z => JSON.stringify([Number(z.blankId), z.color || ""])))].join(",")}]`),
+    db.prepare("SELECT id, name FROM needle_types"),
+  ]);
+  for (const z of sizes.values()) if (!whole.has(Number(z.blankId))) put(sizesBy, z);
+  for (const z of all.results) put(sizesBy, z);
+  for (const c of [...allColors.results, ...colors.results]) put(colorsBy, c);
+  const names = Object.fromEntries(needles.results.map(t => [t.id, t.name]));
+  const by = (...f) => (a, b) => { for (const k of f) { const x = a[k] ?? "", y = b[k] ?? ""; if (x !== y) return x < y ? -1 : 1; } return 0; };   // as getAllBlanks orders them
+  const listed = blanks.filter(b => sizesBy.has(Number(b.id)) || whole.has(Number(b.id)) || String(b.createdAt) >= since).sort(by("productType", "brand", "name", "color", "id"));
+  return answer(listed.map(b => parseBlank_(b, (sizesBy.get(Number(b.id)) || []).sort(by("color", "size")), colorsBy.get(Number(b.id)) || [], names)), blanks);
+}
+// One blank, whole, and the others by name only: what the Blanks screen's Edit, Merge and the rest open with when its list has
+// only part of each. { blank (null when it isn't on file any more, or id is null: a new one), others: [{ id, name, brand, sku, color, productType, … }] }
+export async function getBlankWhole(db, id) {
+  const { results: rows } = await db.prepare(`SELECT *${await generalIdsSql_(db)} FROM blanks`).all(), row = rows.find(b => Number(b.id) === Number(id));
+  const others = rows.filter(b => b !== row).map(b => ({ id: Number(b.id), name: b.name || "", brand: b.brand || "", sku: b.sku || "", color: b.color || "", vendor: b.vendor || "", productType: b.productType || "", archivedAt: b.archivedAt || "", standsInForIds: generalIds_(b) }));
+  if (!row) return { blank: null, others };
+  const [sizes, colors, needles] = await db.batch([
+    db.prepare("SELECT * FROM blank_sizes WHERE blankId = ? ORDER BY color, size").bind(Number(id)),
+    db.prepare("SELECT * FROM blank_colors WHERE blankId = ? ORDER BY sortOrder, color").bind(Number(id)),
+    db.prepare("SELECT id, name FROM needle_types"),
+  ]);
+  return { blank: parseBlank_(row, sizes.results, colors.results, Object.fromEntries(needles.results.map(t => [t.id, t.name]))),
+    others };
+}
 // The sizes that were in stock at some point since `since` (stockYearStart_): what isn't at 0 now, below 0 too, and what a
 // movement that isn't voided came in or went out of since. What was there before and hasn't moved is still there, so that is
 // all of them. Also every size in `keys` ([[blankId, color, size]]: what the window has in hand) and every one set aside for
@@ -12001,30 +12111,7 @@ export async function getBlankStockCount(db, { since = null, keys = [] } = {}) {
     const [sizes, blanks] = await db.batch([db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes"), db.prepare("SELECT id, name, brand, sku, color FROM blanks")]);
     return { rows: sizes.results.map(row), blanks: blanks.results, reserved: await reserving };
   }
-  const at = (n) => `json_extract(k.j, '$[${n}]')`;
-  const [stocked, moved] = await db.batch([
-    db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes WHERE quantity <> 0"),
-    // '~' sorts after every date: the step lands on the next size's first entry. The order is idx_movements_blank_color's.
-    db.prepare(`WITH RECURSIVE k(j) AS (
-        SELECT (SELECT json_array(blankId, color, size) FROM inventory_movements ORDER BY blankId, color, size, occurredAt LIMIT 1)
-        UNION ALL SELECT (SELECT json_array(n.blankId, n.color, n.size) FROM inventory_movements n
-          WHERE (n.blankId, n.color, n.size, n.occurredAt) > (${at(0)}, ${at(1)}, ${at(2)}, '~') ORDER BY n.blankId, n.color, n.size, n.occurredAt LIMIT 1)
-        FROM k WHERE k.j IS NOT NULL)
-      SELECT k.j FROM k WHERE k.j IS NOT NULL AND EXISTS (SELECT 1 FROM inventory_movements m
-        WHERE m.blankId = ${at(0)} AND m.color = ${at(1)} AND m.size = ${at(2)} AND m.occurredAt >= ? AND m.voidedAt IS NULL)`).bind(since),
-  ]);
-  const reserved = await reserving, keyOf = (b, c, s) => JSON.stringify([Number(b), String(c ?? ""), String(s ?? "")]);
-  const out = new Map(stocked.results.map(z => [keyOf(z.blankId, z.color, z.size), row(z)]));
-  const moves = moved.results.map(r => JSON.parse(r.j)), aside = Object.keys(reserved).map(k => { const [id, color, ...size] = k.split("|"); return [id, color, size.join("|")]; });
-  const more = [...new Set([...moves, ...aside, ...keys].map(k => keyOf(...k)))].filter(k => !out.has(k));
-  if (more.length) for (const z of (await db.prepare(`SELECT z.blankId, z.color, z.size, z.quantity FROM json_each(?) k CROSS JOIN blank_sizes z
-      ON z.blankId = json_extract(k.value, '$[0]') AND z.color = json_extract(k.value, '$[1]') AND z.size = json_extract(k.value, '$[2]')`).bind(`[${more.join(",")}]`).all()).results) out.set(keyOf(z.blankId, z.color, z.size), row(z));
-  // Moved under a name that isn't on file any more: a color or a size was renamed, and its history keeps the old name. Which
-  // one it is now nobody can tell, so that blank's sizes with the same color or the same size are listed.
-  const renamed = moves.filter(k => !out.has(keyOf(...k)));
-  if (renamed.length) for (const z of (await db.prepare("SELECT blankId, color, size, quantity FROM blank_sizes WHERE blankId IN (SELECT value FROM json_each(?))").bind(JSON.stringify([...new Set(renamed.map(k => Number(k[0])))])).all()).results)
-    if (renamed.some(([b, c, s]) => Number(b) === Number(z.blankId) && (c === z.color || s === z.size))) out.set(keyOf(z.blankId, z.color, z.size), row(z));
-  const rows = [...out.values()], ids = JSON.stringify([...new Set(rows.map(r => r.blankId))]);
+  const reserved = await reserving, rows = [...(await sizesInStockSince_(db, since, [...setAsideKeys_(reserved), ...keys])).values()].map(row), ids = JSON.stringify([...new Set(rows.map(r => r.blankId))]);
   return { rows, blanks: (await db.prepare("SELECT id, name, brand, sku, color FROM blanks WHERE id IN (SELECT value FROM json_each(?))").bind(ids).all()).results, reserved };
 }
 // The same for transfers; `keys`: their ids. Every transfer is read, which is fewer rows than looking through the history (a
@@ -13497,7 +13584,11 @@ export async function deleteBlankLink(db, orgId, productId, a, b) {
 // same rule as the per-shop breakdown on Orders), and counted so the screen can say how many.
 // Lines with no blank link are returned separately rather than silently dropped. Read-only.
 // `besides`: a supplier order whose own pieces aren't counted as on their way (what do its lines cover?).
-export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0 } = {}) {
+// `lowOnly` (getBlankLowStock): only the sizes with a reorder point matter, so only those, their blanks and the links of the
+// lines waiting are read, and what only the shopping list shows (stand-ins, brand rules) is left out.
+export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0, lowOnly = false } = {}) {
+  const low = lowOnly ? (await db.prepare("SELECT * FROM blank_sizes WHERE reorderPoint IS NOT NULL").all()).results : null;
+  if (low && !low.length) return { suppliers: [] };
   const nb = await noBlankLine_(db), cleared = await workClearedSql_(db);   // pay on delivery (0105) counts as paid here
   const lb = await lineBlankSql_(db);
   const [{ results: lines }, { results: links }, { results: blanks }, { results: sizes }] = await Promise.all([
@@ -13509,12 +13600,13 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0 
        WHERE oi.cancelDate IS NULL AND o.voidedAt IS NULL AND o.isTest = 0 AND o.completedAt IS NULL AND o.shippedAt IS NULL AND o.deliveredAt IS NULL AND o.manufacturedAt IS NULL
          AND NOT ${nb("oi")}   -- made with no blank (migrations/0057): nothing to buy
        ORDER BY o.placedAt, oi.id`).all(),
-    db.prepare("SELECT orgId, productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links").all(),
+    low ? { results: [] } : db.prepare("SELECT orgId, productId, productColor, productSize, blankId, blankColor, blankSize FROM product_blank_links").all(),
     // SELECT * so a database without the later columns (vendorConnectionId 0064, vendorPriceCents 0061) still works.
-    generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks`).all()),
-    db.prepare("SELECT * FROM blank_sizes").all(),
+    low ? db.prepare("SELECT * FROM blanks WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify([...new Set(low.map(z => Number(z.blankId)))])).all()
+      : generalIdsSql_(db).then(g => db.prepare(`SELECT *${g} FROM blanks`).all()),
+    low ? { results: low } : db.prepare("SELECT * FROM blank_sizes").all(),
   ]);
-  const linkAt = new Map(links.map(l => [[l.orgId, l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
+  const linkAt = new Map((low ? await lineLinks_(db, lines) : links).map(l => [[l.orgId, l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
   const blankAt = new Map(blanks.map(b => [Number(b.id), b]));
   const sizeAt = new Map(sizes.map(s => [[s.blankId, s.color || "", s.size || ""].join("\u0001"), s]));
   const rows = new Map(), unlinked = [], heldBy = new Map();
@@ -13574,12 +13666,12 @@ export async function getBlanksToOrder(db, { includeUnpaid = false, besides = 0 
   }
   // Stand-ins (migrations/0134): what's free of the same size among the blanks that stand in for a row's blank — shown
   // on the row, never counted by itself (the garment is picked on the order line).
-  const standIns = standInFree_(blanks, sizes, await getBlankReservations(db));
+  const standIns = low ? () => [] : standInFree_(blanks, sizes, await getBlankReservations(db));
   for (const row of rows.values()) row.standIns = standIns(row.blankId, row.color, row.size);
   // Restricted brands (migrations/0075): the rule, and per product the line's pieces are for, its supplier approval —
   // {"<orgId>|<productId>": maxQty (null = any amount) | false (none)}. The screen totals the pieces per style.
-  const brandRules = await getBrandRules(db).catch(() => null);
-  const approvals = await activeBrandApprovals_(db);
+  const brandRules = low ? null : await getBrandRules(db).catch(() => null);
+  const approvals = low ? new Map() : await activeBrandApprovals_(db);
   for (const row of rows.values()) {
     const rule = brandRuleFor_(brandRules, row.brand);
     row.brandRule = rule ? { brand: rule.brand, threshold: rule.threshold, mustDecorate: rule.mustDecorate, largeNeedsApproval: rule.largeNeedsApproval, note: rule.note } : null;
@@ -13731,7 +13823,7 @@ async function freeOrderedBlanks_(db, where, binds, why) {
 // Sizes below their reorder point, for the Blanks screen: {"<blankId>|<color>|<size>": {keep, free, onOrder}} —
 // free = on hand − set aside − needed by unordered paid order lines, plus restock on order.
 export async function getBlankLowStock(db) {
-  const bto = await getBlanksToOrder(db, { includeUnpaid: false });
+  const bto = await getBlanksToOrder(db, { includeUnpaid: false, lowOnly: true });
   const out = {};
   for (const sup of bto.suppliers) for (const r of sup.rows) {
     if (r.reorderPoint == null) continue;
@@ -14003,12 +14095,7 @@ export async function getBlankReservations(db, { blankIds, orders } = {}) {
          AND COALESCE(oi.blankReceivedAt, o.blankReceivedAt) IS NOT NULL AND ${BLANKS_HELD_SQL_("oi", "o")} AND NOT ${nb("oi")}${only ? `
          AND (EXISTS (SELECT 1 FROM product_blank_links bl WHERE bl.orgId = oi.orgId AND bl.productId = oi.productId AND bl.blankId IN (SELECT value FROM json_each(?1)))${lb.picked("oi") === "(0)" ? "" : " OR oi.blankPickId IN (SELECT value FROM json_each(?1))"})` : ""}`)
       .bind(...(only ? [only] : [])).all();
-  // The lines' own links, looked up by shop, product, color and size (the table's unique key).
-  const linkKeys = [...new Set(lines.filter(ln => ln.productId && ln.blankPickId == null).map(ln => JSON.stringify([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""])))];
-  const links = !linkKeys.length ? [] : (await db.prepare(
-    `SELECT l.orgId, l.productId, l.productColor, l.productSize, l.blankId, l.blankColor, l.blankSize
-     FROM json_each(?) k CROSS JOIN product_blank_links l ON l.orgId = json_extract(k.value, '$[0]') AND l.productId = json_extract(k.value, '$[1]')
-       AND l.productColor = json_extract(k.value, '$[2]') AND l.productSize = json_extract(k.value, '$[3]')`).bind("[" + linkKeys.join(",") + "]").all()).results;
+  const links = await lineLinks_(db, lines);
   const linkAt = new Map(links.map(l => [[l.orgId, l.productId, l.productColor || "", l.productSize || ""].join("\u0001"), l]));
   const out = {};
   for (const ln of lines) {
@@ -14020,6 +14107,14 @@ export async function getBlankReservations(db, { blankIds, orders } = {}) {
     if (orders) holdFor_(orders, key, ln, left);
   }
   return out;
+}
+// The order lines' own links, looked up by shop, product, color and size (the table's unique key).
+async function lineLinks_(db, lines) {
+  const linkKeys = [...new Set(lines.filter(ln => ln.productId && ln.blankPickId == null).map(ln => JSON.stringify([ln.orgId, ln.productId, itemColor_(ln), ln.size || ""])))];
+  return !linkKeys.length ? [] : (await db.prepare(
+    `SELECT l.orgId, l.productId, l.productColor, l.productSize, l.blankId, l.blankColor, l.blankSize
+     FROM json_each(?) k CROSS JOIN product_blank_links l ON l.orgId = json_extract(k.value, '$[0]') AND l.productId = json_extract(k.value, '$[1]')
+       AND l.productColor = json_extract(k.value, '$[2]') AND l.productSize = json_extract(k.value, '$[3]')`).bind("[" + linkKeys.join(",") + "]").all()).results;
 }
 // One more order line holding `qty` pieces of `key`; an order with several lines is listed once.
 function holdFor_(orders, key, ln, qty) {

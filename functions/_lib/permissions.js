@@ -257,7 +257,7 @@ const BY_FN = {
     read: ["getCapacityPlan", "listCapacityResources", "getCapacitySettings"],
     edit: ["saveCapacityResource", "deleteCapacityResource", "setCapacityException"] },
   "inventory.blanks": {
-    read: ["getInventory", "getBlanks", "getBlankStockCount", "getBlankMovements", "getBlankVendorPriceHistory", "getBlankLinks", "getReadyToShip", "getFinishedGoodsMovements",
+    read: ["getInventory", "getBlanks", "getBlanksInStock", "getBlank", "getBlankStockCount", "getBlankMovements", "getBlankVendorPriceHistory", "getBlankLinks", "getReadyToShip", "getFinishedGoodsMovements",
       "previewBlankCatchUp", "previewVendorBlanks", "suggestColorGroups", "listVendorConnections", "fetchVendorProducts"],
     // Setting a product's blank links is Edit; removing one is a deletion, so Full (saveBlankLinks asks for Full when
     // its save removes any). Merging deletes blanks: Full. Counts and average cost are Full's too: the blank form

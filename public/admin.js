@@ -30024,7 +30024,7 @@ async function showBlankModal(blank, onSave) {
     const plain = (v) => String(v == null ? "" : v).toLowerCase().replace(/\s+/g, ""), sizeKey = (color, size) => plain(color) + "\u0001" + plain(size);
     const asPut = (c, s) => [c.color, s.size, s.vendorPrice, s.mapPrice, s.weightOz, s.reorderPoint == null ? "" : s.reorderPoint, s.quantity].join("\u0001");
     const left = new Set(), removed = new Set(), gone = new Set();   // gone: whole colors, in every size
-    let putting = null;
+    let putting = null, putFor = "";   // putFor: the stand-ins what is put in came from
     const leaveOut = (c, list) => { for (const name of [c.color, ...(c.from || [])]) removed.add(name); for (const s of list) for (const name of [c.color, ...(c.from || [])]) left.add(sizeKey(name, s.size)); };   // under each stand-in's name for it too
     const putCommon = (again) => {
       const ids = blankPairsTicked_(ov, "blkStandIns").map(c => Number(c.value)), on = ids.length > 0 && ov.querySelector("#blkPricesUp").checked, says = ov.querySelector("#blkCommonSays");
@@ -30032,22 +30032,25 @@ async function showBlankModal(blank, onSave) {
       ov.querySelector("#blkCommon").style.display = on ? "" : "none";
       const mine = putting = (async () => {
         await null;   // `mine` is set by then
-        let got = { colors: [], sizes: [], others: [] };
+        let got = { colors: [], sizes: [], others: [] }, failed = null;
         const stays = (c) => c.color.trim() && (!c.putIn || c.images.length || c.uploading || c.sizes.some(s => s.putIn !== asPut(c, s)));
         syncFromDom();
         if (on) {
           says.textContent = "Looking at its stand-ins…";
           try { got = await hoopApi_({ action: "getCommonStandInSizes", standInIds: ids, colors: colors.filter(stays).map(c => c.color), removed: [...removed] }); }
-          catch (e) { if (putting === mine) says.textContent = "Couldn't read its stand-ins' colors and sizes: " + e.message; return false; }
+          catch (e) { failed = "Couldn't read its stand-ins' colors and sizes: " + e.message; }
         }
         if (putting !== mine || !ov.isConnected) return;   // ticked again meanwhile
+        // What came from other stand-ins than these goes all the same, or a Save would keep it.
+        if (failed && putFor === ids.join()) { says.textContent = failed; return false; }
+        putFor = on && !failed ? ids.join() : "";
         syncFromDom();
         // Whoever is typing in a color or size stays in it when the cards are drawn again.
         const at = document.activeElement, on_ = at && at.closest("#blkColors") && colors[Number(at.dataset.ci)], size = on_ && at.dataset.si != null ? on_.sizes[Number(at.dataset.si)] : null;
         const field = on_ && (at.dataset.sf || at.dataset.cfield) ? { color: plain(on_.color), size: size && plain(size.size), sf: at.dataset.sf, typed: at.value, caret: at.type === "text" ? at.selectionStart : null } : null;
         const fieldOf = (ci, x) => { const card = ci < 0 ? null : ov.querySelector(`[data-color-card="${ci}"]`); return card && card.querySelector(x.sf ? `[data-sf="${x.sf}"][data-si="${colors[ci].sizes.findIndex(s => plain(s.size) === x.size)}"]` : "[data-cfield]"); };
         for (const c of colors) c.sizes = c.sizes.filter(s => !s.putIn || s.putIn !== asPut(c, s));
-        colors = colors.filter(c => c.sizes.length || c.images.length || c.uploading || c === on_ || !(c.putIn || !c.color.trim()));
+        colors = colors.filter(c => c.sizes.length || c.images.length || c.uploading || (c === on_ && !c.putIn) || !(c.putIn || !c.color.trim()));
         const changed = new Set(), names = new Set();
         let n = 0;
         for (const z of got.sizes) {
@@ -30065,6 +30068,7 @@ async function showBlankModal(blank, onSave) {
         if (!colors.length) colors.push({ color: "", images: [], sizes: [] });
         drawColors();
         if (field) { const el = fieldOf(colors.findIndex(c => plain(c.color) === field.color), field); if (el) { el.value = field.typed; el.focus(); if (field.caret != null) el.setSelectionRange(field.caret, field.caret); } }
+        if (failed) { says.textContent = failed; return false; }
         const count = (k, one) => `${k} ${one}${k === 1 ? "" : "s"}`, one = ids.length === 1;
         const joined = got.colors.filter(x => new Set(x.from.concat(x.color).map(plain)).size > 1 && names.has(plain(x.color)));
         says.textContent = (n ? `Put in below: ${count(n, "size")} in ${count(names.size, "color")}. Take out any you don't want, then save.`

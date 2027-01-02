@@ -441,6 +441,25 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   ok("Choose garment: Navy M is its True Navy M, not the first M", choice.standIn && [choice.sizes[choice.match].color, choice.sizes[choice.match].size].join() === "True Navy,M");
   const offered = (await call({ action: "getBlanksToOrder", includeUnpaid: true })).body.standInChoices.lines.filter(l => l.general.startsWith(navyGen + "\u0001")).map(l => l.fills[1].key.split("\u0001").slice(1).join(" ")).sort().join(", ");
   ok("the order optimizer takes one of its two navies for all sizes: " + offered, offered === "True Navy M, True Navy S");
+  // Two orders whose sizes overlap: each keeps to one navy, whatever the other waits for.
+  const overGen = await blank("Overlap general", { Navy: { S: 5, M: 5, L: 5 } }), overMaker = (await lib.createBlank(d1, { name: "Overlap maker", vendor: "Example Supply", productType: "shirt", standsInForIds: [overGen], colors: [
+    { color: "True Navy", sizes: [["S", 1], ["M", 1]].map(([size, quantity]) => ({ size, quantity, vendorPrice: 5 })) }, { color: "Dark Navy", sizes: [["M", 50], ["L", 50]].map(([size, quantity]) => ({ size, quantity, vendorPrice: 5 })) }] })).id;
+  await lib.createProduct(d1, "club", { productId: "p-over", type: "shirt", name: "Overlap polo", pricingMode: "sized", sizePricing: { S: 30, M: 30, L: 30 }, visible: true, noDesignNeeded: true });
+  for (const z of ["S", "M", "L"]) await lib.setBlankLink(d1, "club", "p-over", "", z, overGen, "Navy", z);
+  const placed = async (orderId, sizes, qty = 1) => { await lib.insertOrder(d1, { orderId, orgId: "club", customerName: "Pat Example", contact: "pat@example.com", placedAt: "2026-12-02T12:00:00.000Z", paid: true }, sizes.map(size => ({ productId: "p-over", name: "Overlap polo", type: "shirt", size, qty, unitPrice: 30, lineTotal: 30 * qty }))); d1._raw.exec(`UPDATE orders SET paid = 1 WHERE orderId = '${orderId}'`); };
+  const navies = async () => (await call({ action: "getBlanksToOrder", includeUnpaid: true })).body.standInChoices.lines.filter(l => l.general.startsWith(overGen + "\u0001")).flatMap(l => l.orders.map(o => o + " " + l.fills.find(x => x.blankId === overMaker).key.split("\u0001").slice(1).reverse().join(" ") + (l.orders.length > 1 ? " x" + l.qty : ""))).sort().join("; ");
+  await placed("V-A", ["S", "M"]);
+  ok("one order for S and M: True Navy for both", await navies() === "V-A M True Navy; V-A S True Navy");
+  await placed("V-B", ["L"], 5);
+  ok("…still, with another order for L waiting", await navies() === "V-A M True Navy; V-A S True Navy; V-B L Dark Navy");
+  await placed("V-C", ["M", "L"]);
+  ok("one that overlaps gets its own navy, for both its sizes", await navies() === "V-A M True Navy; V-A S True Navy; V-B L Dark Navy x6; V-C L Dark Navy x6; V-C M Dark Navy");
+  // More than 200 stand-ins: every one counts, as in the save.
+  const lots = Array.from({ length: 201 }, (_, i) => i + 100001);
+  d1._raw.exec(`INSERT INTO blanks (id, name, createdAt, updatedAt) VALUES ${lots.map(n => `(${n}, 'Many ${n}', 't', 't')`).join(",")}`);
+  d1._raw.exec(`INSERT INTO blank_sizes (blankId, color, size, quantity, purchasePriceCents) VALUES ${lots.map(n => `(${n}, '${n === lots[200] ? "White" : "Black"}', 'M', 0, 500)`).join(",")}`);
+  ok("the 201st stand-in counts too: a color it lacks isn't shared", (await asked(lots.slice(0, 200))).body.sizes.length === 1 && (await asked(lots)).body.sizes.length === 0);
+  d1._raw.exec(`DELETE FROM blank_sizes WHERE blankId > 100000`); d1._raw.exec(`DELETE FROM blanks WHERE id > 100000`);
   // The form.
   const shown = () => [...d.querySelectorAll("[data-color-card]")].map(c => c.querySelector('[data-cfield="color"]').value + ": " + [...c.querySelectorAll('[data-sf="size"]')].map(i => i.value).join(" ")).join("; ");
   const says = () => d.getElementById("blkCommonSays").textContent, settled = async (re) => until(() => re.test(says())), box = (on) => { const b = d.getElementById("blkPricesUp"); b.checked = on; b.dispatchEvent(new w.Event("change", { bubbles: true })); };
@@ -495,6 +514,23 @@ const refused = async (fn) => { try { await fn(); return ""; } catch (e) { retur
   await open(null); d.getElementById("blkAddColor").click(); d.querySelector('[data-cfield="color"]').value = "Navy"; d.querySelector("[data-size-add]").click(); d.querySelector('[data-sf="size"]').value = "S"; d.querySelector("[data-color-rm]").click();
   tick("blkStandIns", m1, true); box(true); await settled(/12 sizes in 6 colors/);
   ok("a color taken out in one size stays out in all", !/Navy/.test(shown()));
+  // The optimizer's own sums with a size in two lines (an order in each navy): every piece is counted once.
+  const over = (await call({ action: "getBlanksToOrder", includeUnpaid: true })).body; over.standInChoices.lines = over.standInChoices.lines.filter(l => l.general.startsWith(overGen + "\u0001"));
+  over.suppliers = []; const sum = w.optimizeStandIns_(over, { useStock: false, includeRestock: false, edits: {}, bySize: false, repick: false, shipping: {} }), unit = sum.units[0];
+  ok("the optimizer counts each waiting piece once", over.standInChoices.lines.length === 4 && sum.units.length === 1 && unit.qty === 9 && unit.orders.sort().join() === "V-A,V-B,V-C" && unit.options.some(x => x.blankId === overMaker && x.keys.length === 4) && Object.values(Object.fromEntries(sum.buyOf(sum.combos[0]))).flat().filter(l => l.blank === "Overlap maker").map(l => `${l.qty} ${l.color} ${l.size}`).sort().join() === "1 Dark Navy M,1 True Navy M,1 True Navy S,6 Dark Navy L");
+  // A lookup that fails after one that worked, for other stand-ins: what came from the earlier ones goes, what was typed stays.
+  const named_ = (n) => d1.q(`SELECT COUNT(*) AS n FROM blanks WHERE name = '${n}'`)[0].n, real = w.hoopApi_, failing = (b) => b.action === "getCommonStandInSizes" ? Promise.reject(new Error("no connection")) : real(b);
+  await open(null); d.getElementById("blkName").value = "Stale one"; tick("blkStandIns", m1, true); box(true); await settled(/14 sizes/);
+  const typed = [...d.querySelectorAll("[data-color-card]")].find(c => c.querySelector('[data-cfield="color"]').value === "White").querySelector('[data-sf="vendorPrice"]'); typed.value = "21";
+  [...d.querySelectorAll("[data-color-card]")].find(c => c.querySelector('[data-cfield="color"]').value === "Cardinal").querySelector('[data-cfield="color"]').focus();
+  w.hoopApi_ = failing; d.getElementById("blkCommonAgain").click(); await settled(/Couldn't read/);
+  ok("asked again for the same stand-ins and it fails: what is there stays", /Black: S M; Cardinal: S M/.test(shown()));
+  tick("blkStandIns", m3, true); await until(() => !/Black/.test(shown()));
+  ok("…for other ones: only what was typed stays, and no empty color: " + shown(), shown() === "White: S" && /Couldn't read/.test(says()));
+  d.getElementById("blkSaveBtn").click(); await until(() => d.getElementById("blkErr").textContent);
+  ok("…the first Save says so", named_("Stale one") === 0);
+  d.getElementById("blkSaveBtn").click(); await until(() => !d.getElementById("blkSaveBtn")); w.hoopApi_ = real;
+  ok("…and the second saves that, nothing from before", on(d1.q("SELECT id FROM blanks WHERE name = 'Stale one'")[0].id).split("; ").length === 1);
   // Save and the answer still on its way.
   const ask = w.hoopApi_; let answer, asks = 0; const held = (b) => b.action !== "getCommonStandInSizes" ? ask(b) : new Promise((res, rej) => { asks++; answer = (fail) => fail ? rej(new Error("no connection")) : ask(b).then(res, rej); });
   const named = (n) => d1.q(`SELECT COUNT(*) AS n FROM blanks WHERE name = '${n}'`)[0].n, slow = async (n) => { await open(null); d.getElementById("blkName").value = n; w.hoopApi_ = held; asks = 0; tick("blkStandIns", m1, true); box(true); await until(() => asks === 1); sent.length = 0; d.getElementById("blkSaveBtn").click(); };
